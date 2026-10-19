@@ -3,7 +3,7 @@
 The static library that does all the real work. The CLI and GUI are thin shells over it.
 
 - **Protocols.** Talks to PLCs: the simulator (`sim`) and Allen-Bradley EtherNet/IP
-  (`ab-cip`, CompactLogix and ControlLogix). Siemens S7 is next. Written here, no libplctag.
+  (`abcip`, CompactLogix and ControlLogix). Siemens S7 is next. Written here, no libplctag.
 - **Project file.** One SQLite file per project holds the configuration (PLC → group → tag)
   and the logged values.
 - **Engine.** A single-threaded tick loop. It polls each group when it is due, keeps one TCP

@@ -28,7 +28,7 @@ Protocol g_protocols[PROTO_COUNT] = {
     //               poll_begin        poll_read        write        idle
     {  "sim",        sim_connect,   sim_disconnect,   sim_browse,   0,
                      sim_poll_begin,   sim_poll_read,   sim_write,   0 },
-    {  "ab-cip",     abcip_connect, abcip_disconnect, abcip_browse, 0,
+    {  "abcip",      abcip_connect, abcip_disconnect, abcip_browse, 0,
                      abcip_poll_begin, abcip_poll_read, abcip_write, abcip_idle },
     {  "s7",         0, 0, 0, 0, 0, 0, 0, 0 },
 };

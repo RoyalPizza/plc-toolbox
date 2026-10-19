@@ -37,7 +37,7 @@ plc <command> <project> [args...]
 | `write` | `<project> <plc> <group> <tag> <value>` |
 | `history` | `<project> <plc> <group> <tag> [seconds]` |
 
-Protocols: `sim`, `ab-cip`, `s7`. Tag types: `bool`, `int`, `dint`, `real`.
+Protocols: `sim`, `abcip`, `s7`. Tag types: `bool`, `int`, `dint`, `real`.
 Project files are named `*.plcproj` by convention.
 
 `read` and `health` never record. `run` and `write` drive the engine, so they do.

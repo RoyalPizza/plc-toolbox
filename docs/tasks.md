@@ -263,7 +263,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
     something needed it — blocking connect with our own `select` timeout, then non-blocking,
     `TCP_NODELAY`) and `abcip.h/.cpp` (~1100 lines: encapsulation, CIP, address and tag-path
     builders, the type table, Multiple Service Packet batching, browse, write, idle). The
-    protocol table's `ab-cip` row is filled in and `Protocol` gained the approved `idle`
+    protocol table's `abcip` row is filled in and `Protocol` gained the approved `idle`
     entry. Debug and release both compile clean at `/W4`, and all three products link — the
     `#pragma comment(lib, "ws2_32")` in `net.cpp` propagates, so no build script changed.
 
@@ -283,7 +283,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
     plausible integer; value decoding including sign extension, unsigned widening, and that a
     mismatch leaves `good = 0` rather than coercing; and the complete Read Tag request of the
     reference §15.2, byte for byte. Separately, through the CLI: the simulator still records
-    exactly as before (no regression from the engine changes), and the `ab-cip` failure paths
+    exactly as before (no regression from the engine changes), and the `abcip` failure paths
     report properly — malformed addresses caught at connect with the reason in `health_text`,
     a refused connection named, and tags left `HEALTH_UNKNOWN` rather than bad.
 
@@ -298,7 +298,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
     `RegisterSession`, and the Forward Open (twice, on the fallback path) are sequential, which
     is up to **9 s in one `engine_tick` call** for a device that accepts TCP then goes quiet,
     and ~2 s for one that refuses — against a fixed 5 s retry. A simulated PLC on a 50 ms group
-    wrote 54 rows in 10 s alone and **27 with one dead `ab-cip` device beside it**. Half the
+    wrote 54 rows in 10 s alone and **27 with one dead `abcip` device beside it**. Half the
     loop, from a device that is not there. `abcip_write` blocks the same way in tick step 1,
     though it only ever runs against a device that is answering; the polling path is genuinely
     non-blocking as §5.4 intends. Reviewed and left as written — §10 carries the measurement,
@@ -351,6 +351,14 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
   - [x] **13a. Combine.** `scada-toolbox` copied in as `scada/`, `plc-enet-tool` as
     `enet-tool/`, without history. Their submodules re-registered at the root at the same
     commits. The top-level `build.bat` builds both; a full debug build passes.
+    Moved into `D:\royal-git\plc-toolbox`; first commit `20632dd` pushed, and a fresh clone
+    builds. The Allen-Bradley protocol name was settled as `abcip` (was `ab-cip` in code).
+    Loose ends, none blocking:
+    - [x] Commit the `abcip` rename and the handoff-to-tasks move.
+    - [ ] Delete `D:\local-git\plc-toolbox\docs` when satisfied. It is all that is left of
+      the old checkout, and holds nothing the root `docs/` lacks.
+    - [ ] Recreate the root `plc-toolbox.10x` editor workspace, if wanted. It was lost
+      before the move.
   - [ ] **13b. Design the library split.** Which files go in the communications part and
     which in the project part, and what the two are called. `overview.md` §13 records it.
     No code. **STOP for human review.**
@@ -379,17 +387,24 @@ Still open. None of them block milestone 1:
   throwaway harness like 9b-1's (`library-design.md` §12.13).
 - Telling a caller that a queued write was dropped because its device went down. The CLI's
   `write` command and the GUI's write box are the same queued path, and neither says.
-- **`ab-cip` has never touched a real processor.** Everything in `abcip.cpp` is verified at
+- **`abcip` has never touched a real processor.** Everything in `abcip.cpp` is verified at
   the byte level and through the CLI's failure paths; nothing is verified against Rockwell
   hardware, because there is none. `library-design.md` §12.13 lists exactly what that leaves untested.
   This is the one item that cannot be closed by working harder on this machine.
 - **A blocking connect stalls the tick loop.** Raised, measured, and deferred by decision at
   task 10c. `engine_tick` calls `connect`, which against a real socket waits — up to 9 s for a
   device that accepts TCP then goes quiet, ~2 s for one that refuses, against a fixed 5 s
-  retry. One dead `ab-cip` device halved a healthy simulated PLC's row count (54 to 27 over
+  retry. One dead `abcip` device halved a healthy simulated PLC's row count (54 to 27 over
   10 s). `decisions.md` §10 carries the measurement, the per-step breakdown, and the three ways
   out — retry backoff, a short connect budget, or an asynchronous `connect`. Nothing is broken
   by it; a project whose devices are up never sees it.
+- **Three ways to find MSVC.** `setup_msvc.bat`, `scada/build_config.bat`, and inline code
+  in `enet-tool/build.bat` (`overview.md` §13.3). They should become one. Deferred by the
+  human, 2026-10-19.
+- **dev-standards.** `D:\royal-git\dev-standards\cpp\cpp.md` is the general C++ standard.
+  This repo differs: include guards instead of `#pragma once`, `g_` globals, C++17 instead
+  of C++20, no `/WX`, and `.pdb` in `obj/` instead of `bin/` (that last by the human's
+  explicit rule). The existing code wins until the human decides. Deferred, 2026-10-19.
 
 Closed at task 10b (`library-design.md` §12, recorded in §10):
 

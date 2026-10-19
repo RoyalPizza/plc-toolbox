@@ -339,7 +339,7 @@ Raised by the implementation and still open. None of them block milestone 2:
   `RECONNECT_MS` fixed at 5 s, a dead device eats most of every five seconds of loop time.
 
   Measured cost to a healthy device sharing the loop: a simulated PLC on a 50 ms group wrote
-  **54 rows in 10 s alone and 27 rows** with one dead `ab-cip` device beside it. Half the
+  **54 rows in 10 s alone and 27 rows** with one dead `abcip` device beside it. Half the
   throughput, from a device that is not even there. The simulator connects instantly, so
   nothing before milestone 4 could show this.
 
