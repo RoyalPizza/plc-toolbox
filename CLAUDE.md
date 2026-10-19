@@ -90,6 +90,9 @@ gui/                     Dear ImGui executable.
   third-party/implot/    ImPlot submodule, charts only. Compiled like ImGui.
 scada/                   SCADA HMI. Own build scripts (build_config.bat, not setup_msvc).
 enet-tool/               EtherNet/IP commissioning tool. Own build script and CLAUDE.md.
+test/                    Test tools, one folder each, each with its own build.bat.
+  abprobe/               Read-only probe of a real AB processor (task 10d).
+  enetprobe/             Read-only probe of EtherNet/IP discovery, on enet-tool's library.
 ```
 
 This is the one repo for every PLC app (`docs/overview.md` §13). `scada/` and `enet-tool/`

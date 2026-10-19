@@ -212,3 +212,11 @@ Verify (GUI, driven with scripted clicks and screenshots)
 - [x] `gui.cpp` (1772 lines) split into `gui.cpp` + one file per tab + `gui.hpp`
 - [x] `src/lib/`, `src/cli/`, `src/gui/` folders; `build.bat` uses `/I src\lib`
 - [x] Rebuilt warning-free; selftest; GUI rechecked (Discover → right-click → Device, BOOTP assign → Disabled)
+
+### Hardware pass with `enetprobe`
+- [x] `test/enetprobe/`: a read-only probe built on `src/lib` (net, enip, cip, trace only).
+  Broadcast and subnet-broadcast ListIdentity, ListIdentity straight to each ini target over UDP
+  and TCP, and the TCP/IP settings read, then a table of which ways reached each device. One log
+  with `ipconfig /all`, the firewall state, and every packet. Smoke-tested against the fake device.
+  The fake device answers ListIdentity over UDP only; over TCP it returns status 0x0001.
+- [ ] Run it on a real network (with `abprobe`, task 10d) and go through the log

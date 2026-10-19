@@ -25,4 +25,9 @@ void net_sleep(int ms);
 // The last socket error as text, for the message a caller prints.
 const char *net_error(void);
 
+// Optional, null by default. When set, sees every buffer just before it is sent
+// and every chunk just after it arrives. Diagnostic only: test/abprobe hangs its
+// packet log here.
+extern void (*g_net_trace)(int sock, int sending, const unsigned char *buf, int len);
+
 #endif

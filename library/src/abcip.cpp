@@ -1295,6 +1295,62 @@ int abcip_write(Plc *plc, Tag *tag, Value v)
 }
 
 // ---------------------------------------------------------------------------
+//  One raw request, for diagnostics. See abcip.h.
+// ---------------------------------------------------------------------------
+
+int abcip_request(Plc *plc, const unsigned char *cip, int len, unsigned *ext,
+                  const unsigned char **data, int *data_len)
+{
+    AbState *st = state_of(plc);
+
+    if (!st) {
+        plc_set_error("plc '%s' is not connected", plc->name);
+        return -1;
+    }
+    if (st->awaiting) {
+        plc_set_error("plc '%s' is busy", plc->name);
+        return -1;
+    }
+
+    st->rx_len = 0;
+    if (cip_send_connected(plc, st, cip, len) < 0)
+        return -1;
+
+    int64_t deadline = plc_monotonic_ms() + AB_REQUEST_MS;
+    for (;;) {
+        int r = encap_poll(plc, st);
+        if (r < 0)
+            return -1;
+        if (r == 1)
+            break;
+        if (plc_monotonic_ms() >= deadline) {
+            plc_set_error("plc '%s': no reply within %d ms", plc->name, AB_REQUEST_MS);
+            return -1;
+        }
+        net_sleep(1);
+    }
+    if (encap_check(plc, st) < 0)
+        return -1;
+
+    const unsigned char *rep;
+    int                  rep_len;
+    if (cip_reply(plc, st, 1, &rep, &rep_len) < 0)
+        return -1;
+
+    int gs = cip_status(rep, rep_len, ext, data, data_len);
+    if (gs < 0) {
+        plc_set_error("plc '%s': malformed reply", plc->name);
+        return -1;
+    }
+    if (gs != 0) {
+        char text[160];
+        cip_error_text(gs, *ext, text, (int)sizeof(text));
+        plc_set_error("plc '%s': %s", plc->name, text);
+    }
+    return gs;
+}
+
+// ---------------------------------------------------------------------------
 //  Browse. Section 12.9: atomic, non-array, controller-scope tags.
 // ---------------------------------------------------------------------------
 

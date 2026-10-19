@@ -315,6 +315,25 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
     packet-size limits and the multi-packet path, and the timeout and reconnect behavior of a
     genuine device are all still unverified.
 
+  - [ ] **10d. Hardware pass with `abprobe`.** A read-only probe, `test/abprobe/` (`abprobe.exe`), run once
+    against a real processor: a 1756-L8x GuardLogix at `172.24.169.10`, slot 0. Configured by
+    `abprobe.ini` beside the exe; writes `abprobe-<date>-<time>.log` beside it, with every step,
+    every value, and a hex dump of every packet. Covers the �12.13 hardware list: ListIdentity,
+    connect and the Forward Open fallback, the processor's identity, a raw unfiltered symbol
+    listing (controller and every program) against the library's browse, the ini's tags read raw
+    and through the library, every browsed tag through the batched read, deliberate failures
+    (missing tag, wrong type, array bounds, program scope, a structure), a timed poll loop, an
+    idle period on the NOP keepalive, and disconnect/reconnect cycles.
+    **It never writes.** It does not reference the write entry (its build script refuses a source
+    that does), and the packet trace stops the program before any request whose CIP service is
+    not a read leaves the machine. Built with the static runtime (`/MT`) so the exe runs on a
+    machine with no Visual C++ runtime.
+    Two library additions for it, both diagnostic: `g_net_trace` in `net.h` (null by default) and
+    `abcip_request` in `abcip.h` (one connected request, blocking).
+    Smoke-tested against a throwaway fake target only, to prove the probe's own code paths --
+    which, like `cpppo`, says nothing about the protocol. **Next: bring the log back and go
+    through it.**
+
 - [ ] **11. Siemens S7.**
 
   - [ ] **11a. Protocol reference.** `docs/protocol-s7.md` — a standalone write-up of how

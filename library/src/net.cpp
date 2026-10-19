@@ -19,6 +19,8 @@
 
 static char g_net_error[256] = "no error";
 
+void (*g_net_trace)(int sock, int sending, const unsigned char *buf, int len) = 0;
+
 const char *net_error(void)
 {
     return g_net_error;
@@ -148,6 +150,9 @@ int net_send(int sock, const unsigned char *buf, int len)
 {
     int sent = 0;
 
+    if (g_net_trace)
+        g_net_trace(sock, 1, buf, len);
+
     while (sent < len) {
         int n = send((SOCKET)sock, (const char *)buf + sent, len - sent, 0);
         if (n > 0) {
@@ -170,8 +175,11 @@ int net_recv(int sock, unsigned char *buf, int max)
 {
     int n = recv((SOCKET)sock, (char *)buf, max, 0);
 
-    if (n > 0)
+    if (n > 0) {
+        if (g_net_trace)
+            g_net_trace(sock, 0, buf, n);
         return n;
+    }
     if (n == 0) {
         snprintf(g_net_error, sizeof(g_net_error), "the peer closed the connection");
         return -1;

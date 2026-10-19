@@ -44,4 +44,12 @@ int abcip_decode_value(unsigned cip_type, const unsigned char *data, int avail,
 unsigned    abcip_cip_type_for (unsigned char tag_type);   // for writes
 const char *abcip_cip_type_name(unsigned cip_type);
 
+// One connected CIP request and its reply, blocking. Not on the protocol table:
+// test/abprobe uses it to ask what the table's entries do not -- the processor's
+// identity, the whole symbol list, a tag's real type. Returns the general status,
+// or -1 on a transport failure. *data points into the device's receive buffer and
+// is good until the next request on that device.
+int abcip_request(Plc *plc, const unsigned char *cip, int len, unsigned *ext,
+                  const unsigned char **data, int *data_len);
+
 #endif
