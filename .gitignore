@@ -1,0 +1,48 @@
+# Build output. bin/ holds executables, obj/ everything else. Builds create both.
+**/bin/*
+**/obj/*
+!**/bin/.gitkeep
+!**/obj/.gitkeep
+
+# Compiler and linker artifacts, wherever they land.
+*.obj
+*.o
+*.lib
+*.a
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.map
+*.res
+
+# Third-party reference documents. docs/download.ps1 creates
+# the folder and fills it. Never committed.
+docs/downloaded/
+
+# SQLite files left by testing. Project files themselves (*.plcproj) are not ignored.
+*.db
+*.sqlite
+*.sqlite3
+*-wal
+*-shm
+*-journal
+
+# IDE and editor state.
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+*.swp
+*.bak
+*~
+
+# OS junk.
+Thumbs.db
+desktop.ini
+.DS_Store

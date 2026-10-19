@@ -1,0 +1,24 @@
+SQLite amalgamation — vendored, not a submodule.
+
+Version:   3.53.4
+Source:    https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip
+SHA3-256:  628a44cfe82c66aed1ccbbe85a562d2e33ebe64b3288981ed76285612227934e  (verified on download)
+Retrieved: 2026-09-01
+License:   Public domain (https://www.sqlite.org/copyright.html)
+
+Files kept from the zip:
+  sqlite3.c      the amalgamation — one translation unit
+  sqlite3.h      public API
+  sqlite3ext.h   loadable-extension API
+
+Dropped from the zip:
+  shell.c        the sqlite3 command-line shell; not needed to embed
+
+Build:
+  cl /c sqlite3.c
+
+To update:
+  1. Find the current amalgamation at https://www.sqlite.org/download.html
+  2. Download the zip and check its SHA3-256 against the value published on that page
+  3. Replace sqlite3.c, sqlite3.h, sqlite3ext.h — do not copy shell.c
+  4. Update this file

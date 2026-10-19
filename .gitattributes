@@ -1,0 +1,10 @@
+# LF everywhere (dev-standards cpp.md), except batch files: cmd misparses labels and
+# goto in LF batch files, so they stay CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.pdf binary

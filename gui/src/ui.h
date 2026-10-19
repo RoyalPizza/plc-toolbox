@@ -1,0 +1,75 @@
+#ifndef UI_H
+#define UI_H
+
+// The GUI's entire state, and the three pages. One Ui plus the Project is
+// everything the app knows -- no allocation, no per-page state, no cache.
+// See docs/gui-design.md section 7.3.
+
+#include "plc.h"
+
+enum { TAB_TAGS, TAB_CHARTS, TAB_HEALTH };
+
+struct Ui {
+    // Selection is held by name, never by index. Array indices are a load-time
+    // artifact that shifts on every add and delete (section 5.9), and the
+    // selection has to survive exactly those events, so every frame re-finds
+    // these with project_find_* and a name that no longer resolves clears
+    // itself. This is the same rule the CLI settled on.
+    char sel_plc[MAX_NAME], sel_group[MAX_NAME], sel_tag[MAX_NAME];
+    char sel_chart[MAX_NAME];
+
+    int  tab;                       // which page is up
+
+    int     chart_paused;           // play/pause freezes the window end
+    int64_t chart_frozen_to_ms;
+
+    int64_t health_checked_ms;      // 0 until Check has been pressed
+    int     health_problems;
+
+    char status[256];               // the last error, or the last thing that happened
+
+    // In-progress edit fields, flat and fixed like everything else. Adds are
+    // typed here and committed by a button; nothing here is stored until it is.
+    char new_plc_name[MAX_NAME];
+    int  new_plc_protocol;
+    char new_plc_address[MAX_ADDRESS];
+    char new_group_name[MAX_NAME];
+    int  new_group_period_ms;
+    char new_tag_name[MAX_NAME];
+    int  new_tag_type;
+
+    // One write box per row of the tag table. Sharing a single box across a
+    // table of tags would be a good way to write the right value to the wrong
+    // one, and a fixed array is cheaper than being clever about it.
+    char write_text[MAX_TAGS][24];
+
+    // The chart editor edits in place (section 7.5), so its fields are staged
+    // here and written by Apply. chart_edit_id says which chart they were
+    // loaded from, so selecting another one reloads them.
+    char   new_chart_name[MAX_NAME];
+    int    chart_edit_id;
+    char   chart_name[MAX_NAME];
+    int    chart_window_ms, chart_interval_ms, chart_y_auto;
+    double chart_y_min, chart_y_max;
+    int    add_series_tag;          // which tag the series combo is showing
+};
+
+// Zero, then the defaults that are not zero. Called at startup and whenever a
+// project is created, opened, or closed, so nothing from the last project is
+// left sitting in a box.
+void ui_reset(Ui *ui);
+
+// The status bar is the only place a failure goes -- no message boxes, no
+// modal dialogs of our own (section 7.7). Every library call that returns
+// negative left its explanation in one buffer, and ui_error copies it there.
+void ui_status(Ui *ui, const char *fmt, ...);
+void ui_error (Ui *ui);
+
+// One function per page, called from draw_frame with no state of its own
+// beyond ui. If a page starts wanting a helper header, something has gone
+// wrong (section 7.9).
+void ui_tags  (Project *p, Ui *ui);
+void ui_charts(Project *p, Ui *ui);
+void ui_health(Project *p, Ui *ui);
+
+#endif

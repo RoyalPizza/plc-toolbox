@@ -1,0 +1,977 @@
+# PLC Toolbox — Library Design
+
+The static library: types, protocol table, engine, project storage, Allen-Bradley.
+
+Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
+
+---
+
+## 5. Design — Library
+
+The library is the whole product. The CLI and GUI are thin shells over it. What the GUI
+needs to show is what the library must expose.
+
+### 5.1 File split
+
+Flat, under `library/src/`.
+
+| File | Contents |
+| --- | --- |
+| `plc.h` | Every shared type, enum, and `#define`. The one header the CLI and GUI include. |
+| `plc.cpp` | Shared helpers: clocks, error buffer, value compare, value-to-text. Holds the protocol table. |
+| `project.h` / `.cpp` | SQLite: create, open, schema, config CRUD, value insert, history queries. |
+| `engine.h` / `.cpp` | Start, tick, stop. Connection ownership. Change detection. Also the one-shot `plc_read_all` and `plc_health_check` (§5.8) — they connect and poll too, and splitting that across two files would scatter it. |
+| `protocol.h` | The `Protocol` struct and the `g_protocols[]` declaration. |
+| `sim.h` / `.cpp` | Simulated PLC. |
+
+Later: `abcip.h/.cpp`, `s7.h/.cpp`, and `net.h/.cpp` (Winsock / BSD `#ifdef`s). `net.*` is
+**not** written in milestone 1 — the simulator needs no sockets, and a socket layer with
+no caller to shape it comes out wrong.
+
+### 5.2 Error reporting
+
+Every fallible function returns an `int`: zero or a count on success, negative on failure.
+The explanation goes into one static buffer, fetched with `plc_last_error()`.
+
+```c
+const char *plc_last_error(void);
+void        plc_set_error(const char *fmt, ...);   // library side
+```
+
+```c
+if (project_open(&project, argv[1]) < 0) {
+    printf("error: %s\n", plc_last_error());
+    return 1;
+}
+```
+
+One buffer is safe because the engine is single-threaded. No error enum — it could not
+carry the sqlite message, the offending tag name, or the path — and no error out-parameter
+hanging off the end of every signature in the library.
+
+### 5.3 Core types
+
+```c
+enum { TAG_BOOL, TAG_INT, TAG_DINT, TAG_REAL, TAG_TYPE_COUNT };
+enum { PROTO_SIM, PROTO_ABCIP, PROTO_S7, PROTO_COUNT };
+enum { HEALTH_UNKNOWN, HEALTH_GOOD, HEALTH_BAD };
+
+#define MAX_PLCS        8
+#define MAX_GROUPS      64
+#define MAX_TAGS        512
+#define MAX_NAME        128
+#define MAX_ADDRESS     128
+#define MAX_WRITE_QUEUE 32
+
+struct Value {
+    unsigned char type;
+    unsigned char good;
+    int32_t       i;      // BOOL (0/1), INT, DINT
+    float         f;      // REAL
+};
+
+struct Plc {
+    int  id;                        // sqlite rowid
+    char name[MAX_NAME];
+    int  protocol;
+    char address[MAX_ADDRESS];
+    // runtime
+    int     connected;
+    int     sock;
+    void   *state;                  // protocol-owned, freed by disconnect
+    int64_t retry_at_ms;            // next reconnect attempt while disconnected
+    int     health;
+    char    health_text[MAX_NAME];
+};
+
+struct Group {
+    int  id, plc_index;
+    char name[MAX_NAME];
+    int  period_ms;
+    // runtime
+    int     first_tag, tag_count;   // this group's slice of Project.tags
+    int64_t next_due_ms;
+    int     pending;
+};
+
+struct Tag {
+    int  id, group_index;
+    char name[MAX_NAME];
+    unsigned char type;
+    // runtime
+    Value last;
+    int   have_last;
+    int   health;
+};
+
+struct WriteRequest {
+    int   tag_index;
+    Value value;
+};
+
+struct Project {
+    sqlite3 *db;
+    char     path[260];
+    int   plc_count;    Plc   plcs[MAX_PLCS];
+    int   group_count;  Group groups[MAX_GROUPS];
+    int   tag_count;    Tag   tags[MAX_TAGS];
+    int   running;
+    int   write_count;  WriteRequest write_queue[MAX_WRITE_QUEUE];
+};
+```
+
+`Value` is a plain 12-byte struct with no union — one less thing to misread in a debugger,
+and printing it is a `switch`. **STRING is deferred**; it arrives with Allen-Bradley, where
+real string tags exist and their shape is known.
+
+Tags are stored sorted by group, so a group's tags are a contiguous slice:
+`&p->tags[g->first_tag]`, `g->tag_count`, both filled in at load. The tick loop never
+searches and never allocates.
+
+`MAX_NAME` is 128 rather than 64 because Allen-Bradley symbolic paths
+(`Program:MainProgram.MyUDT.Member[3]`) get long, and widening it once project files exist
+in the wild is not free.
+
+### 5.4 Protocol surface
+
+Real and simulated PLCs present the **same** surface. A protocol is selected per device by
+its configured type. Dispatch is a plain table of function pointers — no virtual class
+hierarchy, no registration system.
+
+```c
+struct Protocol {
+    const char *name;
+    int  (*connect)   (Plc *plc);
+    void (*disconnect)(Plc *plc);
+    int  (*browse)    (Plc *plc, char names[][MAX_NAME], unsigned char *types, int max);
+    int  (*tag_check) (Plc *plc, Tag *tag);            // optional, may be null
+    int  (*poll_begin)(Plc *plc, Tag *tags, int count);
+    int  (*poll_read) (Plc *plc, Tag *tags, int count, Value *out);
+    int  (*write)     (Plc *plc, Tag *tag, Value value);
+};
+
+extern Protocol g_protocols[PROTO_COUNT];
+```
+
+`poll_begin` fires the request; `poll_read` returns `0` not-ready, `1` filled `out`, `-1`
+error. That split is what lets one thread hold several PLCs without blocking on any of them.
+
+An unsupported operation is a **null pointer**. The caller checks and reports it plainly —
+"browse is not supported by S7" — rather than pretending.
+
+**One request in flight per device.** Nothing in a request or its answer says which group
+it belonged to, so a second `poll_begin` on a device with one already outstanding cannot be
+told apart from the first. The engine therefore polls at most one group per PLC at a time
+(§5.7), which is also how a real CIP or S7 connection behaves. The concurrency this surface
+buys is across devices, not across the groups of one device.
+
+**Milestone 4 adds one nullable entry** to this struct — `int (*idle)(Plc *plc)`, called for
+a connected device with nothing due — so a protocol can keep an idle connection alive. It is
+null for the simulator and the reasoning is in §12.10. The Allen-Bradley entry is designed in
+§12; that section is where this table's second row comes from.
+
+There is deliberately **no device-level `health` entry**. Device health is whether `connect`
+succeeded; a second slot asking the same question earns nothing. `tag_check` answers "does
+this tag exist on the PLC" for protocols whose API offers a direct check, and is null
+everywhere else — the health check then falls back to reading the tag, which answers the
+same question the slow way.
+
+### 5.5 Simulator
+
+Per-PLC `state` is a small struct: a seeded xorshift RNG and up to 64 `{ name, Value }`
+entries, created on first touch.
+
+- `connect` always succeeds. `disconnect` frees the state.
+- `browse` returns a hardcoded set: `SimBool0..3`, `SimInt0..3`, `SimReal0..3`.
+- `tag_check` is **null**. The simulator cannot meaningfully answer whether a tag "exists",
+  so the health check reads it instead — which always succeeds.
+- `poll_begin` marks ready; `poll_read` returns `1` immediately.
+- Per tag per poll, a 1-in-4 chance of change. Bools flip. Numerics take a fresh value from
+  a hardcoded per-type range.
+- `write` stores into the entry, so a read-back shows what was written until the RNG changes
+  it again.
+
+Deliberately dumb. It exists to exercise the engine, storage, CLI, and charts.
+
+### 5.6 Project API
+
+What the CLI and GUI actually call. Configuration calls require `p->running == 0`; each one
+commits its change and reloads the in-memory arrays in the same transaction.
+
+```c
+// Lifecycle
+int  project_create(Project *p, const char *path);  // overwrites an existing file
+int  project_open  (Project *p, const char *path);
+void project_close (Project *p);
+
+// Configuration -- stopped only. Adds return the new array index, or negative.
+int  project_add_plc     (Project *p, const char *name, int protocol, const char *address);
+int  project_add_group   (Project *p, int plc_index, const char *name, int period_ms);
+int  project_add_tag     (Project *p, int group_index, const char *name, int type);
+int  project_delete_plc  (Project *p, int plc_index);
+int  project_delete_group(Project *p, int group_index);
+int  project_delete_tag  (Project *p, int tag_index);
+int  project_reload      (Project *p);              // re-read config into the arrays
+
+// History
+int  project_last_value(Project *p, int tag_index, Value *out);
+int  project_history   (Project *p, int tag_index, int64_t from_ms, int64_t to_ms,
+                        int64_t *times, Value *values, int max);
+```
+
+**Array indices do not survive a configuration change.** Every add and delete rebuilds the
+arrays, so an index held across one is meaningless. Callers re-find what they need by name
+or by id. The rowid is the thing that is stable, not the index (§5.9).
+
+`project_create` **overwrites** an existing file. The GUI never hits that case because it
+creates projects through the platform's native save dialog, which does its own overwrite
+prompt; the CLI does it without asking, so a mistyped path destroys a project.
+
+Chart CRUD is not in milestone 1. It arrives with the GUI, and its calls are listed in
+§7.10 along with the editing and chart-series calls milestone 3 adds.
+
+### 5.7 Engine loop
+
+```c
+int  engine_start    (Project *p, int auto_stop_ms);   // connect, prime next_due, clear last values
+void engine_tick     (Project *p);   // one pass
+void engine_stop     (Project *p);   // disconnect all
+int  engine_write_tag(Project *p, int tag_index, Value v);   // queues, does not block
+```
+
+Each tick:
+
+1. `now = monotonic_ms()`.
+2. Drain the write queue: for each request, call the protocol's `write` on a connected PLC.
+3. Reconnect any PLC where `!connected && now >= retry_at_ms`. On failure, `retry_at_ms =
+   now + 5000` and its groups are skipped this tick.
+4. For each **PLC** with nothing in flight, pick its due group with the smallest
+   `next_due_ms` and call `poll_begin` on that group's tag slice, setting `pending`. One
+   request per device at a time (§5.4); taking the longest-overdue group first keeps a
+   10 ms group from starving a 1 s one when ticks run long.
+5. For each group with `pending`: call `poll_read` into a scratch `Value` array. On `1`,
+   compare each result against `tag.last`, write a row for every tag that differs, clear
+   `pending`, and advance `next_due_ms += period_ms` — clamped to `now + period_ms` if it
+   has fallen behind.
+6. The tick's rows are **one transaction**: it opens on the first changed value and commits
+   at the end of the tick, so a tick costs one commit however many rows it produced, and
+   none at all when nothing moved.
+7. If nothing was due, sleep 1 ms.
+
+No thread per PLC. No worker pool. One loop, one pass, obvious ordering.
+
+`engine_start` returns **how many PLCs connected**. Zero is a valid answer, not a failure:
+a device that will not answer at start goes straight onto the same 5 s retry the loop uses
+for a drop, and the other devices poll regardless. Only a structural problem — no project
+open, already running, no PLCs configured — makes it return negative.
+
+**Auto-stop.** `engine_start`'s second argument is a millisecond budget: after that much
+time the loop stops itself, and `p->running` goes to zero. Zero means no budget — run until
+told to stop, which is what the GUI passes. It is one field and one check at the top of
+`engine_tick`, and it is what lets the CLI drive the real loop without hand-rolling a
+duration or a Ctrl-C handler (§6.5):
+
+```c
+engine_start(&project, 5000);
+while (project.running)
+    engine_tick(&project);
+```
+
+The engine behaves exactly as it always does for those five seconds — same connections,
+same change detection, same per-tick transaction, same restart snapshot. Nothing about the
+loop is special-cased for a bounded run; it simply stops at the end.
+
+**Writes** go through the queue rather than straight to the socket, so the loop stays the
+only thing touching a connection. `engine_write_tag` appends and returns; the write happens
+at the top of the next tick. A full queue is an error, not a stall. Writing a tag *value* is
+not a configuration edit, so it is allowed while running — that is most of the point of a
+tag-testing tool. The CLI writes through this same queue, running the loop under an
+auto-stop budget for as long as it takes to drain (§6.5) — there is one write path in the
+library, not one per caller.
+
+**Reconnect.** A PLC whose connection drops is marked disconnected, its tags take one
+`good = 0` row, and the loop retries the connect every 5 seconds. Other PLCs keep polling
+throughout. Never reconnect per poll; never dispose a healthy socket before stop.
+
+**Two clocks.** Scheduling uses a monotonic millisecond clock, so it is immune to the system
+clock moving. Rows are stamped with the wall clock, because a trend has to line up with what
+a human saw. A wall-clock jump — NTP correction, DST — can therefore write rows out of
+order. Accepted; charts sort by time.
+
+**Restart writes a full snapshot.** `engine_start` clears `have_last` on every tag, so the
+first poll after starting writes a row for every tag whether or not it moved. That is
+intended: a chart then has a real point at the moment recording began, and a gap in the
+history reads as a gap rather than a flat line drawn across it.
+
+**Timing.** `engine_start` calls `timeBeginPeriod(1)` on Windows so the 1 ms idle sleep is
+real rather than the default ~15 ms; `engine_stop` gives it back. Group periods below
+**10 ms** are clamped to 10 and the clamp is reported, so nobody configures 1 ms and
+believes it. Sub-10 ms rates are not achievable over TCP to a real PLC. The clamp happens
+in `project_add_group`, not at start, so the stored period is the one that will actually be
+used; the explanation is left in `plc_last_error()` for a caller that wants to print it,
+and the add itself still succeeds.
+
+Connections are **persistent**: one TCP connection per real PLC, opened at start and held
+until stop.
+
+### 5.8 One-shot operations
+
+`read` and `health` must be able to answer a question **without recording anything**, since
+the history a chart replays belongs to the engine alone. They need a bounded path that
+starts up, does one thing, and disposes.
+
+This is a different promise from the engine's auto-stop (§5.7), not a second way to do the
+same job: a bounded engine run is a real recording session that happens to end, while these
+two connect, look, and leave no trace.
+
+```c
+int plc_read_all    (Project *p, Value *out, int max);
+int plc_health_check(Project *p);
+int plc_browse      (Project *p, int plc_index, char names[][MAX_NAME],
+                     unsigned char *types, int max);
+```
+
+Both walk the same `Protocol` table the engine uses: for each PLC connect, for each group
+`poll_begin`, spin on `poll_read` with a **2 second** timeout, then disconnect. Bounded,
+returns, done — no engine state, no persistent connections, no reconnect retries. Both
+refuse to run while the engine is running, since a second connection to a device the engine
+already holds answers a question nobody asked; read the live values out of the project
+instead.
+
+`plc_read_all` fills `out[i]` for `p->tags[i]`, and returns how many it filled.
+
+`plc_browse` asks one device what tags it has and returns how many names it filled. It adds
+nothing to the project — the caller copies across the names it wants — so a browse never
+changes the configuration behind anybody's back. It is here rather than left to the caller
+because reaching into `g_protocols` to connect a device by hand is exactly the kind of thing
+a thin shell should not be doing.
+
+`plc_health_check` is the whole §3.3 requirement in one call. It connects to every PLC and
+checks every tag — via `tag_check` where the protocol offers one, otherwise by reading it —
+and returns the **number of problems found**, zero meaning everything is healthy. The detail
+lands on the structs as it goes: `Plc.health` and `Plc.health_text` per device, `Tag.health`
+per tag. The count answers "is this project OK"; the structs answer "which one is wrong",
+which is the question anybody actually has next.
+
+A device that will not connect counts as **one** problem and its tags stay
+`HEALTH_UNKNOWN` — they were never checked, and calling them bad would bury the one real
+fault under a tag-shaped pile of unknowns.
+
+Both are **diagnostic and never write**. The engine remains the only writer, so a health
+check cannot pollute the history a chart replays. That guarantee is the entire reason they
+exist alongside a bounded engine run.
+
+### 5.9 Project storage
+
+One SQLite file per project. Opened with:
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+PRAGMA synchronous  = NORMAL;
+```
+
+Schema:
+
+```sql
+CREATE TABLE plcs (
+  id       INTEGER PRIMARY KEY,
+  name     TEXT NOT NULL UNIQUE,
+  protocol INTEGER NOT NULL,
+  address  TEXT NOT NULL);
+
+CREATE TABLE groups (
+  id        INTEGER PRIMARY KEY,
+  plc_id    INTEGER NOT NULL REFERENCES plcs(id) ON DELETE CASCADE,
+  name      TEXT NOT NULL,
+  period_ms INTEGER NOT NULL,
+  UNIQUE(plc_id, name));
+
+CREATE TABLE tags (
+  id       INTEGER PRIMARY KEY,
+  group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  name     TEXT NOT NULL,
+  type     INTEGER NOT NULL,
+  UNIQUE(group_id, name));
+
+CREATE TABLE tag_values (
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  t      INTEGER NOT NULL,          -- unix milliseconds, UTC, wall clock
+  good   INTEGER NOT NULL,
+  i      INTEGER,
+  f      REAL);
+CREATE INDEX tag_values_tag_t ON tag_values(tag_id, t);
+
+CREATE TABLE charts (
+  id          INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL UNIQUE,
+  window_ms   INTEGER NOT NULL,
+  interval_ms INTEGER NOT NULL,
+  y_auto      INTEGER NOT NULL,
+  y_min REAL, y_max REAL);
+
+CREATE TABLE chart_tags (
+  chart_id INTEGER NOT NULL REFERENCES charts(id) ON DELETE CASCADE,
+  tag_id   INTEGER NOT NULL REFERENCES tags(id)   ON DELETE CASCADE,
+  color    INTEGER NOT NULL,        -- 0xRRGGBB
+  PRIMARY KEY (chart_id, tag_id));
+
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);   -- schema_version
+```
+
+The table is `tag_values` because `values` is a SQL keyword.
+
+**Live value** is the most recent stored row:
+`SELECT good, i, f FROM tag_values WHERE tag_id = ? ORDER BY t DESC LIMIT 1`.
+
+**Identity.** The SQLite rowid **is** the tag ID, and it is what `tag_values` references.
+Array indices are a load-time convenience only, rebuilt whenever configuration changes —
+they shift when a row is deleted and are never persisted. No GUIDs.
+
+**Schema version.** `meta.schema_version` is `1`. `project_open` refuses anything else with
+a clear message. No migration machinery in milestone 1.
+
+**Too big to load.** A file holding more PLCs, groups, or tags than the fixed arrays can
+take fails on open, naming what overflowed. It is never silently truncated — a project that
+half-loads would log a subset of its tags and look like it was working.
+
+**Health is not persisted.** It is a runtime property, reported through the API.
+
+**Writers:** the engine is the **only** writer. The GUI and CLI read. WAL permits concurrent
+readers alongside the single writer. Nothing stops two processes each running an engine on
+the same file; sqlite's locking keeps that from corrupting anything, but the two histories
+interleave. Not addressed in milestone 1 — a known hole.
+
+**Config edits** happen only while stopped, and adds/deletes are committed in the same
+transaction as the config change. Together with `ON DELETE CASCADE`, value rows never orphan.
+
+**Deleting a tag deletes its history.** That is the cascade doing what it says. A tag with a
+month of trend behind it disappears along with the trend, and nothing asks first.
+
+### 5.10 Change detection
+
+The engine keeps the last-known value for each tag in memory and writes a row into
+`tag_values` **only when the value differs**:
+
+```c
+changed = (v.i != last.i) || (v.f != last.f) || (v.good != last.good);
+```
+
+Exact compare, no deadband. A drifting analog writes a row on every poll — that is an
+accepted cost for milestone 1. If row counts turn out ugly, a deadband gets added later with
+real numbers behind it. SQLite has no stored procedures, so change detection lives in the
+library, not in the database.
+
+Quality participates in the compare, so a PLC dropping writes **one** `good = 0` row per tag
+on the transition rather than one per poll for as long as it is down.
+
+---
+
+## 8. Technical notes
+
+**Build.** `setup_msvc.bat` at the repo root finds the MSVC toolset with `vswhere` and
+calls `vcvars64.bat`, then sets the shared flags: `PLC_CFLAGS` for our own C++ (`/W4`),
+`PLC_CFLAGS_TP` and `PLC_CFLAGS_C` for third-party C++ and C (`/W0` — their warnings are
+not ours), and `PLC_LDFLAGS`. It takes `debug` or `release`, defaulting to debug.
+
+`lib` produces `library/obj/plc.lib`. The CLI and GUI compile their own sources and link
+that archive. Each product has its own `.bat` script that works standalone; the root
+`build.bat` sets the toolchain up once and calls all three in order, so `vcvars64` runs
+once rather than three times. Object files land in each product's `obj/`, binaries in
+`bin/`. Everything is recompiled every build — the tree is small enough that incremental
+logic would cost more than it saves — and stale objects are deleted first because `lib`
+and `link` glob `obj\*.obj`.
+
+Nothing in the build shells out to another build system. Dear ImGui ships no build system
+of its own by design: its sources compile straight into the GUI executable, backends
+included. ImPlot is the same shape and is compiled the same way, with the same `/W0`
+third-party flags (§7.1), and the GUI links `comdlg32.lib` for the native file dialog
+(§7.8).
+
+**SQLite.** Vendored as the amalgamation (`sqlite3.c` / `sqlite3.h` / `sqlite3ext.h`)
+under `library/third-party/sqlite/`, currently 3.53.4. Compiled with
+`SQLITE_THREADSAFE=0` — the engine is a single-threaded tick loop, so the mutexes are
+pure overhead. Compiled straight into the static library. WAL mode is required
+for the one-writer / many-readers arrangement. Project files live on local disk — SQLite
+on a network filesystem is not supported.
+
+**Sockets.** Winsock on Windows, BSD sockets on Linux. Non-blocking, so the tick loop
+never stalls on a slow or dead PLC. The platform difference is small enough to handle
+with a few `#ifdef`s rather than an abstraction layer.
+
+**Allen-Bradley (later).** EtherNet/IP / CIP tag access against modern processors
+(ControlLogix / CompactLogix class). Register a session, open a connection, read and
+write tags by symbolic name. The research task produces how-it-works notes plus reference
+links before any implementation.
+
+**Siemens (later).** S7 communication has no public specification; the protocol is known
+only through reverse-engineering. Research first, then implement.
+
+**Retention.** Not addressed in milestone 1. If row counts explode, retention or
+downsampling is added later.
+
+---
+
+## 11. Out of scope for milestone 1
+
+- Allen-Bradley and Siemens protocol implementations.
+- Dear ImGui feature work beyond getting the submodule compiling in an empty GUI exe.
+- Multi-threaded pollers.
+- SQLite on a network filesystem.
+- A full SCADA alarm/historian product.
+- Schema migrations. `project_open` refuses anything but version 1.
+- Guarding against two processes running an engine on the same file (§5.9).
+- Retention. If row counts explode, downsampling is a later problem.
+- Automated tests. The CLI is the test harness, and it is driven by hand.
+
+---
+
+## 12. Design — Allen-Bradley EtherNet/IP
+
+Milestone 4. How the protocol described in `docs/protocol-ethernet-ip.md` becomes the second
+entry in the table of §5.4. That document is the reference for anything on the wire; this
+one is only about the choices, and it cites the reference by section as `[proto §n]`.
+
+This section sits at the end rather than beside §5–§7 because §10 is referenced by number
+from `CLAUDE.md`, from `tasks.md`, and from a dozen places in this file. Renumbering four
+sections to gain a tidier table of contents is not worth it. §5.4 points here.
+
+### 12.1 Scope
+
+**Atomic tags only.** A tag's address is a symbolic path that resolves to one atomic value:
+`Pump1_Speed`, `Motor.Speed`, `Temps[4]`, `Program:MainProgram.Flow`. Reading a structure
+member by path returns that member's atomic type, so nothing here needs the Template
+Object, member offsets, nested template walks, or the `STRING` structure.
+
+That is the single largest scope decision in this milestone, and it deletes most of the
+work: `[proto §10.4]` alone is a member array, a name blob, a `;`-terminated vendor string,
+a nested walk, and a byte-offset unpacker, and it drags `STRING` in behind it because a
+`STRING` is a structure.
+
+What it costs: a UDT cannot be read in one request and then split apart locally. Reading
+six members of one structure is six tags and six entries in the batch rather than one read.
+At the scale this project targets — 2–3 PLCs, tens of tags (§1) — that trade is obviously
+right. It would be the wrong trade for a tool reading two hundred members of one structure.
+
+Also out of milestone 4, all recorded in §10 as deferred rather than refused:
+
+- **Whole-structure reads and the Template Object.** Above.
+- **Symbol Instance Addressing** `[proto §5.6]`. See §12.4.
+- **Program-scoped tag enumeration.** See §12.9. Program-scoped tags can be *read* — they
+  are just a symbolic path — they are simply not listed by browse.
+- **Bit-within-a-word access.** `MyDint.3` is a Studio 5000 convenience, not a wire address
+  `[proto §5.5]`. A standalone `BOOL` tag and a `BOOL` array element both work normally.
+
+### 12.2 Where it lands
+
+| File | Contents |
+| --- | --- |
+| `abcip.h` / `.cpp` | The whole protocol: encapsulation, CIP, path building, batching, type mapping. |
+| `net.h` / `.cpp` | The socket layer §5.1 deferred until something needed it. Winsock now, BSD at task 12. |
+
+`plc.cpp` gains one filled-in row in `g_protocols[PROTO_ABCIP]`. `PROTO_ABCIP` already
+exists in the enum (§5.3). Nothing in `project.*`, the schema, the CLI, or the GUI changes.
+
+`net.*` is deliberately thin: blocking connect with a timeout, blocking send, receive with a
+deadline, close. No abstraction over the two platforms beyond an `#ifdef` at the top, per
+§2. The engine is single-threaded and holds one socket per device, so there is nothing to
+multiplex and no reason for anything cleverer.
+
+### 12.3 The device address
+
+`Plc.address` carries an IP and a CIP route path in one string:
+
+```
+192.168.1.10                  bare IP, defaults to /1/0
+192.168.1.10/1/0              explicit: backplane, slot 0
+192.168.1.10/1/3              ControlLogix, processor in slot 3
+192.168.1.10/1/2/2/192.168.1.20/1/0    two hops [proto §6.2]
+```
+
+The text after the IP is a slash-separated list of route path elements, alternating port and
+link address, encoded exactly as `[proto §6.1]` describes — one byte per element, or the
+extended-link-address form when an element is not a single byte, which is what makes the
+embedded IP in the two-hop example work.
+
+A bare IP means `/1/0`, because that is right for every CompactLogix and for a ControlLogix
+with the processor in slot 0. TCP port is always 44818 and is not configurable; nothing
+puts a Logix processor on another port.
+
+**Parsed at connect, not at add.** `project_add_plc` is protocol-agnostic and stays that
+way; teaching it each protocol's address grammar is exactly the scattering §2 forbids. A
+malformed address therefore fails the connect with a plain message — `bad address
+"192.168.1.10/1/": route path ends mid-element` — and the device goes onto the ordinary
+5-second retry (§5.7) where it will keep failing with the same message until it is fixed.
+The message reaches the user through `Plc.health_text` and the status bar (§7.7), which is
+where a connect failure already surfaces. Validating at add would be a nicer experience and
+is a cheap thing to add later; it is not worth a protocol-shaped hole in the project API now.
+
+### 12.4 Messaging style: connected class 3, symbolic addressing
+
+**Connected, class 3, via `Large_Forward_Open`** `[proto §4.2]`, falling back to a standard
+`Forward_Open` if the large one is refused. Unconnected messaging is used only for the
+Forward Open and Forward Close themselves, which have no choice `[proto §4]`.
+
+Why connected: the payload ceiling is ~4000 bytes instead of ~504, per-message overhead is
+two bytes of sequence count instead of a repeated route path, and a Logix processor has few
+unconnected message buffers that a poller can starve `[proto §4]`.
+
+Why the fallback rather than just picking one: the splitting logic in §12.7 has to exist
+regardless, so a smaller connection is only slower, never broken. The fallback is a retry of
+the same call with different parameters, which is worth having for older firmware and for
+routing through an older bridge module `[proto §15.1]`.
+
+Parameters:
+
+| Field | Value | Why |
+| --- | --- | --- |
+| Connection size | 4000, then 500 on retry | `[proto §16.2]` |
+| O→T and T→O RPI | 1,000,000 µs | Not a schedule for class 3; only feeds the watchdog `[proto §14.1]` |
+| Connection timeout multiplier | 7 (×512) | 512 s watchdog — far longer than any poll period |
+| Transport type/trigger | `0xA3` | Server, application-triggered, class 3 |
+| Connection path | route path, then `20 02 24 01` | `[proto §4.2]` |
+| Originator vendor ID / serial | Fixed constants | Any values; they only have to match at Forward Close |
+| Connection serial number | Incrementing per open | Reuse while a connection is live returns `0x0100` |
+
+**Symbolic addressing, not Symbol Instance Addressing.** The optimized mode `[proto §5.6]`
+replaces a tag name with a 6-byte numeric ID and buys roughly 2.4× more tags per packet. It
+is declined for milestone 4 on three grounds:
+
+1. At tens of tags, one Large Forward Open packet holds the whole group either way. The
+   optimization buys nothing at this scale — it matters at hundreds of tags.
+2. It requires a browse at connect to obtain the IDs, turning a browse from a thing the user
+   asks for into a mandatory step on every connect.
+3. Instance IDs are silently invalidated by a program download, with no notification and a
+   real possibility of reading the wrong tag's value. Handling that correctly means a
+   re-browse path, a fallback to symbolic, and treating `0x04`/`0x05` as "re-browse" rather
+   than "no such tag" — a meaningful amount of machinery guarding against a failure mode
+   symbolic addressing simply does not have.
+
+A tag name is also the durable identity this project already assumes: §5.3 sizes `MAX_NAME`
+at 128 precisely so a symbolic path fits, and §7.4 states that a tag under a new name is a
+new tag. Symbolic addressing agrees with that; instance IDs would sit underneath it as a
+second, weaker identity. Recorded in §10 as deferred, with the note that the reason to
+revisit is tag count, not correctness.
+
+### 12.5 Connection state
+
+Hung off `Plc.state`, allocated by `connect`, freed by `disconnect`, exactly as §5.4
+specifies. `Plc.sock` holds the TCP socket it already holds.
+
+```c
+#define AB_MAX_PACKET  4004        /* Large Forward Open ceiling plus CPF overhead */
+#define AB_MAX_ROUTE   32          /* route path bytes; 16 words is a deep chassis */
+
+struct AbState {
+    /* session and connection */
+    uint32_t session;              /* from RegisterSession        [proto §2.4] */
+    uint32_t conn_id_to;           /* what we send on             [proto §4.2] */
+    uint32_t conn_id_ot;
+    uint16_t conn_serial;
+    uint16_t seq;                  /* connection sequence count   [proto §2.7] */
+    int      max_packet;           /* what Forward Open granted */
+
+    /* route, parsed once at connect */
+    unsigned char route[AB_MAX_ROUTE];
+    int           route_len;
+
+    /* the poll in flight */
+    int      first_tag, tag_count; /* the whole group poll_begin was given */
+    int      sent_upto;            /* tags already covered by completed packets */
+    int      batch_first, batch_count;  /* the packet on the wire right now */
+    int64_t  deadline_ms;
+    int      awaiting;             /* 1 = a reply is outstanding */
+
+    unsigned char tx[AB_MAX_PACKET];  int tx_len;
+    unsigned char rx[AB_MAX_PACKET];  int rx_len;
+};
+```
+
+`results[]` holds the poll's values until the whole group is done, so a multi-packet poll
+does not depend on the caller handing `poll_read` the same output buffer every time. With
+it, one `AbState` is about 16 KB — 8 KB of packet buffers, 6 KB of results, 2 KB of member
+mapping — so eight connected devices cost about 130 KB. It is a `calloc` per connected
+device and a `free` on disconnect; nothing is allocated on the poll path itself, which is
+what §5.7's "never allocates" is actually about.
+
+`sent_upto`, `batch_first` and `batch_count` are what let one `poll_begin` become several
+round trips — see §12.7.
+
+### 12.6 A tag name becomes a request path
+
+`Tag.name` **is** the symbolic path. The builder walks it once per request:
+
+| In the name | On the wire | Reference |
+| --- | --- | --- |
+| A component between dots | `91 <len> <chars> [pad]` | `[proto §3.3]` |
+| `[n]`, n ≤ 255 | `28 <n>` | `[proto §5.3]` |
+| `[n]`, n ≤ 65535 | `29 00 <UINT>` | |
+| `[n]`, larger | `2A 00 <UDINT>` | |
+| `[a,b]` or `[a,b,c]` | One member segment per index, in order | |
+| `Program:MainProgram` | Nothing special — a component containing a colon | `[proto §5.4]` |
+
+`Program:` needing no special case is worth noticing: it is literally a symbolic segment
+whose text contains a colon, so the generic component encoder already handles it.
+
+`Motor.Speed` becomes two symbolic segments; `Temps[4]` becomes one symbolic segment and one
+member segment; `Program:Main.Line[2].Speed` becomes symbolic, symbolic, member, symbolic.
+
+The path is built into `tx` directly while composing the request — there is no separate path
+object and no cache. A 128-byte name is at most 130 bytes of path, the request path size
+field holds 255 words `[proto §15.1]`, so nothing here can overflow.
+
+A name the builder cannot parse — unbalanced brackets, an empty component, a non-numeric
+index — fails **that tag**, not the group: its `Value` comes back `good = 0` and it is
+skipped in the batch. One mistyped tag must not stop the other nineteen from logging.
+
+### 12.7 A group becomes one or more packets
+
+A group's tags are already a contiguous slice (§5.3), and `poll_begin` receives the whole
+slice. It batches them with Multiple Service Packet `[proto §9]`.
+
+**Packing.** Walk the slice, adding tags until the next one would overflow either budget:
+
+- *Request*: 6 bytes of MSP service and path, 2 of count, then per tag 2 bytes of offset
+  plus 1 service + 1 path size + the path + 2 element count.
+- *Reply*: 2 bytes of count, then per tag 2 bytes of offset plus 4 of reply header, 2 of
+  type code, and the value.
+
+**The reply budget is computable here, which `[proto §9]` warns it generally is not.** That
+warning is about a client that does not know what it is asking for. This one does: every tag
+carries a declared type (§5.3), so the reply size of each member is known before the request
+is sent. The declared type can turn out to be wrong — §12.8 — but a wrong atomic type is at
+most 4 bytes off, and the budget is checked against `max_packet` with slack. Atomic-only
+scope is doing real work here: the largest possible member reply is 8 bytes, so no single
+tag can ever fail to fit, which is why the fragmented services `[proto §7.2]` are not needed
+at all.
+
+**Several packets per `poll_begin`.** If the slice does not fit in one packet, `poll_begin`
+sends the first batch and sets `sent_upto`. `poll_read` returns `0` while a reply is
+outstanding; when one lands it fills that batch's slice of `out`, advances `sent_upto`, and
+either sends the next batch and returns `0` again, or returns `1` when the slice is done.
+
+The surface in §5.4 already permits this — `poll_read` returning `0` for not-ready is
+exactly the hook — and the engine needs no change. It also means a group whose tags cannot
+be read in one round trip costs several ticks rather than blocking, which is the behavior
+§5.4 was designed for.
+
+**Per-member status.** Each embedded reply carries its own general status `[proto §9]`, so
+a tag that fails — bad name, wrong type, does not exist — comes back `good = 0` while the
+rest of the batch fills normally. The outer status is parsed but not trusted: firmware
+varies on whether it reports `0x1E`, so every member is checked regardless.
+
+### 12.8 CIP types onto our four
+
+`Value` has four types (§5.3). The reply carries the actual CIP type on every read
+`[proto §7.1]`, so a mismatch is detected every poll, for free.
+
+**Rule: a lossless widening is accepted silently; anything else is a mismatch.** A tag
+declared `DINT` that is really a `SINT` reads correctly and is not worth an error. A tag
+declared `DINT` that is really a `REAL` is a genuine configuration mistake and must say so.
+
+| CIP type | Accepted for | |
+| --- | --- | --- |
+| `0xC1` BOOL | `TAG_BOOL` | |
+| `0xC2` SINT | `TAG_INT`, `TAG_DINT` | widening |
+| `0xC3` INT | `TAG_INT`, `TAG_DINT` | widening |
+| `0xC4` DINT | `TAG_DINT` | |
+| `0xC6` USINT | `TAG_INT`, `TAG_DINT` | widening |
+| `0xC7` UINT | `TAG_DINT` | widening; will not fit `TAG_INT` |
+| `0xCA` REAL | `TAG_REAL` | |
+| `0xD1` BYTE | `TAG_INT`, `TAG_DINT` | bit string, read as an integer |
+| `0xD2` WORD | `TAG_DINT` | |
+| `0xD3` DWORD | `TAG_DINT` | |
+| anything else | — | mismatch |
+
+"Anything else" is `LINT`, `ULINT`, `UDINT`, `LREAL`, `LWORD`, the time and date types, and
+every structure (`A0 02 …`) — including a `STRING` tag and any UDT read whole, which is how
+§12.1's scope decision shows up at runtime. `UDINT` is a mismatch rather than a widening
+because an unsigned 32-bit value does not fit `TAG_DINT`'s signed 32 bits.
+
+**On mismatch:** that tag's `Value` is `good = 0` and `Tag.health` becomes `HEALTH_BAD`, with
+the explanation naming both types — `Pump1_Speed: declared DINT, PLC reports REAL`. The
+group is unaffected. A `good = 0` row is written by the ordinary change-detection path
+(§5.10), which is the same thing a dropped device produces, so a chart shows a visible bad
+patch rather than a flat line. Nothing is coerced, ever: silently turning a `REAL` into a
+`DINT` would put a plausible wrong number on a trend, which is worse than a gap.
+
+This settles the "type coercion" item that has been open in §10 since task 4.
+
+`BOOL` is read as a full byte, `0x00` or non-zero `[proto §11.1]`, and normalised to
+`Value.i` of 0 or 1 so change detection and the GUI see what they already expect.
+
+### 12.9 What browse returns
+
+`plc_browse` (§5.8) runs the Symbol Object enumeration `[proto §10.1]`: `Get Instance
+Attribute List` for attributes 1 and 2, paged, continuing from the last instance ID plus one
+while the status is `0x06`.
+
+It returns **atomic, non-array, controller-scope tags**, with their `TAG_*` type from the
+mapping in §12.8. Filtered out `[proto §10.2]`:
+
+| Skipped | Why |
+| --- | --- |
+| Structures — type bit 15 set | Out of scope (§12.1). Members can still be typed by hand. |
+| Arrays — type bits 14–13 non-zero | The bare name is not a readable address, and enumerating elements would flood `max`. |
+| Names beginning `__`, or with type bit 12 set | Rockwell internal. |
+| `Program:` entries | Those are programs, not tags (§12.1). |
+| Types outside the §12.8 table | Nothing useful could be done with the name. |
+
+The skipped count is reported through `plc_last_error()` rather than dropped —
+`browse: 47 tags listed, 112 skipped (89 structures, 20 arrays, 3 unsupported types)` — so
+a browse that returns a third of a controller does not look like the whole of it. If the
+controller has more listable tags than `max`, browse fills `max`, says so the same way, and
+returns `max`.
+
+Arrays are the one filter worth second-guessing. `Temps` as a name is not readable and
+`Temps[0]`…`Temps[99]` would exhaust `max` on one tag, so neither listing it plainly nor
+expanding it is right. Reporting the count in the skip message is the honest middle, and a
+user who wants `Temps[4]` types it. A later improvement — listing the base name with its
+dimensions as a hint the user completes — is noted in §10.
+
+Program-scoped enumeration is deferred (§12.1). It is one more nested loop `[proto §10.3]`,
+not hard, but it multiplies round trips against a bounded `max` and controller scope is
+enough to prove the protocol works. Recorded in §10.
+
+### 12.10 Connect, timeout, reconnect
+
+**Connect** is three steps, all of which must succeed:
+
+1. TCP connect to port 44818, 3-second timeout.
+2. `RegisterSession` `[proto §2.4]`.
+3. `Large_Forward_Open`, then `Forward_Open` on failure `[proto §4.2]`.
+
+Step 3 is not optional, and this matters. A TCP connect and a `RegisterSession` that both
+succeed prove only that the **Ethernet module** is alive; if the processor is missing,
+faulted, or in a different slot than the address claims, that surfaces at the Forward Open
+and nowhere earlier `[proto §14.3]`. A connect that stopped after step 2 would report a
+healthy device that cannot read a single tag. `Plc.connected` therefore means all three
+steps passed, which makes §5.4's "device health is whether `connect` succeeded" true for a
+real device.
+
+**Disconnect** sends `Forward_Close` then `UnRegisterSession`, then closes the socket. Both
+are best-effort — a failure is ignored, since the socket close achieves the same thing — but
+the Forward Close is worth attempting: a Logix processor has a bounded connection pool, and
+connections left open sit there until their watchdog expires `[proto §4.3]`.
+
+**The poll timeout** — the item open in §10 since task 7, which §5.7 has never had.
+
+`poll_begin` stamps `deadline_ms = now + 2000`. `poll_read` checks it before anything else
+and returns `-1` when it has passed. The 2 seconds matches the one-shot spin already
+specified in §5.8, so there is one timeout number in the library, not two.
+
+The engine's step 5 (§5.7) needs no change at all, which this section originally assumed it
+would. It already routes a `-1` from `poll_read` into `drop_plc` — bad rows for every tag in
+the group, disconnect, `retry_at_ms = now + 5000` — because task 7 wrote that path for a
+protocol that reports a read failure. A timeout is a read failure, so it arrives at exactly
+the right place on its own. Milestone 4 supplies the deadline; the engine already had the
+recovery.
+
+Treating a poll timeout as a **connection loss** rather than a failed group is deliberate.
+On a class-3 connection a missing reply does not mean the request failed; it means a reply
+may still arrive, and it would then be matched against the next request's sequence count
+`[proto §2.7]`. Rebuilding is the only clean recovery, and the existing 5-second retry path
+already does exactly that. The alternative — resynchronising on the sequence count — is more
+code guarding a case that a rebuild handles correctly.
+
+This change is protocol-neutral and lives in the engine, so it applies to S7 later. The
+simulator's `poll_read` never returns `-1`, so nothing in milestone 1 behaves differently.
+
+**Reconnect** is the existing 5-second retry (§5.7), and it rebuilds from the TCP connect
+every time. Nothing partial is reusable: a session handle is void on a new TCP connection
+and a connection ID is void in a new session `[proto §14.3]`. Symbolic addressing means
+there is nothing cached across a reconnect to invalidate — which is the second payoff of
+§12.4's decision, after the one about program downloads.
+
+**Keepalive, and the one surface change.** Two timers can kill an idle connection: the CIP
+watchdog, which §12.4 sets to 512 s, and the target's encapsulation session inactivity
+timeout, which is a device-side setting commonly around 120 s and not ours to control
+`[proto §14.2]`. Ordinary polling resets both. A project whose only group has a long period
+would drop between polls and log a spurious bad row on every cycle.
+
+The fix needs a hook the surface does not have, because the engine calls into a protocol
+only when a group is due. §5.4 gains one nullable entry:
+
+```c
+int (*idle)(Plc *plc);   /* optional, may be null — nothing is due for this device */
+```
+
+The engine calls it in step 4 for a connected PLC with nothing in flight and no group due.
+`abcip` sends an encapsulation `NOP` `[proto §2.2]` if 30 seconds have passed since the last
+traffic; the simulator leaves it null; S7 gets the same option for free later.
+
+**Raised at the 10b review and approved.** Task 10 says "nothing above the protocol surface
+should change", and this is a change *to* the surface — one nullable pointer and one `if` in
+the tick loop, but a change, so it was put to the human rather than assumed. The alternative
+considered and rejected was to leave it out and document that poll periods above about a
+minute churn the connection: a trending tool plausibly has a 5-minute group, and that group
+would write a `good = 0` row for every tag and reconnect on every cycle, forever.
+
+### 12.11 Writes
+
+`write` sends one Write Tag `[proto §7.3]` on the connection — a single request, not
+batched. Writes come off the queue one at a time (§5.7) and are rare enough that batching
+them would be machinery without a customer.
+
+The type code is built from the tag's declared type using §12.8's table in reverse:
+`TAG_BOOL` → `0xC1`, `TAG_INT` → `0xC3`, `TAG_DINT` → `0xC4`, `TAG_REAL` → `0xCA`. A
+declared type that does not match the tag returns `0xFF` with extended status `0x2107`
+`[proto §12.3]`, which is reported as the mismatch it is.
+
+**This closes the "confirming a write" item** open in §10 since task 8. Against the
+simulator a write could not be confirmed, because the simulator moves tags on its own one
+poll in four and the read-back usually disagreed for unrelated reasons (§6.5). A real
+protocol answers directly: Write Tag returns a CIP status, and success means the processor
+took the value. The CLI's read-back becomes a genuine confirmation rather than noise, and
+`write` returning 0 means something for the first time.
+
+Writing a bit inside an integer is not supported (§12.1). Read Modify Write `[proto §7.5]`
+exists and is the correct mechanism, but the tag model has no notion of a bit within a word,
+and inventing one for this would reach up out of the protocol file into `Tag` and the two
+front ends — exactly the scattering §2 forbids. A standalone `BOOL` and a `BOOL` array
+element both write normally.
+
+### 12.12 Health check
+
+Unchanged, and that is the point. `tag_check` stays **null** for Allen-Bradley: CIP offers no
+"does this tag exist" service short of reading it, so §5.8's existing fallback — read the tag
+— is already the right answer and no new code appears. Device health is `connect` succeeding,
+which per §12.10 now genuinely proves the processor is reachable rather than just its
+Ethernet module.
+
+### 12.13 Verifying this without a processor
+
+There is no Allen-Bradley hardware on hand, so 10c cannot be driven the way milestones 1–3
+were. What can and cannot be checked:
+
+**Checkable now, in a throwaway harness like the one 9b-1 used:**
+
+- Path building. Feed names, compare bytes against the worked encodings in `[proto §5]`.
+- Frame encoding. `RegisterSession`, `Forward_Open`, and a connected Read Tag compared byte
+  for byte against `[proto §15.2]`, which exists in the reference for exactly this purpose.
+- Reply parsing. Canned replies in, `Value`s out, including the variable additional-status
+  offset that `[proto §3.2]` warns about.
+- The type mapping table, both directions, including every mismatch case.
+- Batch packing arithmetic — that the packer's own size prediction matches the bytes it then
+  emits, at boundaries either side of `max_packet`.
+- Address parsing, including the two-hop and extended-link-address forms.
+
+**A software target was considered and declined.** `cpppo` can serve named tags over
+EtherNet/IP (`python -m cpppo.server.enip`), which would have driven the socket layer, the
+encapsulation framing, and `RegisterSession` over a genuine socket. It was put to review at
+task 10c and turned down: it is **not** a Logix, so its browse, its status codes and its
+packet limits would not match a processor, and if it does not implement Forward Open the way
+one does the run proves only that TCP and the session layer work. A green result against it
+would have looked like more assurance than it was, which is the wrong thing for a protocol
+file to carry. Milestone 4 is therefore verified by the harness above and by nothing else,
+and says so.
+
+**Not checkable until there is hardware:** Forward Open negotiation and the large-to-standard
+fallback, real status and extended-status codes, browse against a real tag database and the
+filters in §12.9, real packet-size limits and the multi-packet path, and the timeout and
+reconnect behavior of a genuine device.
+
+So 10c is finished to the limit of what a machine with no PLC on it can show, and the pass
+against a real processor stays genuinely open — tracked in §10 and in `tasks.md`, not quietly
+folded into "done". Until that pass happens, every claim about this protocol file is a claim
+about its encoders, not about its behavior against Rockwell hardware.

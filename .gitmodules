@@ -1,0 +1,16 @@
+[submodule "gui/third-party/imgui"]
+	path = gui/third-party/imgui
+	url = https://github.com/ocornut/imgui.git
+[submodule "gui/third-party/implot"]
+	path = gui/third-party/implot
+	url = https://github.com/epezent/implot
+[submodule "enet-tool/third-party/imgui"]
+	path = enet-tool/third-party/imgui
+	url = https://github.com/ocornut/imgui.git
+[submodule "scada/hmi-library/third-party/tomlc17"]
+	path = scada/hmi-library/third-party/tomlc17
+	url = https://github.com/cktan/tomlc17.git
+[submodule "scada/hmi-editor/third-party/imgui"]
+	path = scada/hmi-editor/third-party/imgui
+	url = https://github.com/ocornut/imgui.git
+	branch = docking

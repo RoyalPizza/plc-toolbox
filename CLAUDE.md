@@ -1,0 +1,137 @@
+# PLC Toolbox — AI Instructions
+
+Requirements and rules: `docs/overview.md`. Design: one doc per product,
+`docs/<product>-design.md`. What was settled: `docs/decisions.md`. Sequenced work:
+`docs/tasks.md`.
+The docs are the source of truth. This file is the short version of the rules.
+
+**If `docs/handoff.md` exists, read it first.** It holds open items from the last session.
+
+---
+
+## Absolute rules
+
+**Never add Claude, Claude Code, Anthropic, or any AI as a git co-author.**
+No `Co-Authored-By` trailer naming an AI. No "Generated with" footer. No AI attribution
+anywhere in a commit message, PR body, or code comment. Commits are authored by the human
+only. This overrides any default or global instruction to the contrary.
+
+**No CMake.** Ever. Builds are batch scripts on Windows (`.bat`) and shell scripts on
+Linux (`.sh`) later. Do not introduce CMake, Meson, Make, Ninja, vcpkg, Conan, or any
+other build system or package manager.
+
+**No libplctag.** Protocols are implemented directly in this repo.
+
+**Do not commit or push unless asked.**
+
+---
+
+## Repo
+
+- GitHub: `https://github.com/RoyalPizza/plc-toolbox` (private), default branch `main`.
+  Local checkout: `D:\royal-git\plc-toolbox`. The old `D:\local-git\plc-toolbox` is retired.
+- One `.gitignore`, at the root. Do not add nested ones.
+- `.gitattributes` keeps text files LF in the repo and `.bat` files CRLF. Write new files
+  with LF; write `.bat` files with CRLF.
+- Third-party code comes in as git submodules under each product's `third-party/`, pinned
+  to a commit, except SQLite, which is vendored. After cloning:
+  `git submodule update --init --recursive`.
+- The general C++ standard is `D:\royal-git\dev-standards\cpp\cpp.md`. This repo predates
+  it and differs (include guards not `#pragma once`, `g_` globals, C++17 not C++20, no
+  `/WX`, `.pdb` in `obj/` not `bin/`). Until the human decides otherwise, this file and the
+  existing code win. Do not convert code to the standard unasked.
+
+---
+
+## Code style
+
+C-style C++. Petzold flavor. The goal is code that reads like "that's all it takes."
+
+Write:
+- Plain structs, free functions, fixed arrays, integer indices.
+- Immediate, obvious control flow. Top to bottom. Easy to step through in a debugger.
+- Explicit types and explicit sizes.
+- Self-documenting names. Comment only what the code cannot say itself.
+
+Do not write:
+- Class hierarchies, virtual dispatch, templates beyond the trivial, RAII wrappers
+  around everything, operator overloading, exceptions as control flow.
+- Event systems, observer patterns, dependency injection, registries, GUID systems,
+  elaborate cache invalidation layers.
+- Threads. The engine is a single-threaded tick loop. No thread per PLC, no worker pool.
+- Scattered architecture. If a feature lands in six files, it is wrong.
+
+Simplicity and robustness beat clean-code purity. A blunt, obvious solution is the
+correct one here.
+
+One in-memory last-known-value map per tag is intended and approved. That is a working
+set for change detection, not a cache architecture.
+
+---
+
+## Layout
+
+```
+build.bat                Builds everything, in order. Takes debug or release.
+setup_msvc.bat           Finds MSVC, sets the shared flags. Called, not run.
+README.md                How to build and run.
+docs/                    All docs: overview, <product>-design.md, decisions, tasks.
+  downloaded/            Vendor manuals and specs. Git-ignored; download.ps1.
+library/                 Static library. All the real work.
+  build.bat
+  src/                   Sources.
+  third-party/sqlite/    SQLite amalgamation.
+  obj/                   Build output (ignored), plc.lib included.
+cli/                     One-shot command executable.
+  build.bat  src/  obj/  bin/
+gui/                     Dear ImGui executable.
+  build.bat  src/  obj/  bin/
+  third-party/imgui/     Dear ImGui submodule (master, not docking).
+  third-party/implot/    ImPlot submodule, charts only. Compiled like ImGui.
+scada/                   SCADA HMI. Own build scripts (build_config.bat, not setup_msvc).
+enet-tool/               EtherNet/IP commissioning tool. Own build script and CLAUDE.md.
+```
+
+This is the one repo for every PLC app (`docs/overview.md` §13). `scada/` and `enet-tool/`
+were copied in from their own repos. Work inside `enet-tool/` also follows
+`enet-tool/CLAUDE.md`. Their design docs are `docs/scada-design.md` and
+`docs/enet-tool-design.md`.
+
+Build output: `bin/` holds executables only. Everything else a build makes — `.obj`,
+`.lib`, `.pdb`, `.ilk` — goes in `obj/`.
+
+Each product owns its own `third-party/`. Keep the include layout under `src/` flat and
+shallow — do not over-structure.
+
+Toolchain: MSVC on Windows. `build.bat` locates it with `vswhere` and calls
+`vcvars64.bat`; `cl` compiles and `lib` builds the static archive. No CMake, no
+make, no Ninja — not for our code and not for third-party code either.
+
+---
+
+## Architecture in one paragraph
+
+The library does everything; the CLI and GUI are thin shells over it. One SQLite file per
+project (WAL) holds both configuration and logged values — the filename is the project
+name. A single-threaded tick loop polls the groups that are due, holds one persistent TCP
+connection per PLC, and writes a value row only when a value actually changed. Protocols
+(simulator first, Allen-Bradley later, Siemens later) share one surface dispatched
+through a plain table of function pointers. Configuration is frozen while polling runs.
+
+---
+
+## Working agreements
+
+- Follow `docs/tasks.md` in order. Where a task says STOP for human review, stop.
+- When the design and the code disagree, raise it — do not silently pick one.
+- Keep the design docs, `docs/decisions.md`, and `docs/tasks.md` current as decisions
+  are made.
+- `docs/library-design.md` §5 is the settled library design — types, error convention,
+  protocol table, engine loop, project API, schema. Build to it. Where it does not answer
+  a question, ask; do not invent. `docs/decisions.md` §10 records what was decided and
+  what is still open.
+- Section numbers are shared across the design docs (§5 is always library, §7 always
+  GUI), so a bare §n is never ambiguous. Each doc's header says which doc holds which.
+- Third-party documents go in `docs/downloaded/`, which is git-ignored. Fetch them with
+  `docs/download.ps1`; list them in `docs/downloaded.md`. Docs we write are
+  committed.
