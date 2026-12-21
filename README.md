@@ -4,6 +4,8 @@ A small utility for talking to PLCs: browse tags, read tags, write tags, log val
 and chart the history. A technician's tool for testing tags and trending a handful of
 signals — not a SCADA package.
 
+![PLC Toolbox with a demo project of simulated tags](docs/screenshots/tags.png)
+
 Three products. The library does all the real work; the other two are thin shells over it.
 
 | | |
