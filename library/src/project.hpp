@@ -68,6 +68,10 @@ int project_series(Project* project, int tag_index, int64_t from_ms, int64_t to_
 int project_curve(Project* project, int tag_index, int64_t from_ms, int64_t to_ms, int interval_ms,
                   double* times, double* values, int max);
 
+// The recorded value in force at one instant, for a cursor on a chart. Returns 1, or 0 if nothing
+// had been recorded yet.
+int project_value_at(Project* project, int tag_index, int64_t t_ms, Value* out);
+
 // Value writing. The engine is the only caller: it opens a transaction on the
 // first changed value of a tick and commits it at the end of that tick.
 int project_begin(Project* project);

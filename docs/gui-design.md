@@ -203,13 +203,13 @@ one write path in the library and milestone 2 already exercised it.
 
 ### 7.5 Charts page — the saved chart configuration, replayed
 
-Left, the list of charts in the project, with New, Rename, and Delete. Right, the selected
-chart's editor above its plot.
+One toolbar, then the names of the series, then the plot in all the room that is left (owner,
+2026-12-24: the list on the left and the editor above the plot took too much of it).
 
-Editor fields, one per schema column (§5.9): name, window (`window_ms`), sample interval
-(`interval_ms`), Y auto or manual, and manual min/max. Under them the series list: each
-`chart_tags` row as a color swatch, the tag's `PLC / Group / Tag` name, and a remove button.
-Adding a series is a combo box over the project's tags.
+The toolbar holds the chart picker, **New chart**, **Choose tags** (a popup with every tag,
+ticked if it is on the chart), **Settings** (a popup: name, seconds shown, scale, delete), and
+Pause / Go to newest. `interval_ms` is not offered: it only matters when a window holds too many
+rows to draw. Clicking a series name hides its line until it is clicked again; that is not saved.
 
 **Series color is a preset palette.** Eight distinguishable colors in `plc.hpp`; adding a tag
 takes the next unused one, and clicking the swatch cycles through the table.
@@ -260,8 +260,11 @@ for (int s = 0; s < chart->series_count; s++) {
 gets a second point one poll before the row that ended it, so it stays flat for as long as it was
 seen to hold and slopes only across the one poll in which it moved. No smoothing beyond that: a
 spline would draw peaks the PLC never had. A window with more rows than `MAX_PLOT_POINTS` falls
-back to `project_series`, which is the only place `interval_ms` matters for a number. Bools use
-`project_series` and `PlotStairs`.
+back to `project_series`, which is the only place `interval_ms` matters. Bools use the same rows
+with `PlotStairs`, so a pulse one poll long is drawn.
+
+**Hovering** draws a line under the mouse and lists what every series was at that moment, from
+`project_value_at`: recorded values, not ones read off the drawn line.
 
 `project_series` hands back `double` times in Unix **seconds** so ImPlot's time
 axis takes them directly, and `double` values pulled from whichever column the row filled. A

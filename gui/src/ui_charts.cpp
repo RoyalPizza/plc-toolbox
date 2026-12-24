@@ -1,9 +1,9 @@
-// The Charts page: the chart list on the left, and on the right the selected
-// chart's editor above its ImPlot plot, replaying the stored history as a
-// last-known-value hold. See docs/gui-design.md section 7.5.
+// The Charts page: one toolbar, the names of the series, and the plot in all the
+// room that is left. Choosing tags and settings are popups. See
+// docs/gui-design.md section 7.5.
 //
 // A chart, unlike a device, is edited in place -- turning its knobs cascades
-// nothing -- so the editor stages its fields and Apply writes them. Chart CRUD
+// nothing -- so the settings stage their fields and Save writes them. Chart CRUD
 // is stopped-only, like every other configuration change; the plot draws either
 // way, which is the point of it.
 
@@ -17,8 +17,13 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
-#define LIST_WIDTH 200.0f
+#define CHART_COMBO_WIDTH 220.0f
+#define FIELD_WIDTH 160.0f
+#define TAG_LIST_ROWS 14
+#define MAX_WINDOW_SECONDS (7 * 24 * 3600)
+#define CURSOR_VALUE_WIDTH 90.0f
 
 // What a brand new chart opens at. The interval is the finest detail drawn, so it is kept near
 // the poll rates people use: a slower one hides changes that were recorded.
@@ -68,78 +73,125 @@ static unsigned int next_palette_color(unsigned int color)
     return plc_palette_color(0);
 }
 
-// "PLC / Group / Tag", which is how a series has to read on a legend where two
-// devices can both have a tag called Level.
-static void tag_label(Project* project, int tag_index, char* buf, int size)
+// The tag's name, with its PLC in front only when there is more than one PLC to
+// tell apart.
+static void tag_label(const Project* project, int tag_index, char* buf, int size)
 {
-    Tag* t = &project->tags[tag_index];
-    Group* g = &project->groups[t->group_index];
-    Plc* c = &project->plcs[g->plc_index];
-
-    snprintf(buf, (size_t)size, "%s / %s / %s", c->name, g->name, t->name);
+    const Tag* t = &project->tags[tag_index];
+    const Plc* plc = &project->plcs[project->groups[t->group_index].plc_index];
+    if (project->plc_count > 1)
+    {
+        snprintf(buf, (size_t)size, "%s / %s", plc->name, t->name);
+        return;
+    }
+    snprintf(buf, (size_t)size, "%s", t->name);
 }
 
-static int chart_has_tag(Project* project, Chart* c, int tag_index)
+// Keyed by id as well as index, since indices move when tags are added or deleted.
+static bool series_is_hidden(const Project* project, const Ui* ui, int tag_index)
 {
-    for (int s = 0; s < c->series_count; s++)
-    {
-        if (project->chart_tags[c->first_series + s].tag_index == tag_index)
-        {
-            return 1;
-        }
-    }
-    return 0;
+    return ui->hidden_tag_id[tag_index] == project->tags[tag_index].id;
 }
 
 // ---------------------------------------------------------------------------
-//  The chart list. New and Delete live here; renaming is the editor's name
-//  field, because a chart is edited in place and Apply is already the button
-//  that writes one.
+//  The popups: a new chart, which tags are on this one, and its settings.
 // ---------------------------------------------------------------------------
 
-static void draw_list(Project* project, Ui* ui, int chart_index, ChartAction* act)
+static void draw_new_popup(Ui* ui, ChartAction* act)
 {
-    for (int i = 0; i < project->chart_count; i++)
+    if (!ImGui::BeginPopup("newchart"))
     {
-        ImGui::PushID(i);
-        if (ImGui::Selectable(project->charts[i].name, i == chart_index))
-        {
-            snprintf(ui->sel_chart, sizeof(ui->sel_chart), "%s", project->charts[i].name);
-        }
-        ImGui::PopID();
+        return;
     }
-
-    ImGui::Separator();
-    ImGui::BeginDisabled(project->running != 0); // stopped only (7.5)
-
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##newchart", "new chart name", ui->new_chart_name,
-                             sizeof(ui->new_chart_name));
-    if (ImGui::Button("New chart"))
+    if (ImGui::IsWindowAppearing())
+    {
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::SetNextItemWidth(ui_px(CHART_COMBO_WIDTH));
+    bool entered =
+        ImGui::InputTextWithHint("##name", "chart name", ui->new_chart_name,
+                                 sizeof(ui->new_chart_name), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    if (ImGui::Button("Create") || entered)
     {
         act->add_chart = 1;
+        ImGui::CloseCurrentPopup();
     }
-
-    ImGui::BeginDisabled(chart_index < 0);
-    if (ImGui::Button("Delete chart"))
-    {
-        act->del_chart = chart_index;
-    }
-    ImGui::EndDisabled();
-
-    ImGui::EndDisabled();
+    ImGui::EndPopup();
 }
 
-// ---------------------------------------------------------------------------
-//  The editor. Fields are staged in Ui and written by Apply, so a half-typed
-//  window width is never a stored one.
-// ---------------------------------------------------------------------------
-
-static void draw_editor(Project* project, Ui* ui, int chart_index, ChartAction* act)
+// Every tag in the project, ticked if it is on the chart. Clicking the colour of
+// a ticked one changes it.
+static void draw_tags_popup(Project* project, int chart_index, ChartAction* act)
 {
+    if (!ImGui::BeginPopup("charttags"))
+    {
+        return;
+    }
     Chart* c = &project->charts[chart_index];
+    char label[MAX_NAME * 2 + 8];
+    if (project->tag_count == 0)
+    {
+        ImGui::TextUnformatted("Add tags on the Tags page first.");
+    }
 
-    if (ui->chart_edit_id != c->id)
+    float row = ImGui::GetFrameHeight();
+    bool scrolls = project->tag_count > TAG_LIST_ROWS;
+    if (scrolls)
+    {
+        ImGui::BeginChild("list", ImVec2(ui_px(560.0f), row * TAG_LIST_ROWS));
+    }
+    for (int i = 0; i < project->tag_count; i++)
+    {
+        const ChartTag* on_chart = nullptr;
+        for (int s = 0; s < c->series_count; s++)
+        {
+            if (project->chart_tags[c->first_series + s].tag_index == i)
+            {
+                on_chart = &project->chart_tags[c->first_series + s];
+            }
+        }
+
+        ImGui::PushID(i);
+        bool ticked = on_chart != nullptr;
+        if (ImGui::Checkbox("##on", &ticked))
+        {
+            (ticked ? act->add_series : act->del_series) = i;
+        }
+        ImGui::SameLine();
+        if (on_chart == nullptr)
+        {
+            ImGui::Dummy(ImVec2(row, row));
+        }
+        else if (ImGui::ColorButton("##color", rgb_to_vec4(on_chart->color),
+                                    ImGuiColorEditFlags_NoTooltip, ImVec2(row, row)))
+        {
+            act->color_series = i;
+            act->color = next_palette_color(on_chart->color);
+        }
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        tag_label(project, i, label, sizeof(label));
+        ImGui::TextUnformatted(label);
+        ImGui::PopID();
+    }
+    if (scrolls)
+    {
+        ImGui::EndChild();
+    }
+    ImGui::EndPopup();
+}
+
+// Fields are staged in Ui and written by Save, so a half-typed number is never a
+// stored one.
+static void draw_settings_popup(Project* project, Ui* ui, int chart_index, ChartAction* act)
+{
+    if (!ImGui::BeginPopup("chartsettings"))
+    {
+        return;
+    }
+    Chart* c = &project->charts[chart_index];
+    if (ui->chart_edit_id != c->id || ImGui::IsWindowAppearing())
     {
         snprintf(ui->chart_name, sizeof(ui->chart_name), "%s", c->name);
         ui->chart_window_ms = c->window_ms;
@@ -150,136 +202,213 @@ static void draw_editor(Project* project, Ui* ui, int chart_index, ChartAction* 
         ui->chart_edit_id = c->id;
     }
 
-    ImGui::BeginDisabled(project->running != 0); // stopped only (7.5)
-
-    ImGui::SetNextItemWidth(ui_px(200.0f));
-    ImGui::InputText("Name##chart", ui->chart_name, sizeof(ui->chart_name));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ui_px(130.0f));
-    ImGui::InputInt("Window (ms)", &ui->chart_window_ms, 1000, 10000);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ui_px(130.0f));
-    ImGui::InputInt("Interval (ms)", &ui->chart_interval_ms, 100, 1000);
-
-    bool y_auto = (ui->chart_y_auto != 0);
-    if (ImGui::Checkbox("Y auto", &y_auto))
+    ImGui::PushItemWidth(ui_px(FIELD_WIDTH));
+    ImGui::InputText("Name", ui->chart_name, sizeof(ui->chart_name));
+    int seconds = ui->chart_window_ms / 1000;
+    if (ImGui::InputInt("Seconds shown", &seconds, 10, 60))
+    {
+        seconds = seconds < 1 ? 1 : seconds > MAX_WINDOW_SECONDS ? MAX_WINDOW_SECONDS : seconds;
+        ui->chart_window_ms = seconds * 1000;
+    }
+    bool y_auto = ui->chart_y_auto != 0;
+    if (ImGui::Checkbox("Fit the scale to the values", &y_auto))
     {
         ui->chart_y_auto = y_auto ? 1 : 0;
     }
-
-    ImGui::SameLine();
     ImGui::BeginDisabled(y_auto);
-    ImGui::SetNextItemWidth(ui_px(110.0f));
-    ImGui::InputDouble("Y min", &ui->chart_y_min, 0.0, 0.0, "%.3f");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ui_px(110.0f));
-    ImGui::InputDouble("Y max", &ui->chart_y_max, 0.0, 0.0, "%.3f");
+    ImGui::InputDouble("Lowest", &ui->chart_y_min, 0.0, 0.0, "%.3f");
+    ImGui::InputDouble("Highest", &ui->chart_y_max, 0.0, 0.0, "%.3f");
     ImGui::EndDisabled();
+    ImGui::PopItemWidth();
 
-    ImGui::SameLine();
-    if (ImGui::Button("Apply"))
+    if (ImGui::Button("Save"))
     {
         act->apply_chart = chart_index;
+        ImGui::CloseCurrentPopup();
     }
-
-    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Delete chart"))
+    {
+        act->del_chart = chart_index;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 // ---------------------------------------------------------------------------
-//  The series list, and the combo that adds one.
+//  The toolbar: which chart, what is on it, and moving through time.
 // ---------------------------------------------------------------------------
 
-static void draw_series(Project* project, Ui* ui, int chart_index, ChartAction* act)
+// A button that opens a popup, greyed out while recording (stopped only, 7.5).
+static void popup_button(const Project* project, const char* text, const char* popup)
 {
-    Chart* c = &project->charts[chart_index];
-    char label[MAX_NAME * 3 + 8];
-
-    ImGui::BeginDisabled(project->running != 0); // stopped only (7.5)
-
-    for (int s = 0; s < c->series_count; s++)
+    ImGui::SameLine();
+    ImGui::BeginDisabled(project->running != 0);
+    if (ImGui::Button(text))
     {
-        ChartTag* ct = &project->chart_tags[c->first_series + s];
-
-        ImGui::PushID(s);
-        if (ImGui::ColorButton("##swatch", rgb_to_vec4(ct->color), ImGuiColorEditFlags_NoTooltip,
-                               ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight())))
-        {
-            act->color_series = ct->tag_index;
-            act->color = next_palette_color(ct->color);
-        }
-        ImGui::SameLine();
-
-        tag_label(project, ct->tag_index, label, sizeof(label));
-        ImGui::TextUnformatted(label);
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton("remove"))
-        {
-            act->del_series = ct->tag_index;
-        }
-        ImGui::PopID();
+        ImGui::OpenPopup(popup);
+    }
+    ImGui::EndDisabled();
+    if (project->running && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    {
+        ImGui::SetTooltip("Stop recording to change this");
     }
 
+    // The popup is drawn next; open it under its button, not over it.
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y));
+}
+
+static void draw_toolbar(Project* project, Ui* ui, int chart_index, ChartAction* act)
+{
+    ImGui::SetNextItemWidth(ui_px(CHART_COMBO_WIDTH));
+    if (ImGui::BeginCombo("##chart",
+                          chart_index < 0 ? "no chart" : project->charts[chart_index].name))
+    {
+        for (int i = 0; i < project->chart_count; i++)
+        {
+            ImGui::PushID(i);
+            if (ImGui::Selectable(project->charts[i].name, i == chart_index))
+            {
+                snprintf(ui->sel_chart, sizeof(ui->sel_chart), "%s", project->charts[i].name);
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+
+    popup_button(project, "New chart", "newchart");
+    draw_new_popup(ui, act);
+    if (chart_index < 0)
+    {
+        return;
+    }
+    popup_button(project, "Choose tags", "charttags");
+    draw_tags_popup(project, chart_index, act);
+    popup_button(project, "Settings", "chartsettings");
+    draw_settings_popup(project, ui, chart_index, act);
+
+    ImGui::SameLine(0.0f, ui_px(24.0f));
+    if (project->running)
+    {
+        if (ImGui::Button(ui->chart_paused ? "Resume" : "Pause"))
+        {
+            ui->chart_paused = !ui->chart_paused;
+        }
+        ImGui::SameLine();
+    }
+    if (project->running && !ui->chart_paused)
+    {
+        ImGui::TextColored(theme_colors().dim, "live");
+        return;
+    }
+    if (ImGui::Button("Go to newest"))
+    {
+        ui->chart_refit = 1;
+    }
+    ImGui::SameLine();
+    ImGui::TextColored(theme_colors().dim, "drag to move, scroll to zoom");
+}
+
+// The names of the series, wrapped over as many lines as they need. Ours rather
+// than ImPlot's, which sits on top of the data. Clicking one hides its line.
+static void draw_legend(Project* project, Ui* ui, int chart_index)
+{
+    const Chart* c = &project->charts[chart_index];
+    char label[MAX_NAME * 2 + 8];
     if (c->series_count == 0)
     {
-        ImGui::TextColored(theme_colors().dim, "no series yet");
+        ImGui::TextColored(theme_colors().dim, "No tags on this chart yet. Press Choose tags.");
+        return;
     }
 
-    // The combo holds a tag index across frames, which nothing else in the GUI
-    // does (section 7.3). It is a cursor rather than a selection -- nothing is
-    // stored against it -- so it is validated here instead of being carried as
-    // a name.
-    if (ui->add_series_tag < 0 || ui->add_series_tag >= project->tag_count)
+    float swatch = ImGui::GetTextLineHeight();
+    float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    for (int s = 0; s < c->series_count; s++)
     {
-        ui->add_series_tag = 0;
-    }
-
-    if (project->tag_count > 0)
-    {
-        tag_label(project, ui->add_series_tag, label, sizeof(label));
-        ImGui::SetNextItemWidth(ui_px(320.0f));
-        if (ImGui::BeginCombo("##series", label))
+        const ChartTag* ct = &project->chart_tags[c->first_series + s];
+        tag_label(project, ct->tag_index, label, sizeof(label));
+        float width = swatch + gap + ImGui::CalcTextSize(label).x;
+        if (s > 0 && ImGui::GetItemRectMax().x + ui_px(20.0f) + width < right)
         {
-            for (int i = 0; i < project->tag_count; i++)
-            {
-                if (chart_has_tag(project, c, i))
-                {
-                    continue;
-                }
-                tag_label(project, i, label, sizeof(label));
-                ImGui::PushID(i);
-                if (ImGui::Selectable(label, i == ui->add_series_tag))
-                {
-                    ui->add_series_tag = i;
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
+            ImGui::SameLine(0.0f, ui_px(20.0f));
         }
-        ImGui::SameLine();
-        ImGui::BeginDisabled(chart_has_tag(project, c, ui->add_series_tag) != 0);
-        if (ImGui::Button("Add series"))
-        {
-            act->add_series = ui->add_series_tag;
-        }
-        ImGui::EndDisabled();
-    }
-    else
-    {
-        ImGui::TextColored(theme_colors().dim, "no tags configured");
-    }
 
-    ImGui::EndDisabled();
+        ImGui::PushID(s);
+        ImVec2 at = ImGui::GetCursorScreenPos();
+        bool hidden = series_is_hidden(project, ui, ct->tag_index);
+        if (ImGui::InvisibleButton("##name", ImVec2(width, swatch)))
+        {
+            ui->hidden_tag_id[ct->tag_index] = hidden ? 0 : project->tags[ct->tag_index].id;
+        }
+        ImGui::SetItemTooltip(hidden ? "Click to show" : "Click to hide");
+        ImU32 dim = ImGui::GetColorU32(theme_colors().dim);
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            at, ImVec2(at.x + swatch, at.y + swatch),
+            hidden ? dim : ImGui::GetColorU32(rgb_to_vec4(ct->color)), ui_px(3.0f));
+        ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + swatch + gap, at.y),
+                                            hidden ? dim : ImGui::GetColorU32(ImGuiCol_Text),
+                                            label);
+        ImGui::PopID();
+    }
 }
 
 // ---------------------------------------------------------------------------
 //  The plot. Re-queried every frame, on purpose, the same as the tag table.
 // ---------------------------------------------------------------------------
 
+// A line under the mouse, and what every series was at that moment. The values
+// are the recorded ones, not read off the drawn line.
+static void draw_cursor(Project* project, const Ui* ui, const Chart* c, int64_t newest_ms)
+{
+    double at_seconds = ImPlot::GetPlotMousePos().x;
+    int64_t at_ms = (int64_t)(at_seconds * 1000.0);
+
+    ImPlotRect view = ImPlot::GetPlotLimits();
+    ImPlot::PushPlotClipRect();
+    ImPlot::GetPlotDrawList()->AddLine(ImPlot::PlotToPixels(at_seconds, view.Y.Min),
+                                       ImPlot::PlotToPixels(at_seconds, view.Y.Max),
+                                       ImGui::GetColorU32(ImGuiCol_TextDisabled));
+    ImPlot::PopPlotClipRect();
+
+    if (!ImGui::BeginTooltip())
+    {
+        return;
+    }
+    time_t seconds = (time_t)(at_ms / 1000);
+    struct tm local = {};
+    localtime_s(&local, &seconds);
+    ImGui::Text("%02d:%02d:%02d.%03d", local.tm_hour, local.tm_min, local.tm_sec,
+                (int)(at_ms % 1000));
+    ImGui::Separator();
+
+    for (int s = 0; s < c->series_count; s++)
+    {
+        const ChartTag* ct = &project->chart_tags[c->first_series + s];
+        if (series_is_hidden(project, ui, ct->tag_index))
+        {
+            continue;
+        }
+        char text[64] = "no data";
+        Value v = {};
+        if (at_ms <= newest_ms && project_value_at(project, ct->tag_index, at_ms, &v) > 0 &&
+            v.good)
+        {
+            plc_value_text(v, text, sizeof(text));
+        }
+        ImGui::TextColored(rgb_to_vec4(ct->color), "%s", text);
+        ImGui::SameLine(ui_px(CURSOR_VALUE_WIDTH));
+        char label[MAX_NAME * 2 + 8];
+        tag_label(project, ct->tag_index, label, sizeof(label));
+        ImGui::TextUnformatted(label);
+    }
+    ImGui::EndTooltip();
+}
+
 static void draw_plot(Project* project, Ui* ui, int chart_index)
 {
     Chart* c = &project->charts[chart_index];
-    char label[MAX_NAME * 3 + 8];
+    char label[MAX_NAME * 2 + 8];
 
     // Live, the window slides with the clock. Paused or stopped it holds still, so
     // the axes belong to whoever is looking and any part of the history can be
@@ -291,29 +420,8 @@ static void draw_plot(Project* project, Ui* ui, int chart_index)
         ui->chart_refit = 1;
     }
 
-    if (project->running)
-    {
-        if (ImGui::Button(ui->chart_paused ? "Resume" : "Pause"))
-        {
-            ui->chart_paused = !ui->chart_paused;
-        }
-        ImGui::SameLine();
-    }
-    if (live)
-    {
-        ImGui::TextColored(theme_colors().dim, "live");
-    }
-    else
-    {
-        if (ImGui::Button("Go to newest"))
-        {
-            ui->chart_refit = 1;
-        }
-        ImGui::SameLine();
-        ImGui::TextColored(theme_colors().dim, "drag to move, scroll to zoom");
-    }
-
-    if (!ImPlot::BeginPlot("##plot", ImVec2(-1.0f, -1.0f)))
+    if (!ImPlot::BeginPlot("##plot", ImVec2(-1.0f, -1.0f),
+                           ImPlotFlags_NoLegend | ImPlotFlags_NoMouseText))
     {
         return;
     }
@@ -349,13 +457,16 @@ static void draw_plot(Project* project, Ui* ui, int chart_index)
     {
         ChartTag* ct = &project->chart_tags[c->first_series + s];
 
+        if (series_is_hidden(project, ui, ct->tag_index))
+        {
+            continue;
+        }
+
         // A bool is one or the other, so it steps. Numbers join up from poll to
         // poll. A bad row came back NaN, which draws as a gap (section 7.5).
         bool steps = project->tags[ct->tag_index].type == TAG_BOOL;
-        int n = steps ? project_series(project, ct->tag_index, from_ms, to_ms, c->interval_ms,
-                                       plot_times, plot_values, MAX_PLOT_POINTS)
-                      : project_curve(project, ct->tag_index, from_ms, to_ms, c->interval_ms,
-                                      plot_times, plot_values, MAX_PLOT_POINTS);
+        int n = project_curve(project, ct->tag_index, from_ms, to_ms, c->interval_ms, plot_times,
+                              plot_values, MAX_PLOT_POINTS);
         if (n <= 0)
         {
             continue;
@@ -376,6 +487,10 @@ static void draw_plot(Project* project, Ui* ui, int chart_index)
         }
     }
 
+    if (ImPlot::IsPlotHovered())
+    {
+        draw_cursor(project, ui, c, newest_ms);
+    }
     ImPlot::EndPlot();
 }
 
@@ -498,30 +613,28 @@ void ui_charts(Project* project, Ui* ui)
         }
     }
 
+    if (chart_index < 0 && project->chart_count > 0)
+    {
+        chart_index = 0;
+        snprintf(ui->sel_chart, sizeof(ui->sel_chart), "%s", project->charts[0].name);
+    }
+
     memset(&act, 0, sizeof(act));
     act.del_chart = act.apply_chart = -1;
     act.add_series = act.del_series = act.color_series = -1;
 
-    ImGui::BeginChild("chartlist", ImVec2(ui_px(LIST_WIDTH), 0.0f), ImGuiChildFlags_Borders);
-    draw_list(project, ui, chart_index, &act);
-    ImGui::EndChild();
-
-    ImGui::SameLine();
-
-    ImGui::BeginChild("chart", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+    draw_toolbar(project, ui, chart_index, &act);
     if (chart_index < 0)
     {
-        ImGui::TextColored(theme_colors().dim, "Select a chart, or make one.");
+        ImGui::TextColored(theme_colors().dim, "No chart yet. Press New chart.");
     }
     else
     {
-        draw_editor(project, ui, chart_index, &act);
-        ImGui::Separator();
-        draw_series(project, ui, chart_index, &act);
-        ImGui::Separator();
+        draw_legend(project, ui, chart_index);
+        ImGui::BeginChild("plot");
         draw_plot(project, ui, chart_index);
+        ImGui::EndChild();
     }
-    ImGui::EndChild();
 
     apply(project, ui, chart_index, &act);
 }

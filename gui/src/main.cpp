@@ -57,6 +57,8 @@ struct Options
     int delay_ms = 1000;
     int64_t screenshot_at_ms = 0;
     int page = TAB_TAGS;
+    int mouse_x = -1; // where to pretend the mouse is, for a screenshot of hovering
+    int mouse_y = -1;
     bool record = false;
 };
 
@@ -474,6 +476,10 @@ static void draw_frame(void)
 {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    if (options.mouse_x >= 0)
+    {
+        ImGui::GetIO().AddMousePosEvent((float)options.mouse_x, (float)options.mouse_y);
+    }
     ImGui::NewFrame();
 
     // One ImGui window sized to the viewport, so the OS window frame is the
@@ -662,6 +668,10 @@ static bool read_options(void)
         else if (name == "--screenshot")
         {
             options.screenshot_path = value;
+        }
+        else if (name == "--mouse")
+        {
+            sscanf_s(value.c_str(), "%d,%d", &options.mouse_x, &options.mouse_y);
         }
         else if (name == "--delay")
         {

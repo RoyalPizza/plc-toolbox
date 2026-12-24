@@ -1545,3 +1545,32 @@ int project_curve(Project* project, int tag_index, int64_t from_ms, int64_t to_m
     }
     return count;
 }
+
+int project_value_at(Project* project, int tag_index, int64_t t_ms, Value* out)
+{
+    if (tag_index < 0 || tag_index >= project->tag_count)
+    {
+        plc_set_error("there is no tag at index %d", tag_index);
+        return -1;
+    }
+
+    sqlite3_stmt* statement = nullptr;
+    const char* sql = "SELECT good, i, f FROM tag_values"
+                      " WHERE tag_id = ? AND t <= ? ORDER BY t DESC LIMIT 1";
+    if (sqlite3_prepare_v2(project->db, sql, -1, &statement, nullptr) != SQLITE_OK)
+    {
+        plc_set_error("sqlite: %s", sqlite3_errmsg(project->db));
+        return -1;
+    }
+    sqlite3_bind_int(statement, 1, project->tags[tag_index].id);
+    sqlite3_bind_int64(statement, 2, t_ms);
+
+    int found = 0;
+    if (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        row_to_value(statement, 0, project->tags[tag_index].type, out);
+        found = 1;
+    }
+    sqlite3_finalize(statement);
+    return found;
+}

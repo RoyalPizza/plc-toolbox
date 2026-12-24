@@ -176,6 +176,12 @@ static void test_curve()
               "a curve point's value");
     }
 
+    Value v = {};
+    check(project_value_at(&project, 0, BASE_MS - 1, &v) == 0, "no value before the first row");
+    check(project_value_at(&project, 0, BASE_MS + 999, &v) == 1 && v.good && v.i == 2,
+          "the value in force between rows");
+    check(project_value_at(&project, 0, BASE_MS + 2500, &v) == 1 && !v.good, "a bad stretch");
+
     count = project_curve(&project, 0, BASE_MS + 500, BASE_MS + 800, 100, times, values,
                           MAX_PLOT_POINTS);
     check(count == 2 && values[0] == 2.0 && values[1] == 2.0, "a window inside a hold");

@@ -404,10 +404,9 @@ Still open. None of them block milestone 1:
 - What per-frame querying costs. The GUI reads live values and chart series out of SQLite
   every frame on purpose (`gui-design.md` §7.4, §7.5); nobody has measured it, and the fallback
   is written down.
-- **`abcip` has never touched a real processor.** Everything in `abcip.cpp` is verified at
-  the byte level and through the CLI's failure paths; nothing is verified against Rockwell
-  hardware, because there is none. `library-design.md` §12.13 lists exactly what that leaves untested.
-  This is the one item that cannot be closed by working harder on this machine.
+- **`abcip` on a real processor.** On 2026-12-24 it connected to one, and the health check read
+  every configured tag: bools, a module's input and output members, and a program-scoped member.
+  Long recordings, writes, browse and reconnecting are still unproven on hardware (§12.13).
 - **Three ways to find MSVC.** `setup_msvc.bat`, `scada/build_config.bat`, and inline code
   in `enet-tool/build.bat` (`overview.md` §13.3). They should become one. Deferred by the
   human, 2026-10-19.

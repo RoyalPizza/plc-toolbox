@@ -57,7 +57,7 @@ struct Ui
     char chart_name[MAX_NAME];
     int chart_window_ms, chart_interval_ms, chart_y_auto;
     double chart_y_min, chart_y_max;
-    int add_series_tag; // which tag the series combo is showing
+    int hidden_tag_id[MAX_TAGS]; // by tag index: the tag's id while its line is hidden
 };
 
 // Zero, then the defaults that are not zero. Called at startup and whenever a

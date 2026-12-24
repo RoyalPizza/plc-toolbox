@@ -16,7 +16,8 @@ package.
   down does not slow the others, and it reconnects by itself.
 - Records only changes, into one SQLite file per project. Time that was not recorded shows as a
   gap.
-- Charts live, or any part of the history: pause, drag and zoom.
+- Charts live, or any part of the history: pause, drag and zoom. Hover to read every value at that
+  moment.
 - Writes tags, and says so when the PLC refuses.
 - Checks that every PLC answers and every tag exists.
 - `plc.exe` does the same from the command line, and lists a PLC's tags with `plc browse`.
@@ -31,9 +32,9 @@ The repo also holds:
 
 ## Status
 
-Version 0.2. **The Allen-Bradley driver has not been tested on a real PLC yet**, only against a
-fake one written from the same notes. Try it on a test processor first. Writing a tag changes the
-running PLC, with no confirmation.
+Version 0.2, a test version. The Allen-Bradley driver has connected to one real Logix processor
+and read its tags; long recordings and writes have only been tried on a fake one. Writing a tag
+changes the running PLC, with no confirmation.
 
 Not there yet: picking tags from a list in the window (type the name, or copy it from
 `plc browse`), whole structures and strings, Siemens S7, Linux.
@@ -65,7 +66,7 @@ build.bat release
    `/1/<slot>` for another slot, as in `192.168.1.10/1/3`. Select it and add a group with a poll
    rate, then select the group and add tags by name: `Speed`, `Line.Speed`, `Temps[3]`,
    `Program:Main.Count`.
-3. On **Charts**, make a chart and add tags to it.
+3. On **Charts**, press **New chart**, then **Choose tags**.
 4. Press **Record**. Tags and charts can only be changed while stopped.
 
 Messages are also written to `plcgui.log` beside the exe.
