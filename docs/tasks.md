@@ -40,7 +40,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
 - [x] **5. Empty-but-building environment.**
   - `build.bat` at the root plus one per product. MSVC, found via `vswhere`.
   - `library/bin/plc.lib` built by `lib`.
-  - Stub `main` for `cli/` (`plc.exe`) and `gui/` (`plcgui.exe`).
+  - Stub `main` for `cli/` (`plc.exe`) and `gui/` (`suii.exe`).
   - SQLite 3.53.4 amalgamation vendored at `library/third-party/sqlite/`.
   - Dear ImGui submodule at `gui/third-party/imgui` (master, not docking), core plus the
     Win32 and DX11 backends compiling into the GUI exe.
@@ -116,7 +116,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
       across a flat tail, buffer limits, and unix-second times. `project_last_values` grew a
       `have[]` array over what §7.10 first listed — a never-logged tag is not a bad value, and
       §7.4 says why.
-    - [x] **9b-2. Shell.** The ImPlot submodule compiles into `plcgui.exe` beside Dear ImGui;
+    - [x] **9b-2. Shell.** The ImPlot submodule compiles into `suii.exe` beside Dear ImGui;
       `gui/build.bat` builds both, drops the two demo files nothing opens, links `comdlg32`
       and `/SUBSYSTEM:WINDOWS`. `gui/src/` is now `main.cpp` (window, D3D11, the frame loop of
       §7.2, menu bar, run control, tab bar, status bar, the two dialogs), `ui.h`, and the
@@ -401,9 +401,10 @@ Still open. None of them block milestone 1:
 - Exact engine naming.
 - Retention or downsampling for `tag_values`, if row counts become a problem.
 - A per-tag deadband for REAL change detection, if exact compare proves too noisy.
-- What per-frame querying costs. The GUI reads live values and chart series out of SQLite
-  every frame on purpose (`gui-design.md` §7.4, §7.5); nobody has measured it, and the fallback
-  is written down.
+- ~~What per-frame querying costs.~~ Measured 2026-12-24: two days of history cost 500 ms a tag per
+  frame. Fixed in 0.5.0 (`gui-design.md` §7.5).
+- **Exact peaks when zoomed far out.** A fast-moving number's highs and lows are approximate there
+  (§7.5). Exact ones need the lowest and highest value of each minute or so, stored while recording.
 - **`abcip` on a real processor.** On 2026-12-24 it connected to one, and the health check read
   every configured tag: bools, a module's input and output members, and a program-scoped member.
   Long recordings, writes, browse and reconnecting are still unproven on hardware (§12.13).

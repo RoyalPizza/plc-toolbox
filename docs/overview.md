@@ -19,7 +19,7 @@ Three deliverables:
 | --------- | -------------- | ----------------------------------------------------------- |
 | `library` | static library | All real work: protocols, engine loop, project storage.      |
 | `cli`     | executable     | One-shot commands. First real test harness for the library.  |
-| `gui`     | executable     | Dear ImGui app for configuration, live values, and charts.   |
+| `gui`     | executable     | Suii, the Dear ImGui app: configuration, live values, charts. |
 
 Expected scale is 2–3 PLCs and tens of tags. Not twelve PLCs, not thousands of tags.
 Design for that size and stay simple.

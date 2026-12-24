@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Embedded in plcgui.exe by app.rc. Windows reads it when the program starts. -->
+<!-- Embedded in suii.exe by app.rc. Windows reads it when the program starts. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <!-- Identifies the program to Windows. This version is not the app's version. -->
-  <assemblyIdentity type="win32" name="RoyalPizza.PlcToolbox" version="1.0.0.0" processorArchitecture="amd64" />
-  <description>PLC Toolbox</description>
+  <assemblyIdentity type="win32" name="RoyalPizza.Suii" version="1.0.0.0" processorArchitecture="amd64" />
+  <description>Suii</description>
 
   <!-- Modern look for the Windows parts: message boxes and the Open / Save As dialogs -->
   <dependency>

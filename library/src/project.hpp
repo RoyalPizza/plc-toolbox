@@ -58,6 +58,8 @@ int project_history(Project* project, int tag_index, int64_t from_ms, int64_t to
 // same on screen. have may be null. Returns how many tags had a row.
 int project_last_values(Project* project, Value* out, unsigned char* have, int max);
 
+// Values at even steps. The tests use it; the chart draws project_curve.
+//
 // One chart series: the window walked in interval_ms steps (wider if max is too few), holding the
 // last known value across the gaps between change-only rows (section 7.5). times[] comes back in
 // unix seconds and values[] as doubles, which is what ImPlot takes; a sample with no value in
@@ -69,9 +71,10 @@ int project_series(Project* project, int tag_index, int64_t from_ms, int64_t to_
 // The same for a value that moves smoothly: the recorded rows themselves, to be joined by straight
 // lines. Rows are only written on a change, so a value that held gets a second point one poll
 // before the row that ended it: flat for as long as it was seen to hold, then a slope across the
-// one poll in which it moved. More rows than max falls back to project_series.
-int project_curve(Project* project, int tag_index, int64_t from_ms, int64_t to_ms, int interval_ms,
-                  double* times, double* values, int max);
+// one poll in which it moved. With more rows than max the time is cut into steps, and each gives
+// its first change and its last value; that costs the same however long the recording is.
+int project_curve(Project* project, int tag_index, int64_t from_ms, int64_t to_ms, double* times,
+                  double* values, int max);
 
 // The recorded value in force at one instant, for a cursor on a chart. Returns 1, or 0 if nothing
 // had been recorded yet.

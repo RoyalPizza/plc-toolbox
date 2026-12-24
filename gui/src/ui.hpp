@@ -48,7 +48,9 @@ struct Ui
     double chart_select_from, chart_select_to;
     TimeSpan chart_back[CHART_BACK_MAX]; // views to go back to
     int chart_back_count;
-    const char* chart_popup; // to open at the next draw, at this place
+    int curve_tag_id[MAX_TAGS]; // by tag index: whose curve the Charts page has kept there
+    int more_to_draw;           // the page wants another frame soon, input or not
+    const char* chart_popup;    // to open at the next draw, at this place
     float chart_popup_x, chart_popup_y;
 
     int64_t health_checked_ms; // 0 until Check has been pressed
@@ -99,6 +101,10 @@ void ui_error(Ui* ui);
 
 // Pixels at this monitor's scale, for widths Dear ImGui does not scale itself.
 float ui_px(float pixels);
+
+// Cuts the middle out of a name that is wider than the room there is: the end of a tag's name
+// says which one it is. Returns whether it had to. text holds size bytes and is changed in place.
+bool ui_fit_name(char* text, int size, float width);
 
 // One function per page, called from draw_frame with no state of its own
 // beyond ui. If a page starts wanting a helper header, something has gone

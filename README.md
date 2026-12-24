@@ -1,6 +1,6 @@
 # PLC Toolbox
 
-Tools for people who work on PLCs. The main one, `plcgui`, records PLC tags and trends them on a
+Tools for people who work on PLCs. The main one, **Suii** (推移, "change over time"), records PLC tags and trends them on a
 chart: a technician's tool for testing tags and watching a handful of signals, not a SCADA
 package.
 
@@ -33,7 +33,7 @@ The repo also holds:
 
 ## Status
 
-Version 0.4, a test version. The Allen-Bradley driver has connected to one real Logix processor
+Suii 0.5, a test version. The Allen-Bradley driver has connected to one real Logix processor
 and read its tags; long recordings and writes have only been tried on a fake one. Writing a tag
 changes the running PLC, with no confirmation.
 
@@ -60,7 +60,7 @@ build.bat release
 
 ## Running
 
-`gui\bin\plcgui.exe`:
+Suii is `gui\bin\suii.exe`:
 
 1. **File > New** and choose where to save the project.
 2. On **Tags**, press **Add PLC**. For Allen-Bradley the address is its IP, which means slot 0; add
@@ -70,7 +70,7 @@ build.bat release
 3. On **Charts**, press **New chart**, then **Choose tags**. Right-click the chart for its settings.
 4. Press **Record**. Tags and charts can only be changed while stopped.
 
-Messages are also written to `plcgui.log` beside the exe.
+Messages are also written to `suii.log` beside the exe.
 
 `cli\bin\plc.exe` with no arguments lists its commands:
 

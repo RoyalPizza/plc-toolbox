@@ -78,7 +78,8 @@ int64_t plc_wall_ms(void)
 // long as it is down. Section 5.10.
 int plc_value_changed(Value a, Value b)
 {
-    return (a.i != b.i) || (a.f != b.f) || (a.good != b.good);
+    bool same_f = a.f == b.f || (isnan(a.f) && isnan(b.f)); // a NaN is not equal to itself
+    return (a.i != b.i) || !same_f || (a.good != b.good);
 }
 
 int plc_value_text(Value v, char* buf, int size)

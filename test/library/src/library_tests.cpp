@@ -179,8 +179,8 @@ static void test_curve()
     // 1, 2, held 2, 5, held 5, gap, 7, held 7
     const double at[] = { 0, 100, 900, 1000, 2000, 2000, 3000, 4000 };
     const double expected[] = { 1, 2, 2, 5, 5, NAN, 7, 7 };
-    int count = project_curve(&project, 0, BASE_MS - 500, BASE_MS + 4000, 100, times, values,
-                              MAX_PLOT_POINTS);
+    int count =
+        project_curve(&project, 0, BASE_MS - 500, BASE_MS + 4000, times, values, MAX_PLOT_POINTS);
     check(count == 8, "a point per row, and one where each hold ended");
     for (int i = 0; i < count && i < 8; i++)
     {
@@ -195,11 +195,83 @@ static void test_curve()
           "the value in force between rows");
     check(project_value_at(&project, 0, BASE_MS + 2500, &v) == 1 && !v.good, "a bad stretch");
 
-    count = project_curve(&project, 0, BASE_MS + 500, BASE_MS + 800, 100, times, values,
-                          MAX_PLOT_POINTS);
+    count =
+        project_curve(&project, 0, BASE_MS + 500, BASE_MS + 800, times, values, MAX_PLOT_POINTS);
     check(count == 2 && values[0] == 2.0 && values[1] == 2.0, "a window inside a hold");
-    count = project_curve(&project, 0, BASE_MS - 500, BASE_MS + 4000, 100, times, values, 6);
-    check(count > 0 && count <= 6, "too many rows fall back to the series");
+    count = project_curve(&project, 0, BASE_MS - 500, BASE_MS + 4000, times, values, 6);
+    check(count == 0, "no room for a curve");
+}
+
+// Many times more rows than points: a week of a short pulse every ten seconds.
+static void test_thinned_curve()
+{
+    const int pulses = 60000;
+    const int apart_ms = 10000;
+    check(make_project(PROTO_SIM, "", 20, "T", TAG_BOOL), "make a project");
+    project_begin(&project);
+    for (int i = 0; i < pulses; i++)
+    {
+        Value v = dint(1);
+        v.type = TAG_BOOL;
+        project_insert_value(&project, 0, BASE_MS + (int64_t)i * apart_ms, v);
+        v.i = 0;
+        project_insert_value(&project, 0, BASE_MS + (int64_t)i * apart_ms + 20, v);
+    }
+    project_commit(&project);
+
+    int64_t end_ms = BASE_MS + (int64_t)pulses * apart_ms;
+    int64_t start = plc_monotonic_ms();
+    int count = 0;
+    for (int i = 0; i < 10; i++)
+    {
+        count = project_curve(&project, 0, BASE_MS, end_ms, times, values, MAX_PLOT_POINTS);
+    }
+    int64_t took = plc_monotonic_ms() - start;
+    check(count > 1000 && count <= MAX_PLOT_POINTS, "a long recording fits the curve");
+    check(took < 1000, "and is quick to read");
+    log_output("  10 curves over %d rows: %d ms", 2 * pulses, (int)took);
+
+    int in_order = 1;
+    int ones = 0;
+    int widest_ms = 0;
+    double last_one = (double)BASE_MS / 1000.0;
+    for (int i = 0; i < count; i++)
+    {
+        in_order = in_order && (i == 0 || times[i] >= times[i - 1]);
+        if (values[i] == 1.0)
+        {
+            int since_ms = (int)((times[i] - last_one) * 1000.0);
+            widest_ms = since_ms > widest_ms ? since_ms : widest_ms;
+            last_one = times[i];
+            ones++;
+        }
+    }
+    check(in_order, "its points are in time order");
+    check(ones > 500 && widest_ms < 3 * 600000, "pulses shorter than a pixel still show");
+    check(times[count - 1] * 1000.0 >= (double)(end_ms - 2 * apart_ms), "it reaches the end");
+    count = project_curve(&project, 0, BASE_MS, end_ms, times, values, 40);
+    check(count > 0 && count <= 40, "it keeps to a small limit");
+}
+
+// A real that is not a number, or infinite, is a gap; it is kept as what it was.
+static void test_not_a_number()
+{
+    check(make_project(PROTO_SIM, "", 100, "T", TAG_REAL), "make a project");
+    Value v = {};
+    v.type = TAG_REAL;
+    v.good = 1;
+    v.f = NAN;
+    check(!plc_value_changed(v, v), "the same NaN twice is no change");
+    project_insert_value(&project, 0, BASE_MS, v);
+    v.f = INFINITY;
+    project_insert_value(&project, 0, BASE_MS + 100, v);
+    v.f = 5.0f;
+    project_insert_value(&project, 0, BASE_MS + 200, v);
+    int count = project_curve(&project, 0, BASE_MS - 10, BASE_MS + 210, times, values, 100);
+    check(count == 3 && isnan(values[0]) && isnan(values[1]) && values[2] == 5.0,
+          "neither is drawn");
+    check(project_value_at(&project, 0, BASE_MS, &v) == 1 && isnan(v.f), "it reads back as NaN");
+    check(project_value_at(&project, 0, BASE_MS + 100, &v) == 1 && isinf(v.f), "and infinity");
 }
 
 static void test_long_history()
@@ -251,6 +323,7 @@ static void test_update()
     check(project_update_tag(&project, 0, "Zebra", TAG_REAL) < 0 &&
               strcmp(project.tags[0].name, "New") == 0,
           "a name already in the group is refused and changes nothing");
+    check(strstr(plc_last_error(), "already used") != nullptr, "and says why");
     check(project_update_tag(&project, 0, "", TAG_REAL) < 0, "an empty name is refused");
 
     check(project_update_group(&project, 0, "Fast", 1) == 0 &&
@@ -337,6 +410,24 @@ static void test_gap()
         }
     }
     check(!isnan(values[count - 1]), "good again after the restart");
+}
+
+// What a sleeping computer looks like to the engine: a minute between two ticks.
+static void test_lost_time()
+{
+    check(make_project(PROTO_SIM, "", 20, "T", TAG_DINT), "make a project");
+    check(engine_start(&project) == 0, "start");
+    run_engine(200);
+    project.recorded_to_ms -= 60000;
+    int events = project.event_count;
+    int64_t slept_ms = project.recorded_to_ms;
+    run_engine(200);
+    check(project.event_count > events, "lost time is reported");
+    Value v = {};
+    check(project_value_at(&project, 0, slept_ms + 30000, &v) == 1 && !v.good,
+          "and nothing is claimed for it");
+    check(project_value_at(&project, 0, plc_wall_ms(), &v) == 1 && v.good, "it carries on after");
+    engine_stop(&project);
 }
 
 // Longest single tick, which is how long a window drawn from the same loop would freeze.
@@ -461,6 +552,9 @@ int main(int argc, char** argv)
         test_update();
         test_engine();
         test_gap();
+        test_lost_time();
+        test_thinned_curve();
+        test_not_a_number();
     }
     project_close(&project);
 

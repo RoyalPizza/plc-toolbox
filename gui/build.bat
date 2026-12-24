@@ -1,6 +1,6 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem  Builds the Dear ImGui executable:  gui\bin\plcgui.exe
+rem  Builds the Dear ImGui executable:  gui\bin\suii.exe
 rem  Requires library\obj\plc.lib to exist already.
 rem  Usage:  build.bat [debug|release]
 rem ---------------------------------------------------------------------------
@@ -63,8 +63,8 @@ if errorlevel 1 exit /b 1
 
 rem  /SUBSYSTEM:WINDOWS -- WinMain, and no console window behind the app.
 rem  comdlg32 is the native New / Open file dialogs (section 7.8).
-echo [gui] plcgui.exe
-link %PLC_LDFLAGS% /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:bin\plcgui.exe /PDB:obj\plcgui.pdb /ILK:obj\plcgui.ilk obj\*.obj obj\app.res ..\library\obj\plc.lib ^
+echo [gui] suii.exe
+link %PLC_LDFLAGS% /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:bin\suii.exe /PDB:obj\suii.pdb /ILK:obj\suii.ilk obj\*.obj obj\app.res ..\library\obj\plc.lib ^
      d3d11.lib d3dcompiler.lib dxgi.lib dwmapi.lib ^
      user32.lib gdi32.lib shell32.lib comdlg32.lib
 if errorlevel 1 exit /b 1
