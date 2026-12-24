@@ -523,7 +523,7 @@ int project_open(Project* project, const char* path)
     const char* sql = "SELECT value FROM meta WHERE key = 'schema_version'";
     if (sqlite3_prepare_v2(project->db, sql, -1, &statement, 0) != SQLITE_OK)
     {
-        plc_set_error("'%s' is not a plc-toolbox project file", path);
+        plc_set_error("'%s' is not a Suii project file", path);
         project_close(project);
         return -1;
     }

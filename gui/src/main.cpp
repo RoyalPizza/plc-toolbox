@@ -34,9 +34,9 @@
 #include <string>
 #include <vector>
 
-#define WINDOW_TITLE L"PLC Toolbox"
-#define WINDOW_CLASS L"PlcToolboxWindow"
-#define LOG_FILE_NAME "plcgui.log"
+#define WINDOW_TITLE L"Suii"
+#define WINDOW_CLASS L"SuiiWindow"
+#define LOG_FILE_NAME "suii.log"
 #define FONT_FILE "C:\\Windows\\Fonts\\segoeui.ttf"
 #define JAPANESE_FONT_FILE "C:\\Windows\\Fonts\\YuGothR.ttc" // for the title
 
@@ -321,7 +321,7 @@ static int dialog_project_path(int saving, char* path, int size)
     OPENFILENAMEW dialog = {};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = app_window;
-    dialog.lpstrFilter = L"PLC Toolbox project (*.plcproj)\0*.plcproj\0All files (*.*)\0*.*\0";
+    dialog.lpstrFilter = L"Suii project (*.plcproj)\0*.plcproj\0All files (*.*)\0*.*\0";
     dialog.lpstrFile = chosen;
     dialog.nMaxFile = MAX_PATH_CHARS;
     dialog.lpstrDefExt = L"plcproj"; // appended when the typed name has none
@@ -569,7 +569,7 @@ static void status_bar(void)
     const ThemeColors& colors = theme_colors();
     float gap = ui_px(20.0f);
     char name[MAX_PATH_CHARS + 64];
-    snprintf(name, sizeof(name), "%s%sPLC Toolbox %s",
+    snprintf(name, sizeof(name), "%s%sSuii %s",
              app_project.db != 0 ? ui_project_name(&app_project) : "",
              app_project.db != 0 ? "   |   " : "", plc_version());
     float name_x = ImGui::GetWindowWidth() - ImGui::CalcTextSize(name).x - ui_px(EDGE_MARGIN);
@@ -702,10 +702,10 @@ static void pretend_mouse(void)
 static void name_window(void)
 {
     static std::string shown;
-    std::string wanted = "PLC Toolbox";
+    std::string wanted = "Suii";
     if (app_project.db != 0)
     {
-        wanted = std::string(ui_project_name(&app_project)) + " - PLC Toolbox";
+        wanted = std::string(ui_project_name(&app_project)) + " - Suii";
     }
     if (wanted != shown)
     {
@@ -943,7 +943,7 @@ static void open_log(void)
     std::string folder = utf8_from_wide(exe_path);
     folder.resize(folder.find_last_of('\\') + 1);
     log_open_file((folder + LOG_FILE_NAME).c_str());
-    log_info("plcgui %s starting", plc_version());
+    log_info("suii %s starting", plc_version());
 }
 
 static void load_fonts(void)
@@ -1058,6 +1058,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     destroy_device();
     DestroyWindow(app_window);
     UnregisterClassW(WINDOW_CLASS, instance);
-    log_info("plcgui closed");
+    log_info("suii closed");
     return 0;
 }

@@ -1,6 +1,6 @@
-# gui
+# Suii
 
-`plcgui.exe`, the Dear ImGui app over the same library as the CLI. One window, one thread.
+`suii.exe`, the trend app: a Dear ImGui window over the same library as the CLI. One window, one thread.
 The frame loop is also the engine loop, so recording runs while the window draws.
 
 Three pages:
@@ -24,12 +24,12 @@ Needs `library\obj\plc.lib` first, and the submodules:
 git submodule update --init --recursive
 ```
 
-Output: `gui\bin\plcgui.exe`.
+Output: `gui\bin\suii.exe`.
 
 ## Run
 
 ```
-plcgui.exe [project.plcproj]
+suii.exe [project.plcproj]
 ```
 
 With a path it opens that project. Without one it starts empty; use File → Open.

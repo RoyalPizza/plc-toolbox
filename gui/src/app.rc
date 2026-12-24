@@ -1,4 +1,4 @@
-// Version info and manifest for plcgui.exe. build.bat runs rc.exe from gui\, so paths here are
+// Version info and manifest for suii.exe. build.bat runs rc.exe from gui\, so paths here are
 // relative to that folder.
 
 #include <windows.h>
@@ -6,7 +6,7 @@
 #include "resource.h"
 #include "version.hpp"
 
-IDI_ICON1 ICON "assets\\plc-toolbox.ico"
+IDI_ICON1 ICON "assets\\suii.ico"
 RESOURCE_ICON_FONT RCDATA "third-party\\fontawesome\\fa-solid-900.ttf"
 
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "src\\app.manifest"
@@ -25,11 +25,11 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "RoyalPizza"
-            VALUE "FileDescription", "PLC Toolbox: record and trend PLC tags"
+            VALUE "FileDescription", "Suii: record and trend PLC tags"
             VALUE "FileVersion", VERSION_TEXT
-            VALUE "InternalName", "plcgui"
-            VALUE "OriginalFilename", "plcgui.exe"
-            VALUE "ProductName", "PLC Toolbox"
+            VALUE "InternalName", "suii"
+            VALUE "OriginalFilename", "suii.exe"
+            VALUE "ProductName", "Suii"
             VALUE "ProductVersion", VERSION_TEXT
         END
     END

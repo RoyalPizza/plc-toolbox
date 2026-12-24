@@ -40,7 +40,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
 - [x] **5. Empty-but-building environment.**
   - `build.bat` at the root plus one per product. MSVC, found via `vswhere`.
   - `library/bin/plc.lib` built by `lib`.
-  - Stub `main` for `cli/` (`plc.exe`) and `gui/` (`plcgui.exe`).
+  - Stub `main` for `cli/` (`plc.exe`) and `gui/` (`suii.exe`).
   - SQLite 3.53.4 amalgamation vendored at `library/third-party/sqlite/`.
   - Dear ImGui submodule at `gui/third-party/imgui` (master, not docking), core plus the
     Win32 and DX11 backends compiling into the GUI exe.
@@ -116,7 +116,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
       across a flat tail, buffer limits, and unix-second times. `project_last_values` grew a
       `have[]` array over what §7.10 first listed — a never-logged tag is not a bad value, and
       §7.4 says why.
-    - [x] **9b-2. Shell.** The ImPlot submodule compiles into `plcgui.exe` beside Dear ImGui;
+    - [x] **9b-2. Shell.** The ImPlot submodule compiles into `suii.exe` beside Dear ImGui;
       `gui/build.bat` builds both, drops the two demo files nothing opens, links `comdlg32`
       and `/SUBSYSTEM:WINDOWS`. `gui/src/` is now `main.cpp` (window, D3D11, the frame loop of
       §7.2, menu bar, run control, tab bar, status bar, the two dialogs), `ui.h`, and the

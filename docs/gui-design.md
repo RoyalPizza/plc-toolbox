@@ -1,6 +1,7 @@
 # PLC Toolbox — GUI Design
 
-`plcgui.exe`, the Dear ImGui app.
+Suii (推移, "change over time"): `suii.exe`, the Dear ImGui app. Until 0.5.0 it was called PLC Toolbox,
+`plcgui.exe`.
 
 Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
 
@@ -25,7 +26,7 @@ No docking, no viewports, no multi-window. A title row, a toolbar, one page, a s
 
 **Charts are drawn by ImPlot**, vendored as a second submodule at `gui/third-party/implot`.
 It is a header and three `.cpp` files with no build system of its own — the same deal as Dear
-ImGui — so it compiles straight into `plcgui.exe` and breaks no rule in §2. It buys axes,
+ImGui — so it compiles straight into `suii.exe` and breaks no rule in §2. It buys axes,
 tick labels, time formatting, legends, pan and zoom, and auto-fit, which is the whole of the
 chart page's plumbing and none of its meaning. Writing that by hand would be four hundred
 lines of tick spacing and hit testing that ImPlot has already debugged.
@@ -89,7 +90,7 @@ Redrawn 2026-12-24 at the owner's request, after Hanko and dev-standards `themes
 |   the page, edge to edge                                      |  page
 +--------------------------------------------------------------+
 | Recording  1 of 1 PLC connected  N values  <last message>     |
-|                                     project | PLC Toolbox 0.4 |  status bar
+|                                            project | Suii 0.5 |  status bar
 +--------------------------------------------------------------+
 ```
 
@@ -97,7 +98,7 @@ Redrawn 2026-12-24 at the owner's request, after Hanko and dev-standards `themes
 - **Record** comes first and never moves: it is the one button that matters. While recording it
   is filled, says Stop, and counts the time.
 - **The project's name**, not its path, is in the status bar next to the app's name and version.
-  Hovering shows the path. The window title is `<project> - PLC Toolbox`.
+  Hovering shows the path. The window title is `<project> - Suii`.
 - **Tools** are flat icons, each its own colour, filled while active, each with a tooltip.
 - **The font is Segoe UI**, not Matsuri's textbook font, which makes `1`, `l` and `I` hard to tell
   apart in tag names. The canvas pattern and the Japanese name are Matsuri's.
@@ -313,7 +314,7 @@ into `app_ui.status`, and the status bar shows it until something replaces it. T
 error design: one buffer in the library (§5.2), one line in the UI.
 
 The engine's events (§5.7) land there too: a PLC lost or back, a write done or refused with the
-PLC's reason. Everything is also written to `plcgui.log` beside the exe.
+PLC's reason. Everything is also written to `suii.log` beside the exe.
 
 ### 7.8 New, open, close
 
@@ -330,7 +331,7 @@ equivalent comes with the Linux build; the call sites are two functions,
 
 ### 7.9 Shape of the code
 
-**Checking the look without a person:** `plcgui.exe <project> --page charts|tags|health --chart <name>
+**Checking the look without a person:** `suii.exe <project> --page charts|tags|health --chart <name>
 --record --mouse x,y --click x,y --screenshot out.bmp --delay <ms>`.
 `--click` can repeat, and takes `x,y,to_x,to_y` for a drag and a leading `r` for the right button.
 

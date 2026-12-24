@@ -148,9 +148,11 @@ through a `switch` in `protocol.cpp`. Connecting never waits: each tick moves it
 
 ## Releases
 
+- The trend app is **Suii** (推移): `suii.exe`, built from `gui/`. The repo stays `plc-toolbox`, for all the
+  tools. Releases up to 0.4.0 were called PLC Toolbox and tagged `plc-toolbox-v*`.
 - One version for library, CLI and GUI, in `library/src/version.hpp`: all four macros.
-- Release build, tests, then a zip `plc-toolbox-<version>.zip` holding a folder of that name with
-  `plcgui.exe`, `plc.exe` and `README.md`. Tag `plc-toolbox-v<version>`. `enip-scan` has its own
+- Release build, tests, then a zip `suii-<version>.zip` holding a folder of that name with
+  `suii.exe`, `plc.exe` and `README.md`. Tag `suii-v<version>`. `enip-scan` has its own
   versions and `enip-scan-v*` tags.
 - Release notes are short and say what changed for the person using it. Download the zip and run
   it before calling it done.

@@ -34,7 +34,7 @@ if errorlevel 1 goto :failed
 echo.
 echo [build] everything built.
 echo [build]   cli\bin\plc.exe
-echo [build]   gui\bin\plcgui.exe
+echo [build]   gui\bin\suii.exe
 echo [build]   scada\*\bin\
 echo [build]   enet-tool\bin\
 echo [build]   enip-scan\bin\enip-scan.exe

@@ -10,8 +10,8 @@
 
 #include <math.h>
 
-#define APP_TITLE "\xE9\x81\x93\xE5\x85\xB7\xE7\xAE\xB1" // dougubako, "toolbox"
-constexpr float BUTTON_WIDTH = 46.0f;                    // Windows' own size
+#define APP_TITLE "\xE6\x8E\xA8\xE7\xA7\xBB" // Suii, "change over time"
+constexpr float BUTTON_WIDTH = 46.0f;        // Windows' own size
 constexpr float GLYPH_SIZE = 10.0f;
 constexpr float RESTORE_SHIFT = 0.4f;
 constexpr float RESIZE_BAND = 4.0f; // at the very top, where the title bar used to resize
@@ -169,10 +169,10 @@ void title_bar_begin(void)
 {
     float size = ImGui::GetFrameHeight();
     ImVec2 at = ImGui::GetCursorScreenPos();
-    ImVec2 glyph = ImGui::CalcTextSize(ICON_TOOLBOX);
+    ImVec2 glyph = ImGui::CalcTextSize(ICON_CHART);
     ImGui::GetWindowDrawList()->AddText(
         ImVec2(at.x + (size - glyph.x) / 2.0f, at.y + (size - glyph.y) / 2.0f),
-        theme_colors().accent, ICON_TOOLBOX);
+        theme_colors().accent, ICON_CHART);
     ImGui::Dummy(ImVec2(size, size));
 }
 

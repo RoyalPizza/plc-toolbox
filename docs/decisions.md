@@ -127,7 +127,7 @@ Settled at the Allen-Bradley design prep (task 10b):
 Settled at the GUI design prep (task 9):
 
 - **ImPlot** — vendored as a second submodule at `gui/third-party/implot` and compiled into
-  `plcgui.exe` alongside Dear ImGui (§7.1). It ships no build system, so nothing in §2
+  `suii.exe` alongside Dear ImGui (§7.1). It ships no build system, so nothing in §2
   changes. Charts are the one part of the GUI where hand-rolling means four hundred lines of
   tick spacing and hit testing.
 - **The frame loop is the engine loop** — pump, `engine_tick`, and render only when ~16 ms
@@ -331,6 +331,8 @@ Raised by the implementation and still open. None of them block milestone 2:
 
 **Settled 2026-12-24 (after the owner used 0.2.0 on a real processor):**
 
+- **The trend app is called Suii** (推移, "change over time"), 0.5.0. The repo stays `plc-toolbox`; the
+  command-line tool stays `plc.exe`; project files stay `.plcproj`.
 - **Configuration is edited in place** (§7.4, 0.4.0), under the same database id, so history and
   charts stay. This reverses the earlier add-and-delete-only decision, at the owner's request.
 - **Studio's `\Program.Tag` is accepted** and translated when the request path is built (§12.6); the
