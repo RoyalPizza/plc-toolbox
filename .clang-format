@@ -1,0 +1,24 @@
+# Formatting from dev-standards cpp/cpp.md: Allman braces, 4 spaces, lines < 100, Type* ptr.
+BasedOnStyle: LLVM
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 99
+BreakBeforeBraces: Allman
+PointerAlignment: Left
+ReferenceAlignment: Left
+IndentCaseLabels: true
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+AlwaysBreakTemplateDeclarations: Yes
+SortIncludes: Never
+IncludeBlocks: Preserve
+Cpp11BracedListStyle: false
+SpaceBeforeCpp11BracedList: false
+AlignConsecutiveAssignments: None
+AlignTrailingComments: true
+InsertBraces: true

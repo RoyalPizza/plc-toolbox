@@ -17,6 +17,33 @@ All milestones are built (v1 M0–M4, v2 G0–G6, the trace file and T1). What's
 - [ ] **Npcap installed:** `arp-listen` / `arp-scan` live, the GUI ARP tab.
 - [ ] **Backlog:** alias-IP subnet sweep, optional MAC lookup (see below).
 
+## From the code review (2026-12-24)
+
+Found by reading, not reproduced. Nothing here is fixed yet.
+
+High:
+
+- [ ] Automatic "disable DHCP" goes to the assigned IP without checking the device's MAC, so a
+      duplicate IP would change the wrong device (`commission.cpp`, `cip.cpp`).
+- [ ] CIP connections are not bound to the chosen network adapter (`net.cpp`, `cip.cpp`).
+- [ ] Disable goes ahead when the device's IP settings can't be read (`cip.cpp`, step 1).
+- [ ] Dragging the window stalls the network code, then ARP requests go out in a burst
+      (`gui.cpp`, `arp.cpp`).
+
+Medium:
+
+- [ ] One failed send stops the BOOTP server (`bootp.cpp`).
+- [ ] Impossible subnet masks and IPs are accepted (`cli.cpp`, `gui_bootp.cpp`).
+- [ ] `enetprobe` overruns a buffer on a PC with very many adapters (`enetprobe.cpp`).
+- [ ] ARP probe mode can look like an address conflict to other devices (`arp.cpp`).
+
+Low:
+
+- [ ] Full tables drop entries silently; long adapter names can lose their terminator
+      (`net.cpp`); a failed `net_init()` is ignored (`gui.cpp`).
+- [ ] dev-standards: C++17, no `/WX`, `g_` globals, static locals, long functions, redraws while
+      idle.
+
 ---
 
 ## v1: Library + CLI

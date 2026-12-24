@@ -70,13 +70,12 @@ Three things make that loop the right one:
   tick behind the display. We throttle drawing ourselves against the monotonic clock and let
   Present return immediately.
 
-While stopped there is nothing to tick, so the loop parks in `MsgWaitForMultipleObjects`
-until input arrives or the next frame is due — idle cost is one static frame at 60 Hz, which
-is what every immediate-mode UI costs.
+**Drawing only when something can have changed.** Any input draws three frames (Dear ImGui
+settles a click over a few). Recording draws every 50 ms. Otherwise the loop sleeps in
+`MsgWaitForMultipleObjectsEx` with no timeout and uses no CPU at all. Dragging or resizing the
+window runs Windows' own message loop, so a timer keeps ticking the engine and drawing.
 
-`engine_start(&project, 0)` — the GUI passes **no auto-stop budget** (§5.7). The record
-button is what stops it. The budget exists for the CLI; here it would be a timer nobody
-asked for.
+`engine_start(&project)` — the GUI sets no auto-stop (§5.7). The record button stops it.
 
 ### 7.3 Layout and navigation
 
@@ -113,13 +112,14 @@ struct Ui {
     char sel_plc[MAX_NAME], sel_group[MAX_NAME], sel_tag[MAX_NAME];
     char sel_chart[MAX_NAME];
     int  tab;                       // which page is up
-    int  chart_paused;              // play/pause freezes the window end
-    int64_t chart_frozen_to_ms;
+    int  chart_paused;              // pause hands the axes to the user
+    int  chart_refit;               // go back to the newest data at the next draw
+    int  chart_view_id;             // the chart the view was last fitted to
     char status[256];               // last error, or the last thing that happened
     // in-progress edit fields for whatever is selected
 };
 
-static Ui g_ui;
+static Ui app_ui;
 ```
 
 One global, plain struct, no allocation. The GUI's entire state is that plus the `Project`.
@@ -211,7 +211,7 @@ Editor fields, one per schema column (§5.9): name, window (`window_ms`), sample
 `chart_tags` row as a color swatch, the tag's `PLC / Group / Tag` name, and a remove button.
 Adding a series is a combo box over the project's tags.
 
-**Series color is a preset palette.** Eight distinguishable colors in `plc.h`; adding a tag
+**Series color is a preset palette.** Eight distinguishable colors in `plc.hpp`; adding a tag
 takes the next unused one, and clicking the swatch cycles through the table.
 `chart_tags.color` still stores `0xRRGGBB`, so this is a UI decision and not a schema one — a
 full picker can be dropped onto the same swatch later without touching a stored project. That
@@ -255,21 +255,27 @@ for (int s = 0; s < chart->series_count; s++) {
 }
 ```
 
-`PlotStairs`, not `PlotLine`. A held value is a step function, and drawing a slope between two
-change points would be inventing data that was never sampled — the one thing a trend tool
-must not do. `project_series` hands back `double` times in Unix **seconds** so ImPlot's time
+**Numbers are drawn as lines, bools as steps** (owner, 2026-12-24: the staircase looked harsh).
+`project_curve` returns the recorded rows themselves and `PlotLine` joins them. A value that held
+gets a second point one poll before the row that ended it, so it stays flat for as long as it was
+seen to hold and slopes only across the one poll in which it moved. No smoothing beyond that: a
+spline would draw peaks the PLC never had. A window with more rows than `MAX_PLOT_POINTS` falls
+back to `project_series`, which is the only place `interval_ms` matters for a number. Bools use
+`project_series` and `PlotStairs`.
+
+`project_series` hands back `double` times in Unix **seconds** so ImPlot's time
 axis takes them directly, and `double` values pulled from whichever column the row filled. A
 `good = 0` row becomes **NaN**, which ImPlot draws as a gap: a device that dropped leaves a
 visible hole rather than a flat line across the outage, which is why §5.10 bothers to write
 that one bad row per transition.
 
 **Y axis** is `ImPlotAxisFlags_AutoFit` when `y_auto` is set, `SetupAxisLimits` with the
-stored min/max otherwise. **Play/pause** (§3.5) freezes the window end: paused, the chart
-draws `[frozen_to - window_ms, frozen_to]` and stops moving; playing, it draws
-`[now - window_ms, now]`. Pan and zoom are ImPlot's own and need nothing from us — and
-**pause is what hands them over**: playing, the X axis is driven every frame with
-`ImPlotCond_Always` because the window slides, so we stop driving it when paused and ImPlot
-keeps whatever the user does to it. The queried range is still the frozen window.
+stored min/max otherwise.
+
+**Live, paused, stopped.** Live, the window slides: the X axis is driven every frame to end at
+the newest tick. Paused or stopped, the axes belong to the user, and the series is queried for
+whatever range is on screen (`ImPlot::GetPlotLimits`), so dragging and scrolling reach the whole
+history. **Go to newest** brings it back. Nothing is drawn past the last tick.
 
 The plot re-queries every frame, the same as the tag page and for the same reason, and
 carries the same note: if it costs too much, the fix is a refresh timer on the query while
@@ -294,22 +300,20 @@ that looks checked and is not is worse than an empty one.
 ### 7.7 Status bar and errors
 
 The bottom strip, and it is where **every** failure goes. `running` or `stopped`, connected
-count out of configured, `project_value_count()` rows, and the last message.
+count out of configured, `Project.value_rows` rows, and the last message.
 
 There are **no message boxes and no modal dialogs of our own** — the only dialog in the
 product is the OS file dialog. Any library call returning negative copies `plc_last_error()`
-into `g_ui.status`, and the status bar shows it until something replaces it. That is the whole
+into `app_ui.status`, and the status bar shows it until something replaces it. That is the whole
 error design: one buffer in the library (§5.2), one line in the UI.
 
-It also partly answers an open item. A write dropped because its device went down reports
-itself only through the error buffer (§10) — in the GUI the error buffer is on screen, which
-is better than the CLI managed but still not an acknowledgement that the write landed.
-Confirming a write stays open for the first real protocol (§6.5).
+The engine's events (§5.7) land there too: a PLC lost or back, a write done or refused with the
+PLC's reason. Everything is also written to `plcgui.log` beside the exe.
 
 ### 7.8 New, open, close
 
-New and Open go through the platform's native dialog — `GetSaveFileName` and
-`GetOpenFileName` from `commdlg.h`, linking `comdlg32.lib`. The filename **is** the project
+New and Open go through the platform's native dialog — `GetSaveFileNameW` and
+`GetOpenFileNameW` from `commdlg.h`, linking `comdlg32.lib`. The filename **is** the project
 name (§3.4). There is no custom name-entry dialog and no overwrite prompt of our own: the
 save dialog does its own, which is exactly why `project_create` overwriting without asking
 (§5.6) is safe here and dangerous in the CLI.
@@ -321,20 +325,21 @@ equivalent comes with the Linux build; the call sites are two functions,
 
 ### 7.9 Shape of the code
 
-Five files under `gui/src/`. The CLI is one file because it is one dispatch table; the GUI is
+Under `gui/src/`. The CLI is one file because it is one dispatch table; the GUI is
 three pages plus a shell, and one file per page is the split that stops it sprawling.
 
 | File | Contents |
 | --- | --- |
 | `main.cpp` | Win32 window, D3D11 device, the loop of §7.2, menu bar, run control, tab bar, status bar, the two file dialogs. |
-| `ui.h` | The `Ui` struct, the three page functions, and the two status-line helpers every page reports through. Nothing else. |
+| `theme.hpp` / `.cpp` | The Matsuri colours from dev-standards, shared look with enip-scan. |
+| `screenshot.hpp` / `.cpp` | `--screenshot`: saves the window as a BMP, for tests and the README. |
+| `ui.hpp` | The `Ui` struct, the three page functions, and the two status-line helpers every page reports through. Nothing else. |
 | `ui_tags.cpp` | Tree, config editors, tag table, write. |
 | `ui_charts.cpp` | Chart list, chart editor, ImPlot plotting. |
 | `ui_health.cpp` | Check button and the results table. |
 
 Roughly 1,200–1,500 lines all in. Each page function is `void ui_tags(Project *p, Ui *ui)`,
-called from `draw_frame`, with no state of its own beyond `ui`. If a sixth file appears, or a
-page starts wanting a helper header of its own, something has gone wrong.
+called from `draw_frame`, with no state of its own beyond `ui`.
 
 ### 7.10 Library additions milestone 3 needs
 
@@ -345,17 +350,17 @@ There is no editing API here. Device, group, and tag configuration stays add-and
 set the library already has (§7.4).
 
 ```c
-// project.h -- one query for the whole tag table, newest row per tag (7.4). have[i] is 0
+// project.hpp -- one query for the whole tag table, newest row per tag (7.4). have[i] is 0
 // for a tag that has never been logged, which is not the same thing as a bad value; it may
 // be null. Returns how many tags had a row.
 int project_last_values(Project *p, Value *out, unsigned char *have, int max);
 
-// project.h -- the chart series: the window walked in interval_ms steps, last-known-value
+// project.hpp -- the chart series: the window walked in interval_ms steps, last-known-value
 // hold, Unix seconds and doubles so ImPlot takes them directly. NaN where good = 0 (7.5).
 int project_series(Project *p, int tag_index, int64_t from_ms, int64_t to_ms,
                    int interval_ms, double *times, double *values, int max);
 
-// project.h -- chart CRUD, the milestone-1 gap (section 5.6). A chart is edited in place,
+// project.hpp -- chart CRUD, the milestone-1 gap (section 5.6). A chart is edited in place,
 // unlike a device: turning its knobs cascades nothing. Stopped-only for now (7.5).
 int project_add_chart       (Project *p, const char *name, int window_ms, int interval_ms);
 int project_update_chart    (Project *p, int chart_index, const char *name,
@@ -367,11 +372,11 @@ int project_set_chart_color (Project *p, int chart_index, int tag_index, unsigne
 int project_delete_chart_tag(Project *p, int chart_index, int tag_index);
 int project_find_chart      (Project *p, const char *name);
 
-// plc.h -- the preset series palette (7.5).
+// plc.hpp -- the preset series palette (7.5).
 unsigned int plc_palette_color(int index);      // index wraps at PALETTE_COUNT
 ```
 
-New types and limits in `plc.h`, loaded into `Project` alongside everything else:
+New types and limits in `plc.hpp`, loaded into `Project` alongside everything else:
 
 ```c
 #define MAX_CHARTS       32
@@ -418,6 +423,6 @@ list changes a call it already uses.
   one window.
 - **Undo.** Configuration edits commit immediately, as they do in the CLI. Deleting a PLC
   still takes its groups, tags, and history with it (§5.9), and still does not ask.
-- **Chart export, CSV export, printing, alarms, scripting, a settings dialog, themes.** None
+- **Chart export, CSV export, printing, alarms, scripting, a settings dialog, a choice of themes.** None
   of it is in §3.
 - **Guarding against a second process on the same file.** Still §11's problem, not the GUI's.

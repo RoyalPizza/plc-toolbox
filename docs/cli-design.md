@@ -89,7 +89,7 @@ split is the one thing to keep straight about the command set.
 
 ### 6.3 Shape of the code
 
-One file, `cli/src/main.cpp`. Dispatch is a plain table, the same shape as `g_protocols`:
+One file, `cli/src/main.cpp`. Dispatch is a plain table:
 
 ```c
 struct Command {
@@ -99,7 +99,7 @@ struct Command {
     int       (*fn)(int argc, char **argv);
 };
 
-static Command g_commands[];
+static Command COMMANDS[];
 ```
 
 `main` finds the command by linear scan, checks the argument count against the table, prints
@@ -113,7 +113,8 @@ If the CLI grows a second source file, something has gone wrong.
 The CLI runs the **actual engine**, not a special one-shot imitation of it:
 
 ```c
-if (engine_start(&project, seconds * 1000) < 0) { ... }
+if (engine_start(&project) < 0) { ... }
+engine_stop_after(&project, seconds * 1000);
 while (project.running)
     engine_tick(&project);
 engine_stop(&project);
@@ -141,7 +142,8 @@ same whether the loop ended on its own or the caller broke out early.
 path in the library. `write` is `run` with a write queued into it:
 
 ```c
-engine_start(&project, 1000);
+engine_start(&project);
+engine_stop_after(&project, budget_ms);
 engine_write_tag(&project, tag_index, value);
 while (project.running)
     engine_tick(&project);
@@ -152,18 +154,8 @@ The engine is running when the write is queued, so `engine_write_tag`'s existing
 (§10, task 7) holds unchanged. The first tick drains the queue and the rest poll, over a
 one-second budget.
 
-**The read-back does not really work against the simulator, and that is left alone.** The
-command prints what the tag reads afterwards, but the simulator moves a tag one poll in four
-(§5.5), so across a second of polling the printed value is usually the simulator's own rather
-than the one just written — hand-testing a 100 ms group had it disagree roughly nine times in
-ten. A read-back that disagrees is the simulator being dumb on purpose and says nothing about
-the write.
-
-Chasing a tighter window would be tuning the CLI against a device that randomises its own
-tags, which is not worth doing and would not transfer. What a useful write confirmation looks
-like is a question for the first real protocol, where a read-back means something. Until
-then the line is informational and the design does not pretend otherwise. Open, and listed
-in §10.
+`write` waits for the PLC to connect, then for `Project.writes_done` or `writes_failed`. A
+refused write prints the PLC's reason and exits 1.
 
 The GUI writes through exactly this call while recording. Milestone 2 therefore tests the
 GUI's write path, which a separate stopped-only one-shot would have left untested until
@@ -179,8 +171,8 @@ Small. All of them exist because the CLI has to turn text into library types —
 will need too, so they belong in the library rather than in `main.cpp`.
 
 ```c
-// engine.h -- section 5.7. Changes an existing signature; 0 means no budget.
-int engine_start(Project *p, int auto_stop_ms);
+// engine.hpp -- section 5.7.
+void engine_stop_after(Project *p, int budget_ms);
 
 // plc.cpp -- text to type, the inverses of the existing plc_*_name helpers
 int         plc_type_from_name    (const char *name);   // -1 if unknown
@@ -194,20 +186,16 @@ int project_find_group(Project *p, int plc_index, const char *name);
 int project_find_tag  (Project *p, int group_index, const char *name);
 ```
 
-The only behavioural change in that list is the auto-stop parameter.
-
-Building it added two more, both because a command could not be written over the library as
+Building it added one more, because a command could not be written over the library as
 it stood — which is the rule at the top of this section doing its job:
 
 ```c
 int plc_browse      (Project *p, int plc_index, char names[][MAX_NAME],
                      unsigned char *types, int max);   // engine.cpp, section 5.8
-int project_value_count(Project *p);                   // rows in tag_values
 ```
 
-`browse` had no library call at all; the alternative was the CLI reaching into `g_protocols`
-and connecting a device by hand, which is not a thin shell. `project_value_count` is what
-`info` and `run` print, and the CLI does not link sqlite directly — nor should it need to.
+`browse` had no library call at all; the alternative was the CLI connecting a device by hand, which is not a thin shell. `info` and `run` print
+`Project.value_rows`.
 
 ### 6.7 What the CLI will surface
 

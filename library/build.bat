@@ -24,7 +24,7 @@ cl %PLC_CFLAGS_C% %SQLITE_DEFINES% third-party\sqlite\sqlite3.c /Foobj\ /Fdobj\l
 if errorlevel 1 exit /b 1
 
 echo [library] src\*.cpp
-cl %PLC_CFLAGS% /Ithird-party\sqlite src\*.cpp /Foobj\ /Fdobj\library.pdb
+cl %PLC_CFLAGS% /external:W0 /external:I third-party\sqlite src\*.cpp /Foobj\ /Fdobj\library.pdb
 if errorlevel 1 exit /b 1
 
 echo [library] plc.lib

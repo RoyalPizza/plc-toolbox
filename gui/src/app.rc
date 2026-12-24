@@ -1,0 +1,36 @@
+// Version info and manifest for plcgui.exe. build.bat runs rc.exe from gui\, so paths here are
+// relative to that folder.
+
+#include <windows.h>
+
+#include "version.hpp"
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "src\\app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, 0
+PRODUCTVERSION VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "RoyalPizza"
+            VALUE "FileDescription", "PLC Toolbox: record and trend PLC tags"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "InternalName", "plcgui"
+            VALUE "OriginalFilename", "plcgui.exe"
+            VALUE "ProductName", "PLC Toolbox"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

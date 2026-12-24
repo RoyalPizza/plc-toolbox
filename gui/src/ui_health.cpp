@@ -7,56 +7,61 @@
 // a question nobody asked. Health is not persisted; the page shows the last
 // check and when it ran.
 
-#include "plc.h"
-#include "project.h"
-#include "ui.h"
+#include "plc.hpp"
+#include "project.hpp"
+#include "theme.hpp"
+#include "ui.hpp"
 
 #include "imgui.h"
 
 #include <stdio.h>
 #include <time.h>
 
-static const ImVec4 COLOR_GOOD = ImVec4(0.45f, 0.85f, 0.50f, 1.0f);
-static const ImVec4 COLOR_BAD  = ImVec4(0.95f, 0.40f, 0.40f, 1.0f);
-static const ImVec4 COLOR_DIM  = ImVec4(0.55f, 0.55f, 0.55f, 1.0f);
-
 static ImVec4 health_color(int health)
 {
     if (health == HEALTH_GOOD)
-        return COLOR_GOOD;
+    {
+        return theme_colors().ok;
+    }
     if (health == HEALTH_BAD)
-        return COLOR_BAD;
-    return COLOR_DIM;
+    {
+        return theme_colors().fault;
+    }
+    return theme_colors().dim;
 }
 
-static void clock_text(int64_t ms, char *buf, int size)
+static void clock_text(int64_t ms, char* buf, int size)
 {
-    time_t    secs = (time_t)(ms / 1000);
+    time_t secs = (time_t)(ms / 1000);
     struct tm tm;
 
-    if (localtime_s(&tm, &secs) != 0) {
+    if (localtime_s(&tm, &secs) != 0)
+    {
         snprintf(buf, (size_t)size, "%lld", (long long)ms);
         return;
     }
     snprintf(buf, (size_t)size, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
 }
 
-static void draw_table(Project *p)
+static void draw_table(Project* project)
 {
-    const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-                                  ImGuiTableFlags_ScrollY;
+    const ImGuiTableFlags flags =
+        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
 
     if (!ImGui::BeginTable("health", 3, flags, ImVec2(0.0f, 0.0f)))
+    {
         return;
+    }
 
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Name",   ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Health", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Health", ImGuiTableColumnFlags_WidthFixed, ui_px(90.0f));
     ImGui::TableSetupColumn("Detail", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
 
-    for (int i = 0; i < p->plc_count; i++) {
-        Plc *plc = &p->plcs[i];
+    for (int i = 0; i < project->plc_count; i++)
+    {
+        Plc* plc = &project->plcs[i];
 
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -69,13 +74,17 @@ static void draw_table(Project *p)
         // A device that would not connect counts as one problem and leaves its
         // tags unknown -- they were never checked, and calling them bad would
         // bury the one real fault under a tag-shaped pile of unknowns.
-        for (int gi = 0; gi < p->group_count; gi++) {
-            Group *g = &p->groups[gi];
+        for (int group_index = 0; group_index < project->group_count; group_index++)
+        {
+            Group* g = &project->groups[group_index];
             if (g->plc_index != i)
+            {
                 continue;
+            }
 
-            for (int k = 0; k < g->tag_count; k++) {
-                Tag *t = &p->tags[g->first_tag + k];
+            for (int k = 0; k < g->tag_count; k++)
+            {
+                Tag* t = &project->tags[g->first_tag + k];
 
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
@@ -93,22 +102,27 @@ static void draw_table(Project *p)
     ImGui::EndTable();
 }
 
-void ui_health(Project *p, Ui *ui)
+void ui_health(Project* project, Ui* ui)
 {
     char when[32];
 
-    if (!p->db) {
+    if (!project->db)
+    {
         ImGui::TextUnformatted("No project open. File > New or File > Open.");
         return;
     }
 
-    ImGui::BeginDisabled(p->running != 0 || p->plc_count == 0);
-    if (ImGui::Button("Check")) {
-        int problems = plc_health_check(p);
-        if (problems < 0) {
+    ImGui::BeginDisabled(project->running != 0 || project->plc_count == 0);
+    if (ImGui::Button("Check"))
+    {
+        int problems = plc_health_check(project);
+        if (problems < 0)
+        {
             ui_error(ui);
-        } else {
-            ui->health_problems   = problems;
+        }
+        else
+        {
+            ui->health_problems = problems;
             ui->health_checked_ms = plc_wall_ms();
             ui_status(ui, "health check: %d problem%s", problems, problems == 1 ? "" : "s");
         }
@@ -116,28 +130,42 @@ void ui_health(Project *p, Ui *ui)
     ImGui::EndDisabled();
 
     ImGui::SameLine();
-    if (!ui->health_checked_ms) {
+    if (!ui->health_checked_ms)
+    {
         // The engine sets these same fields as it polls, so the table can be
         // full before Check has ever run. Saying where the numbers came from
         // beats a page that looks checked and is not.
         int known = 0;
-        for (int i = 0; i < p->plc_count; i++)
-            if (p->plcs[i].health != HEALTH_UNKNOWN)
+        for (int i = 0; i < project->plc_count; i++)
+        {
+            if (project->plcs[i].health != HEALTH_UNKNOWN)
+            {
                 known = 1;
+            }
+        }
 
-        if (p->running)
-            ImGui::TextColored(COLOR_DIM, "stop recording to check");
+        if (project->running)
+        {
+            ImGui::TextColored(theme_colors().dim, "stop recording to check");
+        }
         else if (known)
-            ImGui::TextColored(COLOR_DIM, "not checked -- the table is what the last run saw");
+        {
+            ImGui::TextColored(theme_colors().dim,
+                               "not checked -- the table is what the last run saw");
+        }
         else
-            ImGui::TextColored(COLOR_DIM, "not checked yet");
-    } else {
+        {
+            ImGui::TextColored(theme_colors().dim, "not checked yet");
+        }
+    }
+    else
+    {
         clock_text(ui->health_checked_ms, when, sizeof(when));
-        ImGui::TextColored(ui->health_problems ? COLOR_BAD : COLOR_GOOD,
-                           "%d problem%s at %s",
-                           ui->health_problems, ui->health_problems == 1 ? "" : "s", when);
+        ImGui::TextColored(ui->health_problems ? theme_colors().fault : theme_colors().ok,
+                           "%d problem%s at %s", ui->health_problems,
+                           ui->health_problems == 1 ? "" : "s", when);
     }
 
     ImGui::Separator();
-    draw_table(p);
+    draw_table(project);
 }

@@ -17,16 +17,16 @@ Flat, under `library/src/`.
 
 | File | Contents |
 | --- | --- |
-| `plc.h` | Every shared type, enum, and `#define`. The one header the CLI and GUI include. |
-| `plc.cpp` | Shared helpers: clocks, error buffer, value compare, value-to-text. Holds the protocol table. |
-| `project.h` / `.cpp` | SQLite: create, open, schema, config CRUD, value insert, history queries. |
-| `engine.h` / `.cpp` | Start, tick, stop. Connection ownership. Change detection. Also the one-shot `plc_read_all` and `plc_health_check` (§5.8) — they connect and poll too, and splitting that across two files would scatter it. |
-| `protocol.h` | The `Protocol` struct and the `g_protocols[]` declaration. |
-| `sim.h` / `.cpp` | Simulated PLC. |
-
-Later: `abcip.h/.cpp`, `s7.h/.cpp`, and `net.h/.cpp` (Winsock / BSD `#ifdef`s). `net.*` is
-**not** written in milestone 1 — the simulator needs no sockets, and a socket layer with
-no caller to shape it comes out wrong.
+| `plc.hpp` / `.cpp` | Every shared type, enum, and limit. Clocks, error buffer, value compare, value to and from text. |
+| `project.hpp` / `.cpp` | SQLite: create, open, schema, config CRUD, value insert, history queries. |
+| `engine.hpp` / `.cpp` | Start, tick, stop. Connection ownership. Change detection. Also the one-shot `plc_read_all`, `plc_browse` and `plc_health_check` (§5.8). |
+| `protocol.hpp` / `.cpp` | The surface every protocol shares (§5.4), as one `switch` per operation. |
+| `sim.hpp` / `.cpp` | Simulated PLC. |
+| `abcip.hpp` / `.cpp` | Allen-Bradley (§12). |
+| `net.hpp` / `.cpp` | Sockets. Nothing else includes the platform's socket headers. |
+| `log.hpp` / `.cpp` | Messages to stderr and a log file; results to stdout. |
+| `utf8.hpp` / `.cpp` | UTF-8 to and from Windows' UTF-16, at the edges only. |
+| `version.hpp` | The version of library, CLI and GUI together. |
 
 ### 5.2 Error reporting
 
@@ -135,29 +135,17 @@ in the wild is not free.
 ### 5.4 Protocol surface
 
 Real and simulated PLCs present the **same** surface. A protocol is selected per device by
-its configured type. Dispatch is a plain table of function pointers — no virtual class
-hierarchy, no registration system.
+its configured type. Each operation is one function in `protocol.cpp` that switches on it — no
+virtual classes, no function pointers, no registration.
 
-```c
-struct Protocol {
-    const char *name;
-    int  (*connect)   (Plc *plc);
-    void (*disconnect)(Plc *plc);
-    int  (*browse)    (Plc *plc, char names[][MAX_NAME], unsigned char *types, int max);
-    int  (*tag_check) (Plc *plc, Tag *tag);            // optional, may be null
-    int  (*poll_begin)(Plc *plc, Tag *tags, int count);
-    int  (*poll_read) (Plc *plc, Tag *tags, int count, Value *out);
-    int  (*write)     (Plc *plc, Tag *tag, Value value);
-};
+`protocol_connect_begin` and `protocol_connect_poll` return `1` connected, `0` still trying,
+`-1` failed. `protocol_poll_begin` fires a request; `protocol_poll_read` returns `0` not ready,
+`1` filled, `-1` the connection is no good. Neither waits, which is what lets one thread hold
+several PLCs. `protocol_write` tells a refusal (`WRITE_REFUSED`, the connection is fine) from a
+broken connection (`WRITE_BROKEN`). `protocol_idle` keeps an idle connection alive (§12.10).
 
-extern Protocol g_protocols[PROTO_COUNT];
-```
-
-`poll_begin` fires the request; `poll_read` returns `0` not-ready, `1` filled `out`, `-1`
-error. That split is what lets one thread hold several PLCs without blocking on any of them.
-
-An unsupported operation is a **null pointer**. The caller checks and reports it plainly —
-"browse is not supported by S7" — rather than pretending.
+A protocol with no code yet fails with a plain message, and `protocol_is_supported` says so in
+advance, so nothing offers it.
 
 **One request in flight per device.** Nothing in a request or its answer says which group
 it belonged to, so a second `poll_begin` on a device with one already outstanding cannot be
@@ -165,16 +153,8 @@ told apart from the first. The engine therefore polls at most one group per PLC 
 (§5.7), which is also how a real CIP or S7 connection behaves. The concurrency this surface
 buys is across devices, not across the groups of one device.
 
-**Milestone 4 adds one nullable entry** to this struct — `int (*idle)(Plc *plc)`, called for
-a connected device with nothing due — so a protocol can keep an idle connection alive. It is
-null for the simulator and the reasoning is in §12.10. The Allen-Bradley entry is designed in
-§12; that section is where this table's second row comes from.
-
-There is deliberately **no device-level `health` entry**. Device health is whether `connect`
-succeeded; a second slot asking the same question earns nothing. `tag_check` answers "does
-this tag exist on the PLC" for protocols whose API offers a direct check, and is null
-everywhere else — the health check then falls back to reading the tag, which answers the
-same question the slow way.
+There is deliberately **no device-level health operation**: device health is whether connecting
+worked. Tag health is whether reading the tag worked.
 
 ### 5.5 Simulator
 
@@ -183,8 +163,6 @@ entries, created on first touch.
 
 - `connect` always succeeds. `disconnect` frees the state.
 - `browse` returns a hardcoded set: `SimBool0..3`, `SimInt0..3`, `SimReal0..3`.
-- `tag_check` is **null**. The simulator cannot meaningfully answer whether a tag "exists",
-  so the health check reads it instead — which always succeeds.
 - `poll_begin` marks ready; `poll_read` returns `1` immediately.
 - Per tag per poll, a 1-in-4 chance of change. Bools flip. Numerics take a fresh value from
   a hardcoded per-type range.
@@ -233,7 +211,8 @@ Chart CRUD is not in milestone 1. It arrives with the GUI, and its calls are lis
 ### 5.7 Engine loop
 
 ```c
-int  engine_start    (Project *p, int auto_stop_ms);   // connect, prime next_due, clear last values
+int  engine_start    (Project *p);   // begin connecting, prime next_due, clear last values
+void engine_stop_after(Project *p, int budget_ms);
 void engine_tick     (Project *p);   // one pass
 void engine_stop     (Project *p);   // disconnect all
 int  engine_write_tag(Project *p, int tag_index, Value v);   // queues, does not block
@@ -243,8 +222,8 @@ Each tick:
 
 1. `now = monotonic_ms()`.
 2. Drain the write queue: for each request, call the protocol's `write` on a connected PLC.
-3. Reconnect any PLC where `!connected && now >= retry_at_ms`. On failure, `retry_at_ms =
-   now + 5000` and its groups are skipped this tick.
+3. Move every connect in progress one step, and begin one for any PLC where `!connected &&
+   now >= retry_at_ms`. On failure, `retry_at_ms = now + 5000`.
 4. For each **PLC** with nothing in flight, pick its due group with the smallest
    `next_due_ms` and call `poll_begin` on that group's tag slice, setting `pending`. One
    request per device at a time (§5.4); taking the longest-overdue group first keeps a
@@ -260,19 +239,20 @@ Each tick:
 
 No thread per PLC. No worker pool. One loop, one pass, obvious ordering.
 
-`engine_start` returns **how many PLCs connected**. Zero is a valid answer, not a failure:
-a device that will not answer at start goes straight onto the same 5 s retry the loop uses
-for a drop, and the other devices poll regardless. Only a structural problem — no project
-open, already running, no PLCs configured — makes it return negative.
+`engine_start` **does not wait for the PLCs**. It returns 0, and the ticks finish the
+connecting; `engine_connected_count` and `engine_connecting_count` say how far that is. Only a
+structural problem — no project open, already running, no PLCs configured — is a failure.
 
-**Auto-stop.** `engine_start`'s second argument is a millisecond budget: after that much
-time the loop stops itself, and `p->running` goes to zero. Zero means no budget — run until
-told to stop, which is what the GUI passes. It is one field and one check at the top of
-`engine_tick`, and it is what lets the CLI drive the real loop without hand-rolling a
-duration or a Ctrl-C handler (§6.5):
+**Events.** What the engine has to tell a person — a PLC lost or back, a write done or refused,
+a file it cannot write to — goes in `Project.event_text`, and `event_count` goes up. The CLI
+prints them and the GUI's status bar shows the newest.
+
+**Auto-stop.** `engine_stop_after` makes the loop stop itself, which is how the CLI runs the
+real loop with no Ctrl-C handler (§6.5):
 
 ```c
-engine_start(&project, 5000);
+engine_start(&project);
+engine_stop_after(&project, 5000);
 while (project.running)
     engine_tick(&project);
 ```
@@ -301,7 +281,9 @@ order. Accepted; charts sort by time.
 **Restart writes a full snapshot.** `engine_start` clears `have_last` on every tag, so the
 first poll after starting writes a row for every tag whether or not it moved. That is
 intended: a chart then has a real point at the moment recording began, and a gap in the
-history reads as a gap rather than a flat line drawn across it.
+history reads as a gap rather than a flat line drawn across it. The gap itself is two rows per
+tag: `engine_stop` repeats each good value at the last tick, and the next `engine_start` ends it
+there with a `good = 0` row.
 
 **Timing.** `engine_start` calls `timeBeginPeriod(1)` on Windows so the 1 ms idle sleep is
 real rather than the default ~15 ms; `engine_stop` gives it back. Group periods below
@@ -331,7 +313,7 @@ int plc_browse      (Project *p, int plc_index, char names[][MAX_NAME],
                      unsigned char *types, int max);
 ```
 
-Both walk the same `Protocol` table the engine uses: for each PLC connect, for each group
+Both use the same protocol functions the engine does: for each PLC connect, for each group
 `poll_begin`, spin on `poll_read` with a **2 second** timeout, then disconnect. Bounded,
 returns, done — no engine state, no persistent connections, no reconnect retries. Both
 refuse to run while the engine is running, since a second connection to a device the engine
@@ -343,7 +325,7 @@ instead.
 `plc_browse` asks one device what tags it has and returns how many names it filled. It adds
 nothing to the project — the caller copies across the names it wants — so a browse never
 changes the configuration behind anybody's back. It is here rather than left to the caller
-because reaching into `g_protocols` to connect a device by hand is exactly the kind of thing
+because calling the protocol functions to connect a device by hand is exactly the kind of thing
 a thin shell should not be doing.
 
 `plc_health_check` is the whole §3.3 requirement in one call. It connects to every PLC and
@@ -566,16 +548,13 @@ Also out of milestone 4, all recorded in §10 as deferred rather than refused:
 
 | File | Contents |
 | --- | --- |
-| `abcip.h` / `.cpp` | The whole protocol: encapsulation, CIP, path building, batching, type mapping. |
-| `net.h` / `.cpp` | The socket layer §5.1 deferred until something needed it. Winsock now, BSD at task 12. |
+| `abcip.hpp` / `.cpp` | The whole protocol: encapsulation, CIP, path building, batching, type mapping. |
+| `net.hpp` / `.cpp` | The socket layer. Winsock now, BSD at task 12. |
 
-`plc.cpp` gains one filled-in row in `g_protocols[PROTO_ABCIP]`. `PROTO_ABCIP` already
-exists in the enum (§5.3). Nothing in `project.*`, the schema, the CLI, or the GUI changes.
-
-`net.*` is deliberately thin: blocking connect with a timeout, blocking send, receive with a
-deadline, close. No abstraction over the two platforms beyond an `#ifdef` at the top, per
-§2. The engine is single-threaded and holds one socket per device, so there is nothing to
-multiplex and no reason for anything cleverer.
+`net.*` is deliberately thin: begin a connect, ask whether it is done, send, receive what is
+there, close. Connecting is a state machine in `abcip.cpp` — TCP, `RegisterSession`, large
+Forward Open, standard Forward Open if that is refused, ready — moved one step per tick, so a
+dead device costs the others nothing.
 
 ### 12.3 The device address
 
@@ -630,7 +609,7 @@ Parameters:
 | Connection timeout multiplier | 7 (×512) | 512 s watchdog — far longer than any poll period |
 | Transport type/trigger | `0xA3` | Server, application-triggered, class 3 |
 | Connection path | route path, then `20 02 24 01` | `[proto §4.2]` |
-| Originator vendor ID / serial | Fixed constants | Any values; they only have to match at Forward Close |
+| Originator vendor ID / serial | Vendor fixed, serial different each run | A processor holds an abandoned connection for minutes and refuses the same IDs again `0x0100` |
 | Connection serial number | Incrementing per open | Reuse while a connection is live returns `0x0100` |
 
 **Symbolic addressing, not Symbol Instance Addressing.** The optimized mode `[proto §5.6]`

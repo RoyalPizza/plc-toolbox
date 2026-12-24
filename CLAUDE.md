@@ -28,7 +28,8 @@ other build system or package manager.
 
 ## Repo
 
-- GitHub: `https://github.com/RoyalPizza/plc-toolbox` (private), default branch `main`.
+- GitHub: `https://github.com/RoyalPizza/plc-toolbox` (**public**: no plant,
+  customer, tag or device names, no real IPs or MACs, no site logs), default branch `main`.
   Local checkout: `D:\royal-git\plc-toolbox`. The old `D:\local-git\plc-toolbox` is retired.
 - One `.gitignore`, at the root. Do not add nested ones.
 - `.gitattributes` keeps text files LF in the repo and `.bat` files CRLF. Write new files
@@ -36,10 +37,12 @@ other build system or package manager.
 - Third-party code comes in as git submodules under each product's `third-party/`, pinned
   to a commit, except SQLite, which is vendored. After cloning:
   `git submodule update --init --recursive`.
-- The general C++ standard is `D:\royal-git\dev-standards\cpp\cpp.md`. This repo predates
-  it and differs (include guards not `#pragma once`, `g_` globals, C++17 not C++20, no
-  `/WX`, `.pdb` in `obj/` not `bin/`). Until the human decides otherwise, this file and the
-  existing code win. Do not convert code to the standard unasked.
+- `library/`, `cli/`, `gui/` and `test/` follow `D:\royal-git\dev-standards` (C++20, `.hpp`,
+  `#pragma once`, no `g_`, `/W4 /WX`, static runtime, clang-format). Known differences: `int`
+  status returns where 0 is success and -1 is failure, plain enums, fixed `char[]` names, and
+  `.pdb` in `obj/`. `enip-scan/` follows it too. `scada/` and `enet-tool/` predate it.
+- `test/library/build.bat` builds and runs the library tests, with a fake Logix processor.
+  Run it after any change to `library/`.
 
 ---
 
@@ -93,6 +96,7 @@ enet-tool/               EtherNet/IP commissioning tool. Own build script and CL
 enip-scan/               EtherNet/IP diagnostics scanner. Own build script and CLAUDE.md.
 test/                    Test tools, one folder each, each with its own build.bat.
   abprobe/               Read-only probe of a real AB processor (task 10d).
+  library/               Library tests and a fake Logix processor to run them against.
   enetprobe/             Read-only probe of EtherNet/IP discovery, on enet-tool's library.
 ```
 
@@ -121,7 +125,7 @@ project (WAL) holds both configuration and logged values — the filename is the
 name. A single-threaded tick loop polls the groups that are due, holds one persistent TCP
 connection per PLC, and writes a value row only when a value actually changed. Protocols
 (simulator first, Allen-Bradley later, Siemens later) share one surface dispatched
-through a plain table of function pointers. Configuration is frozen while polling runs.
+through a `switch` in `protocol.cpp`. Connecting never waits: each tick moves it one step. Configuration is frozen while polling runs.
 
 ---
 

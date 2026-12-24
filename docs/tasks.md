@@ -316,7 +316,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
     genuine device are all still unverified.
 
   - [ ] **10d. Hardware pass with `abprobe`.** A read-only probe, `test/abprobe/` (`abprobe.exe`), run once
-    against a real processor: a 1756-L8x GuardLogix at `172.24.169.10`, slot 0. Configured by
+    against a real processor: a 1756-L8x GuardLogix in slot 0. Configured by
     `abprobe.ini` beside the exe; writes `abprobe-<date>-<time>.log` beside it, with every step,
     every value, and a hex dump of every packet. Covers the �12.13 hardware list: ListIdentity,
     connect and the Forward Open fallback, the processor's identity, a raw unfiltered symbol
@@ -328,7 +328,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
     that does), and the packet trace stops the program before any request whose CIP service is
     not a read leaves the machine. Built with the static runtime (`/MT`) so the exe runs on a
     machine with no Visual C++ runtime.
-    Two library additions for it, both diagnostic: `g_net_trace` in `net.h` (null by default) and
+    Two library additions for it, both diagnostic: `net_set_trace` in `net.hpp` (off by default) and
     `abcip_request` in `abcip.h` (one connected request, blocking).
     Smoke-tested against a throwaway fake target only, to prove the probe's own code paths --
     which, like `cpppo`, says nothing about the protocol. **Next: bring the log back and go
@@ -404,29 +404,17 @@ Still open. None of them block milestone 1:
 - What per-frame querying costs. The GUI reads live values and chart series out of SQLite
   every frame on purpose (`gui-design.md` §7.4, §7.5); nobody has measured it, and the fallback
   is written down.
-- Automated tests. There is no test story; the CLI and the GUI are driven by hand. Task 10c
-  changes this in one direction only — with no AB hardware, the byte-level encoders get a
-  throwaway harness like 9b-1's (`library-design.md` §12.13).
-- Telling a caller that a queued write was dropped because its device went down. The CLI's
-  `write` command and the GUI's write box are the same queued path, and neither says.
 - **`abcip` has never touched a real processor.** Everything in `abcip.cpp` is verified at
   the byte level and through the CLI's failure paths; nothing is verified against Rockwell
   hardware, because there is none. `library-design.md` §12.13 lists exactly what that leaves untested.
   This is the one item that cannot be closed by working harder on this machine.
-- **A blocking connect stalls the tick loop.** Raised, measured, and deferred by decision at
-  task 10c. `engine_tick` calls `connect`, which against a real socket waits — up to 9 s for a
-  device that accepts TCP then goes quiet, ~2 s for one that refuses, against a fixed 5 s
-  retry. One dead `abcip` device halved a healthy simulated PLC's row count (54 to 27 over
-  10 s). `decisions.md` §10 carries the measurement, the per-step breakdown, and the three ways
-  out — retry backoff, a short connect budget, or an asynchronous `connect`. Nothing is broken
-  by it; a project whose devices are up never sees it.
 - **Three ways to find MSVC.** `setup_msvc.bat`, `scada/build_config.bat`, and inline code
   in `enet-tool/build.bat` (`overview.md` §13.3). They should become one. Deferred by the
   human, 2026-10-19.
-- **dev-standards.** `D:\royal-git\dev-standards\cpp\cpp.md` is the general C++ standard.
-  This repo differs: include guards instead of `#pragma once`, `g_` globals, C++17 instead
-  of C++20, no `/WX`, and `.pdb` in `obj/` instead of `bin/` (that last by the human's
-  explicit rule). The existing code wins until the human decides. Deferred, 2026-10-19.
+- **dev-standards in `scada/` and `enet-tool/`.** The library, CLI, GUI and tests were moved to
+  it on 2026-12-24; those two were not.
+- **Browse in the GUI.** Tag names have to be typed; `plc browse` lists them.
+- **The health check blocks the window** while it runs, up to a few seconds per dead device.
 
 Closed at task 10b (`library-design.md` §12, recorded in §10):
 

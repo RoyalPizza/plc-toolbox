@@ -314,53 +314,20 @@ Raised by the implementation and still open. None of them block milestone 2:
   (§12.10). `poll_begin` stamps a 2-second deadline and `poll_read` returns `-1` past it;
   the engine's step 5 gains the `-1` case and treats it as connection loss. Protocol-neutral,
   so it is not an Allen-Bradley detail.
-- **A write dropped because its device is down** is reported only through the error buffer,
-  which the caller has no reason to be looking at. The queue is cleared either way.
-- **A connect attempt blocks the tick loop, and it is expensive.** Raised and measured at
-  task 10c, reviewed, and **deliberately deferred** — the behavior stands as written and this
-  is the record of what to come back to.
-
-  `engine_tick` step 2 calls `connect`, and `Protocol.connect` returns success or failure with
-  no third answer, so it has nowhere to hand control back to. Against a real socket it waits.
-  The three steps of §12.10 are sequential and the Forward Open runs twice on the fallback
-  path, so one call can take `AB_CONNECT_MS` plus three times `AB_REQUEST_MS`:
-
-  | Step | Worst case |
-  | --- | --- |
-  | `net_connect` (TCP) | 3 s |
-  | `RegisterSession` | 2 s |
-  | `Large_Forward_Open` | 2 s |
-  | `Forward_Open` fallback | 2 s |
-  | **one `engine_tick` call** | **up to 9 s** |
-
-  The 9 s case is a device that accepts TCP and then goes quiet — a hung Ethernet module, or
-  something on 44818 that is not a PLC. A cleanly refused connection measured ~2 s, which is
-  Windows taking that long to report the refusal rather than our timeout expiring. With
-  `RECONNECT_MS` fixed at 5 s, a dead device eats most of every five seconds of loop time.
-
-  Measured cost to a healthy device sharing the loop: a simulated PLC on a 50 ms group wrote
-  **54 rows in 10 s alone and 27 rows** with one dead `abcip` device beside it. Half the
-  throughput, from a device that is not even there. The simulator connects instantly, so
-  nothing before milestone 4 could show this.
-
-  `abcip_write` blocks the same way, up to `AB_REQUEST_MS` in tick step 1. It matters less —
-  a write only goes to a device that is connected and therefore answering — but it is the same
-  shape and the same fix would cover it. The polling path is genuinely non-blocking as §5.4
-  intends: `poll_read` does a non-blocking receive and returns `0`.
-
-  Three ways out, in ascending order of cost:
-
-  1. **Back the retry off** — per-device, 5 s doubling to a 30 s cap, reset on success. Ten
-     lines in `engine.cpp`, protocol-neutral, every error message unchanged. Makes the stall
-     rarer, not smaller.
-  2. **Add a short connect budget** — one constant for the TCP connect and the two CIP
-     handshake round trips, leaving `AB_REQUEST_MS` for polls and writes. Takes the worst case
-     from 9 s to about 2 s. Costs the true refusal reason, and could cut off a processor across
-     a slow link. Combines with the first.
-  3. **Make `connect` asynchronous** — a third return value on the protocol surface and a state
-     machine in `abcip` carrying the half-open socket and the two pending round trips across
-     ticks. The only one that removes the stall rather than shrinking it, and the one §2's
-     "immediate, obvious control flow" argues hardest against.
 - **Tags on a device that never connected log nothing at all** — not even a `good = 0` row.
   The bad rows come from the drop path, and a device that was never up never drops. A chart
   over that tag is empty rather than visibly bad.
+
+**Settled 2026-12-24 (standards and trend tool pass):**
+
+- **Connecting no longer blocks the tick loop.** Deferred at task 10c, when one dead device cost
+  up to 9 s per tick and halved a healthy one's rows. Connecting is now a state machine moved
+  one step per tick (§12.2). Measured with three misbehaving devices: longest tick 9 ms.
+- **Protocol dispatch is a `switch`**, not a function pointer table (§5.4), per dev-standards.
+- **A write reports what happened** (§5.7): done, refused with the PLC's reason, or dropped.
+- **Time nobody recorded is a gap on the chart** (§5.7), not a flat line.
+- **A stopped or paused chart can be moved over the whole history** (§7.5).
+- **Connection serials differ each run.** Constant ones made a processor refuse a reconnect,
+  or a second PC, until its old connection timed out.
+- **The code was moved to dev-standards**; the differences left are listed in `CLAUDE.md`.
+- **Numbers are drawn as lines from poll to poll**, bools as steps (§7.5). Owner's request.

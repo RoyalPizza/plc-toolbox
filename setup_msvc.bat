@@ -22,16 +22,16 @@ echo [setup] ERROR: unknown configuration "%PLC_CONFIG%". Use debug or release.
 exit /b 1
 
 :flags_debug
-set "PLC_CFLAGS=/nologo /c /W4 /EHsc /std:c++17 /Zi /Od /MDd /D_CRT_SECURE_NO_WARNINGS"
-set "PLC_CFLAGS_TP=/nologo /c /W0 /EHsc /std:c++17 /Zi /Od /MDd /D_CRT_SECURE_NO_WARNINGS"
-set "PLC_CFLAGS_C=/nologo /c /W0 /Zi /Od /MDd /D_CRT_SECURE_NO_WARNINGS"
+set "PLC_CFLAGS=/nologo /c /W4 /WX /DUNICODE /D_UNICODE /EHsc /std:c++20 /utf-8 /Zi /Od /MTd /D_CRT_SECURE_NO_WARNINGS"
+set "PLC_CFLAGS_TP=/nologo /c /W0 /EHsc /std:c++20 /utf-8 /Zi /Od /MTd /D_CRT_SECURE_NO_WARNINGS"
+set "PLC_CFLAGS_C=/nologo /c /W0 /Zi /Od /MTd /D_CRT_SECURE_NO_WARNINGS"
 set "PLC_LDFLAGS=/nologo /DEBUG"
 goto :have_flags
 
 :flags_release
-set "PLC_CFLAGS=/nologo /c /W4 /EHsc /std:c++17 /O2 /MD /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
-set "PLC_CFLAGS_TP=/nologo /c /W0 /EHsc /std:c++17 /O2 /MD /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
-set "PLC_CFLAGS_C=/nologo /c /W0 /O2 /MD /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
+set "PLC_CFLAGS=/nologo /c /W4 /WX /DUNICODE /D_UNICODE /EHsc /std:c++20 /utf-8 /O2 /MT /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
+set "PLC_CFLAGS_TP=/nologo /c /W0 /EHsc /std:c++20 /utf-8 /O2 /MT /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
+set "PLC_CFLAGS_C=/nologo /c /W0 /O2 /MT /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
 set "PLC_LDFLAGS=/nologo"
 goto :have_flags
 

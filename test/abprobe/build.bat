@@ -21,12 +21,6 @@ if not errorlevel 1 (
     exit /b 1
 )
 
-rem  /MDd becomes /MTd and /MD becomes /MT, in that order.
-set "CF=%PLC_CFLAGS:/MDd=/MTd%"
-set "CF=%CF:/MD=/MT%"
-set "CFC=%PLC_CFLAGS_C:/MDd=/MTd%"
-set "CFC=%CFC:/MD=/MT%"
-
 if not exist obj mkdir obj
 if not exist bin mkdir bin
 if exist obj\*.obj del /q obj\*.obj
@@ -34,15 +28,15 @@ if exist obj\*.obj del /q obj\*.obj
 set "SQLITE_DEFINES=/DSQLITE_THREADSAFE=0 /DSQLITE_DEFAULT_MEMSTATUS=0 /DSQLITE_DQS=0 /DSQLITE_OMIT_DEPRECATED /DSQLITE_OMIT_SHARED_CACHE"
 
 echo [abprobe] sqlite3.c
-cl %CFC% %SQLITE_DEFINES% ..\..\library\third-party\sqlite\sqlite3.c /Foobj\ /Fdobj\test.pdb
+cl %PLC_CFLAGS_C% %SQLITE_DEFINES% ..\..\library\third-party\sqlite\sqlite3.c /Foobj\ /Fdobj\test.pdb
 if errorlevel 1 exit /b 1
 
 echo [abprobe] library\src\*.cpp
-cl %CF% /I..\..\library\third-party\sqlite ..\..\library\src\*.cpp /Foobj\ /Fdobj\test.pdb
+cl %PLC_CFLAGS% /external:W0 /external:I ..\..\library\third-party\sqlite ..\..\library\src\*.cpp /Foobj\ /Fdobj\test.pdb
 if errorlevel 1 exit /b 1
 
 echo [abprobe] src\*.cpp
-cl %CF% /I..\..\library\src src\*.cpp /Foobj\ /Fdobj\test.pdb
+cl %PLC_CFLAGS% /I..\..\library\src src\*.cpp /Foobj\ /Fdobj\test.pdb
 if errorlevel 1 exit /b 1
 
 echo [abprobe] abprobe.exe

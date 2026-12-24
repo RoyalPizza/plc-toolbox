@@ -34,3 +34,20 @@
 - **Big tables redraw every row each frame** (about 4 ms a frame with ~2,900 module rows,
   only while the mouse moves). Drawing only the visible rows would cut it; not needed at
   site sizes.
+
+## From the code review (2026-12-24)
+
+Found by reading, not reproduced. Nothing here is fixed yet.
+
+- `enip-scan-tests --reset-connections <ip>` resets counters without the checks the app makes
+  first (`tests_main.cpp`).
+- A counter reset does not read the identity again first, so a device swapped since the scan
+  would be reset (`probe.cpp`, `scan.cpp`). The counts from before a reset can be lost.
+- Minimized, the window uses a full CPU core (`gui_main.cpp`, the `IsIconic` branch).
+- Counters that could not be read show as 0 (`tables.cpp`, `details_view.cpp`, `report.cpp`).
+- Find Devices, Add Selected can drop mistyped lines and comments from the list (`gui_main.cpp`,
+  `scan.cpp`).
+- Read Web Pages: look again at which links it follows, and at its second login attempt
+  (`web_page.cpp`, `web_scan.cpp`).
+- A low `timeout_ms` loses the rack (`scan.cpp`, `probe.cpp`).
+- The row menu can act on another device if the table re-sorts while it is open (`tables.cpp`).

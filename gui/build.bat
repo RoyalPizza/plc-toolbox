@@ -53,14 +53,18 @@ cl %PLC_CFLAGS_TP% /I%IMGUI% /I%IMPLOT% ^
 if errorlevel 1 exit /b 1
 
 echo [gui] src\*.cpp
-cl %PLC_CFLAGS% /I..\library\src /I%IMGUI% /I%IMGUI%\backends /I%IMPLOT% ^
+cl %PLC_CFLAGS% /I..\library\src /external:W0 /external:I %IMGUI% /external:I %IMGUI%\backends /external:I %IMPLOT% ^
    src\*.cpp /Foobj\ /Fdobj\gui.pdb
+if errorlevel 1 exit /b 1
+
+rem  Version info and manifest.
+rc /nologo /I ..\library\src /fo obj\app.res src\app.rc
 if errorlevel 1 exit /b 1
 
 rem  /SUBSYSTEM:WINDOWS -- WinMain, and no console window behind the app.
 rem  comdlg32 is the native New / Open file dialogs (section 7.8).
 echo [gui] plcgui.exe
-link %PLC_LDFLAGS% /SUBSYSTEM:WINDOWS /OUT:bin\plcgui.exe /PDB:obj\plcgui.pdb /ILK:obj\plcgui.ilk obj\*.obj ..\library\obj\plc.lib ^
+link %PLC_LDFLAGS% /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:bin\plcgui.exe /PDB:obj\plcgui.pdb /ILK:obj\plcgui.ilk obj\*.obj obj\app.res ..\library\obj\plc.lib ^
      d3d11.lib d3dcompiler.lib dxgi.lib dwmapi.lib ^
      user32.lib gdi32.lib shell32.lib comdlg32.lib
 if errorlevel 1 exit /b 1
