@@ -13,6 +13,7 @@
 #include "icons.hpp"
 #include "resource.h"
 #include "screenshot.hpp"
+#include "stress.hpp"
 #include "theme.hpp"
 #include "title_bar.hpp"
 #include "ui.hpp"
@@ -51,6 +52,7 @@ constexpr float ICON_SIZE = 15.0f;
 constexpr float ICON_WIDTH = 18.0f; // the same for every icon, so buttons line up
 constexpr float EDGE_MARGIN = 8.0f; // of the toolbar and the status bar
 constexpr int CLICK_FRAMES = 12;    // from one --click to the next
+constexpr int GRAPHICS_RETRY_MS = 1000;
 constexpr int WINDOW_WIDTH = 1280;
 constexpr int WINDOW_HEIGHT = 800;
 
@@ -74,6 +76,8 @@ struct Options
     int mouse_y = -1;
     std::vector<Click> clicks; // made one after another
     bool record = false;
+    bool stress = false; // debug builds only
+    unsigned stress_seed = 0;
 };
 
 // The whole application. Two globals and nothing else on the heap.
@@ -87,6 +91,7 @@ static IDXGISwapChain* swap_chain;
 static ID3D11RenderTargetView* target_view;
 static UINT resize_width, resize_height;
 static int window_occluded;
+static bool graphics_lost;
 static int quit_requested;
 static int frames_owed = FRAMES_PER_INPUT;
 static int64_t last_frame_ms;
@@ -134,6 +139,53 @@ void ui_status(Ui* ui, const char* fmt, ...)
 float ui_px(float pixels)
 {
     return pixels * ImGui::GetStyle().FontScaleDpi;
+}
+
+static bool starts_a_letter(char byte)
+{
+    return ((unsigned char)byte & 0xC0) != 0x80; // UTF-8's other bytes are 10xxxxxx
+}
+
+bool ui_fit_name(char* text, int size, float width)
+{
+    static const char dots[] = "\xE2\x80\xA6"; // one character, an ellipsis
+    if (ImGui::CalcTextSize(text).x <= width)
+    {
+        return false;
+    }
+
+    // A quarter of the room for the start, the rest for the end.
+    float room = width - ImGui::CalcTextSize(dots).x;
+    const char* end = text + strlen(text);
+    const char* head_end = text;
+    ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), room / 4.0f, 0.0f, text, end, &head_end);
+    room -= ImGui::CalcTextSize(text, head_end).x;
+
+    // The shortest cut that fits, by halving.
+    const char* low = head_end;
+    const char* high = end;
+    while (low < high)
+    {
+        const char* middle = low + (high - low) / 2;
+        if (ImGui::CalcTextSize(middle, end).x <= room)
+        {
+            high = middle;
+        }
+        else
+        {
+            low = middle + 1;
+        }
+    }
+    while (low < end && !starts_a_letter(*low))
+    {
+        low++;
+    }
+
+    std::string fitted(text, (size_t)(head_end - text));
+    fitted += dots;
+    fitted.append(low, end);
+    snprintf(text, (size_t)size, "%s", fitted.c_str());
+    return true;
 }
 
 void ui_error(Ui* ui)
@@ -317,6 +369,13 @@ static void pump_messages(void)
 
 static int dialog_project_path(int saving, char* path, int size)
 {
+#ifndef NDEBUG
+    if (stress_is_on())
+    {
+        stress_dialog_path(saving != 0, path, size);
+        return 1;
+    }
+#endif
     wchar_t chosen[MAX_PATH_CHARS] = {};
     OPENFILENAMEW dialog = {};
     dialog.lStructSize = sizeof(dialog);
@@ -445,7 +504,7 @@ static void title_row(void)
             do_close();
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Exit"))
+        if (ImGui::MenuItem("Exit") && !options.stress)
         {
             quit_requested = 1;
         }
@@ -674,6 +733,14 @@ static void draw_page(float height)
 // The mouse the command line asked for, instead of the real one.
 static void pretend_mouse(void)
 {
+#ifndef NDEBUG
+    if (stress_is_on())
+    {
+        stress_frame(&app_project, app_ui.status, app_window);
+        quit_requested = plc_monotonic_ms() >= options.screenshot_at_ms ? 1 : 0; // not by Exit
+        return;
+    }
+#endif
     if (options.mouse_x < 0 && options.clicks.empty())
     {
         return;
@@ -762,12 +829,49 @@ static void draw_frame(void)
 //  frame draws whatever is true when it runs.
 // ---------------------------------------------------------------------------
 
+// The graphics driver was updated, crashed, or went away with a sleeping computer: everything
+// made on it is gone, so make it again. Until that works there is no picture, only recording.
+static bool graphics_restart(void)
+{
+    static int64_t next_try_ms;
+    if (plc_monotonic_ms() < next_try_ms)
+    {
+        return false;
+    }
+    next_try_ms = plc_monotonic_ms() + GRAPHICS_RETRY_MS;
+
+    log_error("the graphics device was lost, starting it again");
+    if (graphics_device != nullptr)
+    {
+        ImGui_ImplDX11_Shutdown();
+    }
+    destroy_device();
+    if (create_device(app_window) < 0)
+    {
+        destroy_device();
+        return false;
+    }
+    ImGui_ImplDX11_Init(graphics_device, graphics_context);
+    resize_width = 0; // the new one has the window's size
+    resize_height = 0;
+    frames_owed = FRAMES_PER_INPUT;
+    graphics_lost = false;
+    next_try_ms = 0;
+    return true;
+}
+
 // Draws one frame if there is anything to draw into.
 static void run_frame(void)
 {
+    if (graphics_lost && !graphics_restart())
+    {
+        last_frame_ms = plc_monotonic_ms(); // the engine still ticks
+        return;
+    }
     if (resize_width != 0 && resize_height != 0)
     {
         destroy_target_view();
+        // A failure here shows up in Present.
         swap_chain->ResizeBuffers(0, resize_width, resize_height, DXGI_FORMAT_UNKNOWN, 0);
         resize_width = 0;
         resize_height = 0;
@@ -786,6 +890,7 @@ static void run_frame(void)
         return;
     }
 
+    app_ui.more_to_draw = 0;
     draw_frame();
     last_frame_ms = plc_monotonic_ms();
 
@@ -798,15 +903,26 @@ static void run_frame(void)
 
     // Present(0, 0), never Present(1, 0). Vsync would block up to a whole frame
     // and stall the tick behind the display.
-    window_occluded = swap_chain->Present(0, 0) == DXGI_STATUS_OCCLUDED;
+    HRESULT shown = swap_chain->Present(0, 0);
+    window_occluded = shown == DXGI_STATUS_OCCLUDED;
+    graphics_lost = FAILED(shown) || target_view == nullptr;
+#ifndef NDEBUG
+    graphics_lost = graphics_lost || (stress_is_on() && stress_loses_graphics());
+#endif
 }
 
 // How long until the next frame, or INFINITE when nothing on screen can change
 // until there is input.
 static DWORD ms_until_frame(void)
 {
+#ifndef NDEBUG
+    if (stress_is_on())
+    {
+        return 0;
+    }
+#endif
     int interval = INFINITE;
-    if (frames_owed > 0 || !options.screenshot_path.empty())
+    if (frames_owed > 0 || app_ui.more_to_draw || !options.screenshot_path.empty())
     {
         interval = INPUT_FRAME_MS;
     }
@@ -899,6 +1015,13 @@ static bool read_options(void)
             }
             options.clicks.push_back(click);
         }
+#ifndef NDEBUG
+        else if (name == "--stress")
+        {
+            options.stress = true;
+            options.stress_seed = (unsigned)atoi(value.c_str());
+        }
+#endif
         else if (name == "--delay")
         {
             options.delay_ms = atoi(value.c_str());
@@ -1041,6 +1164,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     }
 
     start_imgui(scale);
+#ifndef NDEBUG
+    if (options.stress)
+    {
+        stress_start(options.stress_seed);
+    }
+#endif
     // Apply title_bar's frame (WM_NCCALCSIZE) before the window shows.
     SetWindowPos(app_window, nullptr, 0, 0, 0, 0,
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1051,7 +1180,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     main_loop();
 
     project_close(&app_project); // stops recording first
-    ImGui_ImplDX11_Shutdown();
+    if (graphics_device != nullptr)
+    {
+        ImGui_ImplDX11_Shutdown();
+    }
     ImGui_ImplWin32_Shutdown();
     ImPlot::DestroyContext();
     ImGui::DestroyContext();

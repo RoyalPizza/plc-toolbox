@@ -401,9 +401,10 @@ Still open. None of them block milestone 1:
 - Exact engine naming.
 - Retention or downsampling for `tag_values`, if row counts become a problem.
 - A per-tag deadband for REAL change detection, if exact compare proves too noisy.
-- What per-frame querying costs. The GUI reads live values and chart series out of SQLite
-  every frame on purpose (`gui-design.md` §7.4, §7.5); nobody has measured it, and the fallback
-  is written down.
+- ~~What per-frame querying costs.~~ Measured 2026-12-24: two days of history cost 500 ms a tag per
+  frame. Fixed in 0.5.0 (`gui-design.md` §7.5).
+- **Exact peaks when zoomed far out.** A fast-moving number's highs and lows are approximate there
+  (§7.5). Exact ones need the lowest and highest value of each minute or so, stored while recording.
 - **`abcip` on a real processor.** On 2026-12-24 it connected to one, and the health check read
   every configured tag: bools, a module's input and output members, and a program-scoped member.
   Long recordings, writes, browse and reconnecting are still unproven on hardware (§12.13).

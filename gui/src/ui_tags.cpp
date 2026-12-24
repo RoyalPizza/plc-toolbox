@@ -199,7 +199,10 @@ static bool draw_name(Project* project, Ui* ui, int kind, int index, int id, con
 
     float room = ImGui::GetContentRegionAvail().x;
     bool stopped = project->running == 0;
-    bool open = ImGui::TreeNodeEx("row", flags, "%s", label);
+    char fitted[MAX_NAME + 32];
+    snprintf(fitted, sizeof(fitted), "%s", label);
+    bool cut = ui_fit_name(fitted, sizeof(fitted), room - ImGui::GetTreeNodeToLabelSpacing());
+    bool open = ImGui::TreeNodeEx("row", flags, "%s", fitted);
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left) ||
         ImGui::IsItemClicked(ImGuiMouseButton_Right))
     {
@@ -210,7 +213,7 @@ static bool draw_name(Project* project, Ui* ui, int kind, int index, int id, con
     {
         begin_edit(project, ui, kind, index);
     }
-    if (ImGui::CalcTextSize(label).x + ImGui::GetTreeNodeToLabelSpacing() > room)
+    if (cut)
     {
         ImGui::SetItemTooltip("%s", name);
     }

@@ -145,6 +145,7 @@ through a `switch` in `protocol.cpp`. Connecting never waits: each tick moves it
   settings always on show (they are on the right-click menu), no folder paths on screen.
 - Real tag names run past 100 characters. Try every screen with long ones.
 - Look at the real window after any change to it: `--screenshot` and `--click`, §7.9.
+- After a bigger change run the stress mode too, §7.9, with the fake PLCs and copies of projects.
 
 ## Releases
 

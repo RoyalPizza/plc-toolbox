@@ -20,6 +20,10 @@
 #include <string.h>
 #include <time.h>
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
 #define CHART_COMBO_WIDTH 180.0f
 #define FIELD_WIDTH 160.0f
 #define TAG_LIST_ROWS 14
@@ -35,6 +39,8 @@
 #define TIME_AXIS_EXTRA 10.0f
 #define NOTE_MARGIN 16.0f
 #define SCROLL_STEP 60.0f
+#define CURVE_PIXELS 1500    // a curve that moved by less than one of these is not read again
+#define CURVE_BUDGET_MS 12.0 // a frame, for reading curves
 #define MIN_VIEW_SECONDS 0.02
 #define MAX_VIEW_SECONDS (366.0 * 24 * 3600)
 
@@ -43,9 +49,21 @@
 #define NEW_CHART_WINDOW_MS 60000
 #define NEW_CHART_INTERVAL_MS 100
 
-// One series at a time, refilled per draw. Scratch, not state.
-static double plot_times[MAX_PLOT_POINTS];
-static double plot_values[MAX_PLOT_POINTS];
+// The curves on screen, by tag index. Reading one costs up to a few milliseconds, and the engine
+// waits for the frame, so one is kept until it would look different: section 7.5. Whose it is
+// stands in Ui, so that a change of project empties them all.
+struct KeptCurve
+{
+    double times[MAX_PLOT_POINTS];
+    double values[MAX_PLOT_POINTS];
+    int count;
+    int64_t from_ms, to_ms; // what was asked for
+    int type;
+    int value_rows; // in the project at the time
+};
+
+static KeptCurve kept_curves[MAX_TAGS];
+static double curve_budget_ms; // left for reading curves in this frame
 
 // Recorded while drawing, done once the frame is drawn: every chart call
 // reloads the project arrays, and the rest of the frame is holding indices
@@ -562,21 +580,30 @@ static void draw_lane_header(Project* project, const Ui* ui, const ChartTag* ct,
     at.x += ui_px(LANE_PADDING);
     draw_swatch(at, line, color);
     float name_x = at.x + line + gap;
-    ImVec4 room(name_x, at.y, value_x - 2.0f * gap, at.y + line + 2.0f);
-    draw->AddText(nullptr, 0.0f, ImVec2(name_x, at.y), ImGui::GetColorU32(ImGuiCol_Text), label,
-                  nullptr, 0.0f, &room);
+    char fitted[sizeof(label)];
+    snprintf(fitted, sizeof(fitted), "%s", label);
+    bool cut = ui_fit_name(fitted, sizeof(fitted), value_x - 2.0f * gap - name_x);
+    draw->AddText(ImVec2(name_x, at.y), ImGui::GetColorU32(ImGuiCol_Text), fitted);
     draw->AddText(ImVec2(value_x, at.y), color, text);
 
     ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, line));
-    if (name_x + ImGui::CalcTextSize(label).x > room.z)
+    if (cut)
     {
-        ImGui::SetItemTooltip("%s", label); // the name did not fit
+        ImGui::SetItemTooltip("%s", label);
     }
 }
 
 // ---------------------------------------------------------------------------
 //  The plots. Re-queried every frame, on purpose, the same as the tag table.
 // ---------------------------------------------------------------------------
+
+static double precise_ms()
+{
+    LARGE_INTEGER now, per_second;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&per_second);
+    return 1000.0 * (double)now.QuadPart / (double)per_second.QuadPart;
+}
 
 static void clock_text(int64_t at_ms, char* text, int size)
 {
@@ -648,16 +675,59 @@ static void draw_marks(const Ui* ui)
     ImPlot::PopPlotClipRect();
 }
 
-static void draw_series(Project* project, const Ui* ui, const Chart* c, const ChartTag* ct,
-                        int64_t newest_ms)
+// Whether the kept curve would look the same as a new one: moved by less than a pixel or so,
+// and, if nobody is recording, over the same rows.
+static bool curve_is_fresh(const Project* project, const KeptCurve& curve, int64_t from_ms,
+                           int64_t to_ms)
+{
+    int64_t pixel_ms = (to_ms - from_ms) / CURVE_PIXELS;
+    int64_t from_moved = from_ms - curve.from_ms;
+    int64_t to_moved = to_ms - curve.to_ms;
+    if (from_moved < 0 || from_moved > pixel_ms || to_moved < 0 || to_moved > pixel_ms)
+    {
+        return false;
+    }
+    return project->running || curve.value_rows == project->value_rows;
+}
+
+// The curve to draw. When this frame has no time left to read it, the one from before does: it
+// is still right where it reaches, and the next frame takes its turn.
+static const KeptCurve* get_curve(Project* project, Ui* ui, int tag_index, int64_t from_ms,
+                                  int64_t to_ms)
+{
+    KeptCurve& curve = kept_curves[tag_index];
+    const Tag* tag = &project->tags[tag_index];
+    bool is_its_own = ui->curve_tag_id[tag_index] == tag->id && curve.type == tag->type;
+    if (is_its_own && curve_is_fresh(project, curve, from_ms, to_ms))
+    {
+        return &curve;
+    }
+    if (curve_budget_ms <= 0.0)
+    {
+        ui->more_to_draw = 1;
+        return is_its_own ? &curve : nullptr;
+    }
+
+    double started_ms = precise_ms();
+    curve.count = project_curve(project, tag_index, from_ms, to_ms, curve.times, curve.values,
+                                MAX_PLOT_POINTS);
+    curve.from_ms = from_ms;
+    curve.to_ms = to_ms;
+    curve.type = tag->type;
+    curve.value_rows = project->value_rows;
+    ui->curve_tag_id[tag_index] = tag->id;
+    curve_budget_ms -= precise_ms() - started_ms;
+    return &curve;
+}
+
+static void draw_series(Project* project, Ui* ui, const ChartTag* ct, int64_t newest_ms)
 {
     // Nothing past the last tick: a held value drawn beyond it would claim data nobody read.
     int64_t from_ms = (int64_t)(ui->chart_from * 1000.0);
     int64_t to_ms = (int64_t)(ui->chart_to * 1000.0);
     to_ms = to_ms > newest_ms ? newest_ms : to_ms;
-    int n = project_curve(project, ct->tag_index, from_ms, to_ms, c->interval_ms, plot_times,
-                          plot_values, MAX_PLOT_POINTS);
-    if (n <= 0)
+    const KeptCurve* curve = get_curve(project, ui, ct->tag_index, from_ms, to_ms);
+    if (curve == nullptr || curve->count <= 0)
     {
         return;
     }
@@ -672,11 +742,11 @@ static void draw_series(Project* project, const Ui* ui, const Chart* c, const Ch
     // came back NaN, which draws as a gap (section 7.5).
     if (project->tags[ct->tag_index].type == TAG_BOOL)
     {
-        ImPlot::PlotStairs(id, plot_times, plot_values, n, spec);
+        ImPlot::PlotStairs(id, curve->times, curve->values, curve->count, spec);
     }
     else
     {
-        ImPlot::PlotLine(id, plot_times, plot_values, n, spec);
+        ImPlot::PlotLine(id, curve->times, curve->values, curve->count, spec);
     }
 }
 
@@ -727,7 +797,7 @@ static void draw_plot(Project* project, Ui* ui, const Chart* c, int first, int c
     {
         if (count == 1 || !series_is_hidden(project, ui, series[s].tag_index))
         {
-            draw_series(project, ui, c, &series[s], newest_ms);
+            draw_series(project, ui, &series[s], newest_ms);
         }
     }
     draw_marks(ui);
@@ -911,6 +981,7 @@ static void draw_chart(Project* project, Ui* ui, int chart_index)
         ImGui::EndChild();
     }
 
+    curve_budget_ms = CURVE_BUDGET_MS;
     PlotMouse mouse = {};
     float axis_height = 2.0f * ImGui::GetTextLineHeight() + ui_px(TIME_AXIS_EXTRA);
     ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(ui_px(LANE_PADDING), ui_px(2.0f)));

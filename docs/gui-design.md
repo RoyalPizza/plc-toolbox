@@ -77,6 +77,9 @@ window runs Windows' own message loop, so a timer keeps ticking the engine and d
 
 `engine_start(&project)` — the GUI sets no auto-stop (§5.7). The record button stops it.
 
+**If the graphics device is lost** (a driver update, a sleeping laptop), it is made again, once a second
+until that works. Recording carries on meanwhile.
+
 ### 7.3 Layout and navigation
 
 Redrawn 2026-12-24 at the owner's request, after Hanko and dev-standards `themes/matsuri.md`.
@@ -134,7 +137,8 @@ hold tags, and each row has its own columns.
 | Tag | name | type | last value | good, bad, not read yet | box and button | edit, delete |
 
 `Write` is there only while recording and the buttons only while stopped, so neither takes width
-from the names when it cannot be used. A name that still does not fit shows whole on hover. The
+from the names when it cannot be used. A name that still does not fit loses its
+middle, never its end, and shows whole on hover. The
 toolbar has Add PLC and a box that filters tags by any part of their name.
 
 **Editing happens in the row.** The pencil, a double-click, F2 or the right-click menu turns the row
@@ -201,8 +205,8 @@ with a legend above it; clicking a name there hides its line. Neither choice is 
 
 **Toolbar:** the chart picker (New chart is in its list), choose tags, lanes on or off, move or
 select, zoom out, zoom in, back, pause, newest. **Right-clicking a plot** opens Chart settings
-(name, seconds shown, scale, delete), Choose tags, and lanes. `interval_ms` is not offered: it
-only matters when a window holds too many rows to draw.
+(name, seconds shown, scale, delete), Choose tags, and lanes. `interval_ms` is still stored but no
+longer used.
 
 **Moving through time.** Every plot is linked to `chart_from` and `chart_to`.
 
@@ -234,43 +238,26 @@ a read.
 
 A chart, unlike a device, **is** edited in place. Window, interval, and Y limits are knobs
 you turn while looking at the result; deleting and rebuilding a chart to widen its window
-would be absurd, and nothing cascades when a chart changes. That is why
-`project_update_chart` exists in the list below while `project_update_tag` deliberately does
-not (§7.4).
-
-**Resampling.** This settles the open item in §10. Rows are change-only and irregular
-(§5.10), so the chart is built by a **last-known-value hold**: `project_series` walks the
-window in `interval_ms` steps and emits, for each step, the value in force at that instant —
-the most recent row at or before it. The series is therefore `window_ms / interval_ms` points
-however many rows the window holds, which is what keeps a wide window over a chatty analog
-from trying to draw a million points.
-
-```c
-double t[MAX_PLOT_POINTS], v[MAX_PLOT_POINTS];
-
-ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Time);
-for (int s = 0; s < chart->series_count; s++) {
-    int n = project_series(&project, tag_index, from_ms, to_ms,
-                           chart->interval_ms, t, v, MAX_PLOT_POINTS);
-    ImPlotSpec spec;                    // SetNextLineStyle was obsoleted in ImPlot 1.0
-    spec.LineColor = color;
-    ImPlot::PlotStairs(series_label, t, v, n, spec);
-}
-```
+would be absurd, and nothing cascades when a chart changes.
 
 **Numbers are drawn as lines, bools as steps** (owner, 2026-12-24: the staircase looked harsh).
 `project_curve` returns the recorded rows themselves and `PlotLine` joins them. A value that held
 gets a second point one poll before the row that ended it, so it stays flat for as long as it was
 seen to hold and slopes only across the one poll in which it moved. No smoothing beyond that: a
-spline would draw peaks the PLC never had. A window with more rows than `MAX_PLOT_POINTS` falls
-back to `project_series`, which is the only place `interval_ms` matters. Bools use the same rows
-with `PlotStairs`, so a pulse one poll long is drawn.
+spline would draw peaks the PLC never had. Bools use the same rows with `PlotStairs`, so a pulse
+one poll long is drawn.
+
+**Long recordings.** A window with more rows than `MAX_PLOT_POINTS` is cut into about a thousand
+steps. Each gives its first change and its last value, both found through the index, so two days cost
+the same as an hour: about 10 ms a tag, where reading every row took 500 ms and held up the polling.
+An on/off pulse shorter than a step still shows. **The peaks of a number that never stops moving are
+approximate** until zoomed in; exact ones would need a stored summary (`tasks.md`).
 
 **Hovering** draws a line at that moment on every lane, and each lane's value changes from the
 newest to the one at the line. They come from `project_value_at`: recorded values, not ones read
 off the drawn line. With one plot for everything, the tooltip lists them.
 
-`project_series` hands back `double` times in Unix **seconds** so ImPlot's time
+`project_curve` hands back `double` times in Unix **seconds** so ImPlot's time
 axis takes them directly, and `double` values pulled from whichever column the row filled. A
 `good = 0` row becomes **NaN**, which ImPlot draws as a gap: a device that dropped leaves a
 visible hole rather than a flat line across the outage, which is why §5.10 bothers to write
@@ -283,9 +270,10 @@ is always 0 to 1.
 zoomed to. Paused or stopped it holds still, and the whole history can be reached. **Newest** goes
 back to the end at the chart's own width. Nothing is drawn past the last tick.
 
-The plot re-queries every frame, the same as the tag page and for the same reason, and
-carries the same note: if it costs too much, the fix is a refresh timer on the query while
-the plot keeps drawing the arrays it already has. Not done until it is measured.
+**A curve is kept until it would look different**: until the view moves by about a pixel, or its rows
+change while stopped. The engine waits for every frame, so a frame spends at most about 12 ms on
+reading curves (`CURVE_BUDGET_MS`). Lanes that did not get a turn draw what they had, and the next
+frame carries on.
 
 ### 7.6 Health page
 
@@ -335,6 +323,13 @@ equivalent comes with the Linux build; the call sites are two functions,
 --record --mouse x,y --click x,y --screenshot out.bmp --delay <ms>`.
 `--click` can repeat, and takes `x,y,to_x,to_y` for a drag and a leading `r` for the right button.
 
+**Stress mode** (`stress.cpp`, debug builds only): `--stress <seed> --delay <ms>` is a careless user at
+full speed. It clicks, drags, types nonsense, pastes, resizes, records, writes, and loses the graphics
+device; the same seed makes the same moves. It only ever dials 127.0.0.x, so run
+`test/library/tools/fake_logix.py` beside it, and only on a copy of a project. Its log says what it
+got done. For memory errors, add `/fsanitize=address` to the debug flags of `setup_msvc.bat` in a copy
+of the repo.
+
 Under `gui/src/`. The CLI is one file because it is one dispatch table; the GUI is
 three pages plus a shell, and one file per page is the split that stops it sprawling.
 
@@ -345,6 +340,7 @@ three pages plus a shell, and one file per page is the split that stops it spraw
 | `theme.hpp` / `.cpp` | Matsuri's colours and pattern from dev-standards, and the flat toolbar button. |
 | `icons.hpp` | The Font Awesome icons in use. The font is a resource in the exe. |
 | `screenshot.hpp` / `.cpp` | `--screenshot`: saves the window as a BMP, for tests and the README. |
+| `stress.hpp` / `.cpp` | `--stress`, in debug builds. |
 | `ui.hpp` | The `Ui` struct, the three page functions, and the two status-line helpers every page reports through. Nothing else. |
 | `ui_tags.cpp` | The Tags page and its part of the toolbar: the tree, editing, delete question, write. |
 | `ui_charts.cpp` | The Charts page and its part of the toolbar: lanes, time axis, mouse, popups. |

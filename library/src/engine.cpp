@@ -21,6 +21,8 @@
 // ~15 ms. Named here rather than in every build script that links the library.
 #pragma comment(lib, "winmm.lib")
 
+#define LOST_TIME_MS 5000 // between two ticks
+
 // One poll's worth of results. A group is a slice of Project.tags, so the
 // largest possible read is every tag in the project. Static because the tick
 // loop does not allocate.
@@ -241,6 +243,24 @@ static void mark_held_values(Project* project, int64_t wall_ms, bool good)
     project->value_rows = rows_before;
 }
 
+// The computer slept, or something else held the program up for longer than a poll could
+// explain. Nobody read anything in that time, so it must not be drawn as if nothing changed.
+static void end_lost_time(Project* project, int64_t wall_ms)
+{
+    int64_t lost_ms = wall_ms - project->recorded_to_ms;
+    if (lost_ms < LOST_TIME_MS)
+    {
+        return;
+    }
+    mark_held_values(project, project->recorded_to_ms + 1, false);
+    for (int i = 0; i < project->tag_count; i++)
+    {
+        project->tags[i].have_last = 0;
+    }
+    report(project, true, "nothing was recorded for %d s: the computer slept or was held up",
+           (int)(lost_ms / 1000));
+}
+
 int engine_start(Project* project)
 {
     if (!project->db)
@@ -264,6 +284,10 @@ int engine_start(Project* project)
     {
         mark_held_values(project, project->recorded_to_ms + 1, false);
     }
+    project->recorded_to_ms = plc_wall_ms();
+
+    // Windows may turn the screen off, but must not put the computer to sleep.
+    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
 
     int64_t now = plc_monotonic_ms();
 
@@ -347,6 +371,7 @@ void engine_stop(Project* project)
     project->write_count = 0;
     project->stop_at_ms = 0;
     project->running = 0;
+    SetThreadExecutionState(ES_CONTINUOUS);
     timeEndPeriod(1);
 }
 
@@ -512,6 +537,7 @@ void engine_tick(Project* project)
     }
 
     int64_t wall = plc_wall_ms();
+    end_lost_time(project, wall);
     int rows_before = project->value_rows;
     int in_txn = 0;
 

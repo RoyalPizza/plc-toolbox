@@ -289,6 +289,13 @@ history reads as a gap rather than a flat line drawn across it. The gap itself i
 tag: `engine_stop` repeats each good value at the last tick, and the next `engine_start` ends it
 there with a `good = 0` row.
 
+**Sleep and lost time.** While recording, Windows is asked not to put the computer to sleep (the screen
+may still turn off). Closing a laptop's lid sleeps it anyway. So when more than 5 seconds pass between
+two ticks, every held value is ended where the ticks stopped, and the chart shows a gap.
+
+**Not a number.** A REAL that is NaN is stored as a good row with neither column filled, because SQLite
+has no NaN. It reads back as NaN; it and infinity draw as gaps.
+
 **Timing.** `engine_start` calls `timeBeginPeriod(1)` on Windows so the 1 ms idle sleep is
 real rather than the default ~15 ms; `engine_stop` gives it back. Group periods below
 **10 ms** are clamped to 10 and the clamp is reported, so nobody configures 1 ms and

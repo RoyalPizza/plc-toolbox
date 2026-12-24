@@ -91,6 +91,17 @@ static void copy_text(char* dst, int size, const unsigned char* src)
     dst[size - 1] = 0;
 }
 
+// Why a row with a name could not be written. Nearly always, the name is taken.
+static void set_name_error(Project* project, const char* what, const char* name)
+{
+    if (sqlite3_extended_errcode(project->db) == SQLITE_CONSTRAINT_UNIQUE)
+    {
+        plc_set_error("%s '%s': that name is already used", what, name);
+        return;
+    }
+    plc_set_error("%s '%s': %s", what, name, sqlite3_errmsg(project->db));
+}
+
 static bool name_is_ok(const char* what, const char* name)
 {
     if (!name || !name[0])
@@ -388,19 +399,29 @@ static int load_chart_tags(Project* project)
 
 // Rows in the file, and when the newest was written. The count reads the whole
 // index, so it runs on open and after a delete, never per frame.
+#define EXACT_ROWS 1000000 // counted no further than this
+
+// Neither number may cost a read of the whole history: a month of recording is a hundred
+// million rows. So past EXACT_ROWS the count is the highest row id, which still includes
+// whatever was deleted.
 static int load_totals(Project* project)
 {
     sqlite3_stmt* statement = nullptr;
-    const char* sql = "SELECT COUNT(*), MAX(t) FROM tag_values";
+    const char* sql = "SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM tag_values LIMIT ?1)),"
+                      " (SELECT MAX(rowid) FROM tag_values),"
+                      " (SELECT MAX((SELECT MAX(t) FROM tag_values WHERE tag_id = tags.id))"
+                      "  FROM tags)";
     if (sqlite3_prepare_v2(project->db, sql, -1, &statement, nullptr) != SQLITE_OK)
     {
         plc_set_error("sqlite: %s", sqlite3_errmsg(project->db));
         return -1;
     }
+    sqlite3_bind_int(statement, 1, EXACT_ROWS);
     if (sqlite3_step(statement) == SQLITE_ROW)
     {
-        project->value_rows = sqlite3_column_int(statement, 0);
-        project->recorded_to_ms = sqlite3_column_int64(statement, 1);
+        int count = sqlite3_column_int(statement, 0);
+        project->value_rows = count < EXACT_ROWS ? count : sqlite3_column_int(statement, 1);
+        project->recorded_to_ms = sqlite3_column_int64(statement, 2);
     }
     sqlite3_finalize(statement);
     return 0;
@@ -645,7 +666,7 @@ int project_add_plc(Project* project, const char* name, int protocol, const char
 
     if (sqlite3_step(statement) != SQLITE_DONE)
     {
-        plc_set_error("cannot add plc '%s': %s", name, sqlite3_errmsg(project->db));
+        set_name_error(project, "cannot add plc", name);
         sqlite3_finalize(statement);
         return config_fail(project);
     }
@@ -704,7 +725,7 @@ int project_add_group(Project* project, int plc_index, const char* name, int per
 
     if (sqlite3_step(statement) != SQLITE_DONE)
     {
-        plc_set_error("cannot add group '%s': %s", name, sqlite3_errmsg(project->db));
+        set_name_error(project, "cannot add group", name);
         sqlite3_finalize(statement);
         return config_fail(project);
     }
@@ -757,7 +778,7 @@ int project_add_tag(Project* project, int group_index, const char* name, int typ
 
     if (sqlite3_step(statement) != SQLITE_DONE)
     {
-        plc_set_error("cannot add tag '%s': %s", name, sqlite3_errmsg(project->db));
+        set_name_error(project, "cannot add tag", name);
         sqlite3_finalize(statement);
         return config_fail(project);
     }
@@ -803,7 +824,7 @@ static int config_update(Project* project, const char* sql, const char* name, in
     sqlite3_bind_int(statement, 4, id);
     if (sqlite3_step(statement) != SQLITE_DONE)
     {
-        plc_set_error("cannot save '%s': %s", name, sqlite3_errmsg(project->db));
+        set_name_error(project, "cannot save", name);
         sqlite3_finalize(statement);
         return config_fail(project);
     }
@@ -1025,7 +1046,7 @@ int project_add_chart(Project* project, const char* name, int window_ms, int int
 
     if (sqlite3_step(statement) != SQLITE_DONE)
     {
-        plc_set_error("cannot add chart '%s': %s", name, sqlite3_errmsg(project->db));
+        set_name_error(project, "cannot add chart", name);
         sqlite3_finalize(statement);
         return config_fail(project);
     }
@@ -1094,7 +1115,7 @@ int project_update_chart(Project* project, int chart_index, const char* name, in
 
     if (sqlite3_step(statement) != SQLITE_DONE)
     {
-        plc_set_error("cannot update chart '%s': %s", name, sqlite3_errmsg(project->db));
+        set_name_error(project, "cannot update chart", name);
         sqlite3_finalize(statement);
         return config_fail(project);
     }
@@ -1345,9 +1366,11 @@ static void row_to_value(sqlite3_stmt* statement, int first_col, unsigned char t
     out->f = (float)sqlite3_column_double(statement, first_col + 2);
 
     // A row from before the tag's type was changed filled the other column.
+    // Neither filled is a real that was not a number, which SQLite keeps as null.
     if (type == TAG_REAL && sqlite3_column_type(statement, first_col + 2) == SQLITE_NULL)
     {
-        out->f = (float)out->i;
+        bool is_nan = sqlite3_column_type(statement, first_col + 1) == SQLITE_NULL;
+        out->f = is_nan ? NAN : (float)out->i;
     }
     else if (type != TAG_REAL && sqlite3_column_type(statement, first_col + 1) == SQLITE_NULL)
     {
@@ -1356,7 +1379,8 @@ static void row_to_value(sqlite3_stmt* statement, int first_col, unsigned char t
 }
 
 // A row as one plottable number: whichever column it actually filled, and NaN
-// for a bad one so the plot draws a gap instead of a line across the outage.
+// for a bad one so the plot draws a gap instead of a line across the outage. So does a real
+// that is not a number, or is infinite: there is nowhere on the scale to draw it.
 static double row_to_plot(sqlite3_stmt* statement, int first_col)
 {
     if (!sqlite3_column_int(statement, first_col))
@@ -1365,7 +1389,12 @@ static double row_to_plot(sqlite3_stmt* statement, int first_col)
     }
     if (sqlite3_column_type(statement, first_col + 2) != SQLITE_NULL)
     {
-        return sqlite3_column_double(statement, first_col + 2);
+        double value = sqlite3_column_double(statement, first_col + 2);
+        return isfinite(value) ? value : (double)NAN;
+    }
+    if (sqlite3_column_type(statement, first_col + 1) == SQLITE_NULL)
+    {
+        return (double)NAN;
     }
     return (double)sqlite3_column_int(statement, first_col + 1);
 }
@@ -1583,23 +1612,137 @@ int project_series(Project* project, int tag_index, int64_t from_ms, int64_t to_
     return count;
 }
 
-int project_curve(Project* project, int tag_index, int64_t from_ms, int64_t to_ms, int interval_ms,
-                  double* times, double* values, int max)
+// Points a curve_thinned step can take: its first row's two, and its last row's two.
+#define CURVE_POINTS_PER_STEP 4
+#define CURVE_STEPS 1000 // about a point a pixel
+
+// A curve being built, point by point, from rows in time order.
+struct Curve
+{
+    double* times;
+    double* values;
+    int count;
+    int64_t from_ms;
+    int64_t period_ms;
+    int64_t last_ms; // the row before, and what it held
+    double last;
+};
+
+static void curve_point(Curve* curve, int64_t at_ms, double value)
+{
+    curve->times[curve->count] = (double)at_ms / 1000.0;
+    curve->values[curve->count] = value;
+    curve->count++;
+}
+
+// Rows further apart than this had unchanged polls between.
+static bool curve_was_held(const Curve* curve, int64_t row_ms)
+{
+    return !isnan(curve->last) && row_ms - curve->last_ms > curve->period_ms * 3 / 2;
+}
+
+// Adds a row: up to two points. After rows that were left out it is joined with a plain line,
+// since the value was moving in between.
+static void curve_row(Curve* curve, int64_t row_ms, double value, bool rows_left_out)
+{
+    if (!isnan(curve->last) && isnan(value))
+    {
+        curve_point(curve, row_ms, curve->last);
+    }
+    else if (!rows_left_out && curve_was_held(curve, row_ms))
+    {
+        curve_point(curve, row_ms - curve->period_ms, curve->last);
+    }
+    // A value held since long ago need not start further back than the edge.
+    int64_t edge_ms = curve->from_ms - curve->period_ms;
+    curve_point(curve, row_ms > edge_ms ? row_ms : edge_ms, value);
+    curve->last_ms = row_ms;
+    curve->last = value;
+}
+
+// A curve with more rows than there is room for. The time is cut into steps, and each gives
+// its first change and its last value, found through the index: the cost follows the number of
+// steps, not the length of the recording, and a pulse shorter than a step still shows. Steps
+// start on fixed clock instants, or the shape would shimmer as the view slides.
+static int curve_thinned(Project* project, int tag_id, int64_t end_ms, Curve* curve, int max)
+{
+    const char* sql[2] = { "SELECT t, good, i, f FROM tag_values WHERE tag_id = ?1 AND t > ?2"
+                           " AND t <= ?3 ORDER BY t LIMIT 1",
+                           "SELECT t, good, i, f FROM tag_values WHERE tag_id = ?1 AND t > ?2"
+                           " AND t <= ?3 ORDER BY t DESC LIMIT 1" };
+    sqlite3_stmt* find[2] = {};
+    for (int i = 0; i < 2; i++)
+    {
+        if (sqlite3_prepare_v2(project->db, sql[i], -1, &find[i], nullptr) != SQLITE_OK)
+        {
+            plc_set_error("sqlite: %s", sqlite3_errmsg(project->db));
+            sqlite3_finalize(find[0]);
+            return -1;
+        }
+        sqlite3_bind_int(find[i], 1, tag_id);
+    }
+
+    int steps = max / CURVE_POINTS_PER_STEP - 3; // the ends are cut short, and need room too
+    steps = steps > CURVE_STEPS ? CURVE_STEPS : steps < 1 ? 1 : steps;
+    int64_t step_ms = (end_ms - curve->from_ms) / steps + 1;
+
+    // The row in force at the left edge, then on from it.
+    sqlite3_bind_int64(find[1], 2, INT64_MIN);
+    sqlite3_bind_int64(find[1], 3, curve->from_ms);
+    if (sqlite3_step(find[1]) == SQLITE_ROW)
+    {
+        curve_row(curve, sqlite3_column_int64(find[1], 0), row_to_plot(find[1], 1), false);
+    }
+    int64_t done_ms = curve->from_ms;
+    while (curve->count + CURVE_POINTS_PER_STEP <= max)
+    {
+        sqlite3_reset(find[0]);
+        sqlite3_bind_int64(find[0], 2, done_ms);
+        sqlite3_bind_int64(find[0], 3, end_ms);
+        if (sqlite3_step(find[0]) != SQLITE_ROW)
+        {
+            break;
+        }
+        int64_t first_ms = sqlite3_column_int64(find[0], 0);
+        curve_row(curve, first_ms, row_to_plot(find[0], 1), false);
+
+        done_ms = (first_ms / step_ms + 1) * step_ms - 1; // the end of the step it is in
+        done_ms = done_ms > end_ms ? end_ms : done_ms;
+        sqlite3_reset(find[1]);
+        sqlite3_bind_int64(find[1], 2, first_ms);
+        sqlite3_bind_int64(find[1], 3, done_ms);
+        if (sqlite3_step(find[1]) == SQLITE_ROW)
+        {
+            curve_row(curve, sqlite3_column_int64(find[1], 0), row_to_plot(find[1], 1), true);
+        }
+    }
+    sqlite3_finalize(find[0]);
+    sqlite3_finalize(find[1]);
+    return 0;
+}
+
+int project_curve(Project* project, int tag_index, int64_t from_ms, int64_t to_ms, double* times,
+                  double* values, int max)
 {
     if (tag_index < 0 || tag_index >= project->tag_count)
     {
         plc_set_error("there is no tag at index %d", tag_index);
         return -1;
     }
-    if (to_ms < from_ms)
+    if (to_ms < from_ms || max < 2 * CURVE_POINTS_PER_STEP)
     {
         return 0;
     }
 
     const Tag* tag = &project->tags[tag_index];
-    int64_t period_ms = project->groups[tag->group_index].period_ms;
-    int64_t held_ms =
-        period_ms * 3 / 2; // rows further apart than this had unchanged polls between
+    Curve empty = {};
+    empty.times = times;
+    empty.values = values;
+    empty.from_ms = from_ms;
+    empty.period_ms = project->groups[tag->group_index].period_ms;
+    empty.last = (double)NAN;
+    Curve curve = empty;
+    int64_t end_ms = to_ms + curve.period_ms;
 
     // From the row in force when the window opens to one poll past its end, so the line runs off
     // both edges.
@@ -1614,46 +1757,35 @@ int project_curve(Project* project, int tag_index, int64_t from_ms, int64_t to_m
     }
     sqlite3_bind_int(statement, 1, tag->id);
     sqlite3_bind_int64(statement, 2, from_ms);
-    sqlite3_bind_int64(statement, 3, to_ms + period_ms);
+    sqlite3_bind_int64(statement, 3, end_ms);
 
-    int count = 0;
-    int64_t last_ms = 0;
-    double last = (double)NAN;
-    while (sqlite3_step(statement) == SQLITE_ROW)
+    bool fits = true;
+    while (fits && sqlite3_step(statement) == SQLITE_ROW)
     {
-        if (count + 3 > max) // this row, the point before it, and the window's end
+        fits = curve.count + 3 <= max; // two for this row, and one for the window's end
+        if (fits)
         {
-            sqlite3_finalize(statement);
-            return project_series(project, tag_index, from_ms, to_ms, interval_ms, times, values,
-                                  max);
+            curve_row(&curve, sqlite3_column_int64(statement, 0), row_to_plot(statement, 1),
+                      false);
         }
-
-        int64_t row_ms = sqlite3_column_int64(statement, 0);
-        double value = row_to_plot(statement, 1);
-        if (!isnan(last) && (isnan(value) || row_ms - last_ms > held_ms))
-        {
-            times[count] = (double)(isnan(value) ? row_ms : row_ms - period_ms) / 1000.0;
-            values[count] = last;
-            count++;
-        }
-        // A value held since long ago need not start further back than the edge.
-        int64_t at_ms = row_ms > from_ms - period_ms ? row_ms : from_ms - period_ms;
-        times[count] = (double)at_ms / 1000.0;
-        values[count] = value;
-        count++;
-        last_ms = row_ms;
-        last = value;
     }
     sqlite3_finalize(statement);
 
-    // Still holding. Within a poll of the last row nobody knows yet, so the line stops there.
-    if (!isnan(last) && to_ms - last_ms > held_ms)
+    if (!fits)
     {
-        times[count] = (double)to_ms / 1000.0;
-        values[count] = last;
-        count++;
+        curve = empty;
+        if (curve_thinned(project, tag->id, end_ms, &curve, max - 1) < 0)
+        {
+            return -1;
+        }
     }
-    return count;
+
+    // Still holding. Within a poll of the last row nobody knows yet, so the line stops there.
+    if (curve_was_held(&curve, to_ms))
+    {
+        curve_point(&curve, to_ms, curve.last);
+    }
+    return curve.count;
 }
 
 int project_value_at(Project* project, int tag_index, int64_t t_ms, Value* out)
