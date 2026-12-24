@@ -140,6 +140,7 @@ through a `switch` in `protocol.cpp`. Connecting never waits: each tick moves it
 
 - The look is dev-standards `themes/matsuri.md` and `themes/visual-taste.md`; Hanko
   (`D:\royal-git\hanko`) is the reference app. Differences are in `docs/gui-design.md` §7.3.
+- Pages run edge to edge: no cards, margins or background pattern around them.
 - The chart is what the app is for: it gets the room. No side panels on the Charts page, no
   settings always on show (they are on the right-click menu), no folder paths on screen.
 - Real tag names run past 100 characters. Try every screen with long ones.

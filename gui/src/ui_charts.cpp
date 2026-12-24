@@ -27,11 +27,13 @@
 #define CURSOR_VALUE_WIDTH 90.0f
 #define LEGEND_MAX_SHARE 0.35f // of the page
 
-#define LANE_PADDING 10.0f
+#define LANE_PADDING 6.0f
+#define LANE_SPACING 2.0f
 #define NUMBER_LANE_SHARE 2.2f // an on/off lane is 1
 #define MIN_LANE_HEIGHT 28.0f  // of an on/off lane
 #define MAX_BOOL_HEIGHT 70.0f
-#define TIME_AXIS_EXTRA 18.0f
+#define TIME_AXIS_EXTRA 10.0f
+#define NOTE_MARGIN 16.0f
 #define SCROLL_STEP 60.0f
 #define MIN_VIEW_SECONDS 0.02
 #define MAX_VIEW_SECONDS (366.0 * 24 * 3600)
@@ -763,7 +765,8 @@ static void draw_time_axis(Ui* ui, const PlotMouse* mouse)
 static void draw_lanes(Project* project, Ui* ui, const Chart* c, int64_t newest_ms,
                        PlotMouse* mouse)
 {
-    float spacing = ImGui::GetStyle().ItemSpacing.y;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, ui_px(LANE_SPACING)));
+    float spacing = ui_px(LANE_SPACING);
     float header = ImGui::GetTextLineHeight() + 2.0f * spacing;
     float shares = 0.0f;
     for (int s = 0; s < c->series_count; s++)
@@ -780,6 +783,7 @@ static void draw_lanes(Project* project, Ui* ui, const Chart* c, int64_t newest_
 
     if (!ImPlot::BeginAlignedPlots("lanes"))
     {
+        ImGui::PopStyleVar();
         return;
     }
     for (int s = 0; s < c->series_count; s++)
@@ -802,6 +806,7 @@ static void draw_lanes(Project* project, Ui* ui, const Chart* c, int64_t newest_
         ImGui::PopID();
     }
     ImPlot::EndAlignedPlots();
+    ImGui::PopStyleVar();
 
     float wheel = ImGui::GetIO().MouseWheel;
     if (ImGui::GetIO().KeyShift && wheel != 0.0f && ImGui::IsWindowHovered())
@@ -865,11 +870,19 @@ static void use_mouse(Project* project, Ui* ui, const Chart* c, const PlotMouse*
     }
 }
 
+// Text on an otherwise empty page, clear of the corner. Its child's layout ends with it.
+static void begin_note()
+{
+    ImGui::Dummy(ImVec2(0.0f, ui_px(NOTE_MARGIN)));
+    ImGui::Indent(ui_px(NOTE_MARGIN));
+}
+
 static void draw_chart(Project* project, Ui* ui, int chart_index)
 {
     const Chart* c = &project->charts[chart_index];
     if (c->series_count == 0)
     {
+        begin_note();
         ImGui::TextUnformatted("No tags on this chart yet.");
         ImGui::BeginDisabled(project->running != 0);
         if (ImGui::Button(ICON_CHOOSE "  Choose tags"))
@@ -892,6 +905,8 @@ static void draw_chart(Project* project, Ui* ui, int chart_index)
         ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, most));
         ImGui::BeginChild("legend", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AutoResizeY,
                           ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::Indent(ui_px(LANE_PADDING));
         draw_legend(project, ui, c);
         ImGui::EndChild();
     }
@@ -1036,13 +1051,13 @@ void ui_charts(Project* project, Ui* ui)
         draw_settings_popup(project, ui, chart_index, &action);
     }
 
-    ImGui::BeginChild("chart", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
     if (chart_index >= 0)
     {
         draw_chart(project, ui, chart_index);
     }
     else
     {
+        begin_note();
         ImGui::TextUnformatted("No chart yet.");
         ImGui::BeginDisabled(project->running != 0);
         if (ImGui::Button(ICON_NEW "  New chart"))
@@ -1052,7 +1067,6 @@ void ui_charts(Project* project, Ui* ui)
         }
         ImGui::EndDisabled();
     }
-    ImGui::EndChild();
 
     apply(project, ui, chart_index, &action);
 }

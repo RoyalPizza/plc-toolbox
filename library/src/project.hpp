@@ -17,6 +17,11 @@ void project_close(Project* project); // stops the engine if it is running
 int project_add_plc(Project* project, const char* name, int protocol, const char* address);
 int project_add_group(Project* project, int plc_index, const char* name, int period_ms);
 int project_add_tag(Project* project, int group_index, const char* name, int type);
+// Changing one keeps its id, so its history and its place on the charts stay.
+int project_update_plc(Project* project, int plc_index, const char* name, int protocol,
+                       const char* address);
+int project_update_group(Project* project, int group_index, const char* name, int period_ms);
+int project_update_tag(Project* project, int tag_index, const char* name, int type);
 int project_delete_plc(Project* project, int plc_index);
 int project_delete_group(Project* project, int group_index);
 int project_delete_tag(Project* project, int tag_index);

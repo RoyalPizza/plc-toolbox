@@ -779,6 +779,96 @@ int project_add_tag(Project* project, int group_index, const char* name, int typ
     return -1;
 }
 
+// Changes one row in place, so its id, and with it the history and the charts, stay.
+// name is ?1, number ?2, text ?3 if there is one, id ?4.
+static int config_update(Project* project, const char* sql, const char* name, int number,
+                         const char* text, int id)
+{
+    if (db_exec(project, "BEGIN") < 0)
+    {
+        return -1;
+    }
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(project->db, sql, -1, &statement, nullptr) != SQLITE_OK)
+    {
+        plc_set_error("sqlite: %s", sqlite3_errmsg(project->db));
+        return config_fail(project);
+    }
+    sqlite3_bind_text(statement, 1, name, -1, SQLITE_STATIC);
+    sqlite3_bind_int(statement, 2, number);
+    if (text != nullptr)
+    {
+        sqlite3_bind_text(statement, 3, text, -1, SQLITE_STATIC);
+    }
+    sqlite3_bind_int(statement, 4, id);
+    if (sqlite3_step(statement) != SQLITE_DONE)
+    {
+        plc_set_error("cannot save '%s': %s", name, sqlite3_errmsg(project->db));
+        sqlite3_finalize(statement);
+        return config_fail(project);
+    }
+    sqlite3_finalize(statement);
+    return config_apply(project);
+}
+
+int project_update_plc(Project* project, int plc_index, const char* name, int protocol,
+                       const char* address)
+{
+    if (config_ready(project) < 0 || !name_is_ok("plc", name))
+    {
+        return -1;
+    }
+    if (plc_index < 0 || plc_index >= project->plc_count)
+    {
+        plc_set_error("there is no plc at index %d", plc_index);
+        return -1;
+    }
+    if (protocol < 0 || protocol >= PROTO_COUNT)
+    {
+        plc_set_error("protocol %d is not one this build knows", protocol);
+        return -1;
+    }
+    return config_update(project,
+                         "UPDATE plcs SET name = ?1, protocol = ?2, address = ?3 WHERE id = ?4",
+                         name, protocol, address ? address : "", project->plcs[plc_index].id);
+}
+
+int project_update_group(Project* project, int group_index, const char* name, int period_ms)
+{
+    if (config_ready(project) < 0 || !name_is_ok("group", name))
+    {
+        return -1;
+    }
+    if (group_index < 0 || group_index >= project->group_count)
+    {
+        plc_set_error("there is no group at index %d", group_index);
+        return -1;
+    }
+    period_ms = period_ms < MIN_PERIOD_MS ? MIN_PERIOD_MS : period_ms; // as when adding one
+    return config_update(project, "UPDATE groups SET name = ?1, period_ms = ?2 WHERE id = ?4",
+                         name, period_ms, nullptr, project->groups[group_index].id);
+}
+
+int project_update_tag(Project* project, int tag_index, const char* name, int type)
+{
+    if (config_ready(project) < 0 || !name_is_ok("tag", name))
+    {
+        return -1;
+    }
+    if (tag_index < 0 || tag_index >= project->tag_count)
+    {
+        plc_set_error("there is no tag at index %d", tag_index);
+        return -1;
+    }
+    if (type < 0 || type >= TAG_TYPE_COUNT)
+    {
+        plc_set_error("tag '%s': type %d is not one this build knows", name, type);
+        return -1;
+    }
+    return config_update(project, "UPDATE tags SET name = ?1, type = ?2 WHERE id = ?4", name, type,
+                         nullptr, project->tags[tag_index].id);
+}
+
 // The cascade takes everything below with it. Deleting a tag deletes its
 // history along with it, and nothing asks first.
 static int config_delete(Project* project, const char* sql, int id)
@@ -1253,6 +1343,16 @@ static void row_to_value(sqlite3_stmt* statement, int first_col, unsigned char t
     out->good = (unsigned char)(sqlite3_column_int(statement, first_col) ? 1 : 0);
     out->i = sqlite3_column_int(statement, first_col + 1);
     out->f = (float)sqlite3_column_double(statement, first_col + 2);
+
+    // A row from before the tag's type was changed filled the other column.
+    if (type == TAG_REAL && sqlite3_column_type(statement, first_col + 2) == SQLITE_NULL)
+    {
+        out->f = (float)out->i;
+    }
+    else if (type != TAG_REAL && sqlite3_column_type(statement, first_col + 1) == SQLITE_NULL)
+    {
+        out->i = (int32_t)sqlite3_column_double(statement, first_col + 2);
+    }
 }
 
 // A row as one plottable number: whichever column it actually filled, and NaN

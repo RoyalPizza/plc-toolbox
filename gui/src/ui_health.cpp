@@ -7,6 +7,7 @@
 // a question nobody asked. Health is not persisted; the page shows the last
 // check and when it ran.
 
+#include "icons.hpp"
 #include "plc.hpp"
 #include "project.hpp"
 #include "theme.hpp"
@@ -45,8 +46,8 @@ static void clock_text(int64_t ms, char* buf, int size)
 
 static void draw_table(Project* project)
 {
-    const ImGuiTableFlags flags =
-        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
+    const ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_PadOuterX |
+                                  ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
 
     if (!ImGui::BeginTable("health", 3, flags, ImVec2(0.0f, 0.0f)))
     {
@@ -102,19 +103,13 @@ static void draw_table(Project* project)
     ImGui::EndTable();
 }
 
-void ui_health(Project* project, Ui* ui)
+void ui_health_toolbar(Project* project, Ui* ui)
 {
     char when[32];
 
-    if (!project->db)
-    {
-        ImGui::TextUnformatted("No project open. File > New or File > Open.");
-        return;
-    }
-
-    ImGui::BeginChild("health", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
     ImGui::BeginDisabled(project->running != 0 || project->plc_count == 0);
-    if (ImGui::Button("Check"))
+    if (theme_tool_button(ICON_HEALTH "  Check now", TOOL_LEMON, false,
+                          "Connect to every PLC and look for every tag"))
     {
         int problems = plc_health_check(project);
         if (problems < 0)
@@ -166,7 +161,10 @@ void ui_health(Project* project, Ui* ui)
                            "%d problem%s at %s", ui->health_problems,
                            ui->health_problems == 1 ? "" : "s", when);
     }
+}
 
+void ui_health(Project* project, Ui* ui)
+{
+    (void)ui; // it is all in the project
     draw_table(project);
-    ImGui::EndChild();
 }

@@ -1,11 +1,9 @@
-// The Tags page: the tree on the left, and on the right whatever is selected --
-// a PLC's fields, a group's fields, or the tag table with its live values and
-// its write box. See docs/gui-design.md section 7.4.
+// The Tags page: one tree over the whole page. PLCs hold groups, groups hold tags, and every
+// row has its live value or state beside it. Rows are edited where they stand. See
+// docs/gui-design.md section 7.4.
 //
-// Configuration is add-and-delete; there is no editing API and this page does
-// not invent one. Every add and delete sits inside BeginDisabled(project->running),
-// because nothing about the shape of a project may move while connections are
-// open (section 3.6).
+// Nothing about the shape of a project may change while connections are open (section 3.6),
+// so adding, editing and deleting are off while recording, and writing is on only then.
 
 #include "engine.hpp"
 #include "icons.hpp"
@@ -17,542 +15,720 @@
 
 #include "imgui.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
-#define TREE_WIDTH 260.0f
-#define TABLE_MIN_WIDTH 860.0f // narrower than this and the tag table scrolls sideways
+#define TYPE_WIDTH 125.0f
+#define VALUE_WIDTH 135.0f
+#define STATE_WIDTH 95.0f
+#define WRITE_WIDTH 145.0f
+#define BUTTONS_WIDTH 100.0f
+#define FILTER_WIDTH 260.0f
 
-// The live values for the whole tag table, refilled once per frame by one
-// query (section 7.4). Scratch, not state: nothing here survives the frame.
+// The live values for every tag, refilled once per frame by one query (section 7.4).
+// Scratch, not state: nothing here survives the frame.
 static Value live_values[MAX_TAGS];
 static unsigned char live_have[MAX_TAGS];
 
-// What the frame asked for. ImGui draws and reacts in the same pass, so a
-// delete that ran the moment its button was clicked would shift every index
-// the rest of the frame is still holding. Everything is recorded here and
-// done once the page has finished drawing.
+// What the frame asked for, done once the page has finished drawing: every change reloads the
+// project's arrays, and the rest of the frame is holding indices into them.
 struct TagAction
 {
-    int add_plc, add_group, add_tag; // flags
-    int del_plc, del_group, del_tag; // indices, -1 for nothing
-    int write_tag;                   // index, -1 for nothing
+    bool save;
+    bool remove;
+    int write_tag; // index, -1 for nothing
 };
 
 // ---------------------------------------------------------------------------
-//  Selection. Held by name and re-found every frame; a name that no longer
-//  resolves clears itself (section 7.3).
+//  Starting to add or edit. One row at a time, held by database id.
 // ---------------------------------------------------------------------------
 
-static void resolve(Project* project, Ui* ui, int* plc, int* group)
+static void begin_new(Ui* ui, int kind, int parent_id)
 {
-    *plc = *group = -1;
+    ui->edit_kind = kind;
+    ui->edit_id = 0;
+    ui->edit_parent = parent_id;
+    ui->edit_focus = 1;
+    ui->edit_name[0] = 0;
+    ui->edit_address[0] = 0;
+}
 
-    if (!ui->sel_plc[0])
+static void begin_edit(Project* project, Ui* ui, int kind, int index)
+{
+    begin_new(ui, kind, 0);
+    if (kind == ROW_PLC)
     {
-        return;
+        const Plc* plc = &project->plcs[index];
+        ui->edit_id = plc->id;
+        ui->edit_protocol = plc->protocol;
+        snprintf(ui->edit_name, sizeof(ui->edit_name), "%s", plc->name);
+        snprintf(ui->edit_address, sizeof(ui->edit_address), "%s", plc->address);
     }
-
-    *plc = project_find_plc(project, ui->sel_plc);
-    if (*plc < 0)
+    else if (kind == ROW_GROUP)
     {
-        ui->sel_plc[0] = ui->sel_group[0] = 0;
-        return;
+        const Group* g = &project->groups[index];
+        ui->edit_id = g->id;
+        ui->edit_period_ms = g->period_ms;
+        snprintf(ui->edit_name, sizeof(ui->edit_name), "%s", g->name);
     }
-    if (!ui->sel_group[0])
+    else
     {
-        return;
-    }
-
-    *group = project_find_group(project, *plc, ui->sel_group);
-    if (*group < 0)
-    {
-        ui->sel_group[0] = 0;
+        const Tag* t = &project->tags[index];
+        ui->edit_id = t->id;
+        ui->edit_type = t->type;
+        snprintf(ui->edit_name, sizeof(ui->edit_name), "%s", t->name);
     }
 }
 
-static void select_none(Ui* ui)
+static bool is_editing(const Ui* ui, int kind, int id)
 {
-    ui->sel_plc[0] = ui->sel_group[0] = 0;
+    return ui->edit_kind == kind && ui->edit_id == id;
 }
 
-static void select_plc(Ui* ui, const char* name)
+static bool is_adding_to(const Ui* ui, int kind, int parent_id)
 {
-    snprintf(ui->sel_plc, sizeof(ui->sel_plc), "%s", name);
-    ui->sel_group[0] = 0;
-}
-
-static void select_group(Ui* ui, const char* plc, const char* group)
-{
-    snprintf(ui->sel_plc, sizeof(ui->sel_plc), "%s", plc);
-    snprintf(ui->sel_group, sizeof(ui->sel_group), "%s", group);
+    return ui->edit_kind == kind && ui->edit_id == 0 && ui->edit_parent == parent_id;
 }
 
 // ---------------------------------------------------------------------------
-//  The tree: PLCs and their groups. Navigation only, always expanded. Tags are
-//  not in it: the table next to it has them, with room for their long names.
+//  Rows.
 // ---------------------------------------------------------------------------
 
-static void draw_tree(Project* project, Ui* ui, int sel_plc, int sel_group)
+// The row being typed into: the same fields whether it is new or already there.
+static void draw_edit_row(Ui* ui, TagAction* act)
 {
-    if (ImGui::Selectable(ui_project_name(project), sel_plc < 0))
+    const ImGuiInputTextFlags enter = ImGuiInputTextFlags_EnterReturnsTrue;
+    const char* hints[] = { "", "PLC name", "group name",
+                            "tag, like Speed or \\Main.Drive.Speed" };
+    bool save = false;
+
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::PushID("edit");
+    if (ui->edit_focus)
     {
-        select_none(ui);
+        ImGui::SetKeyboardFocusHere();
+        ui->edit_focus = 0;
     }
+    ImGui::SetNextItemWidth(-1.0f);
+    save |= ImGui::InputTextWithHint("##name", hints[ui->edit_kind], ui->edit_name,
+                                     sizeof(ui->edit_name), enter);
 
-    char label[MAX_NAME + 32];
-    ImGui::Indent();
-    for (int i = 0; i < project->plc_count; i++)
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ui->edit_kind == ROW_PLC)
     {
-        Plc* plc = &project->plcs[i];
-
-        ImGui::PushID(i);
-        ImVec4 color = theme_colors().dim;
-        if (project->running)
+        if (ImGui::BeginCombo("##protocol", plc_protocol_label(ui->edit_protocol)))
         {
-            color = plc->connected ? theme_colors().ok : theme_colors().fault;
-        }
-        ImGui::TextColored(color, ICON_PLC);
-        ImGui::SameLine();
-        if (ImGui::Selectable(plc->name, i == sel_plc && sel_group < 0))
-        {
-            select_plc(ui, plc->name);
-        }
-
-        ImGui::Indent();
-        for (int group_index = 0; group_index < project->group_count; group_index++)
-        {
-            Group* g = &project->groups[group_index];
-            if (g->plc_index != i)
+            for (int i = 0; i < PROTO_COUNT; i++)
             {
-                continue;
+                if (protocol_is_supported(i) &&
+                    ImGui::Selectable(plc_protocol_label(i), i == ui->edit_protocol))
+                {
+                    ui->edit_protocol = i;
+                }
             }
-            snprintf(label, sizeof(label), "%s  (%d)###group%d", g->name, g->tag_count,
-                     group_index);
-            if (ImGui::Selectable(label, group_index == sel_group))
-            {
-                select_group(ui, plc->name, g->name);
-            }
+            ImGui::EndCombo();
         }
-        ImGui::Unindent();
-        ImGui::PopID();
     }
-    ImGui::Unindent();
-}
-
-// ---------------------------------------------------------------------------
-//  The detail pane. What it shows follows the selection: the project itself,
-//  a PLC, or a group and its tags. Each one carries the add form for the level
-//  below it and the delete for itself, which is what "add and delete in place"
-//  comes to once the tree is left as navigation.
-// ---------------------------------------------------------------------------
-
-static void draw_project_detail(Project* project, Ui* ui, TagAction* act)
-{
-    ImGui::TextUnformatted(ui_project_name(project));
-    ImGui::Text("%d PLCs, %d groups, %d tags", project->plc_count, project->group_count,
-                project->tag_count);
-    ImGui::Separator();
-
-    ImGui::BeginDisabled(project->running != 0); // configuration is frozen (3.6)
-    ImGui::TextUnformatted("Add a PLC");
-    ImGui::SetNextItemWidth(ui_px(240.0f));
-    ImGui::InputText("Name", ui->new_plc_name, sizeof(ui->new_plc_name));
-
-    ImGui::SetNextItemWidth(ui_px(240.0f));
-    if (ImGui::BeginCombo("Protocol", plc_protocol_label(ui->new_plc_protocol)))
+    else if (ui->edit_kind == ROW_GROUP)
     {
-        for (int i = 0; i < PROTO_COUNT; i++)
+        ImGui::InputInt("##period", &ui->edit_period_ms, 0, 0);
+        save |= ImGui::IsItemDeactivatedAfterEdit() && ImGui::IsKeyPressed(ImGuiKey_Enter);
+        ImGui::SetItemTooltip("How often to read, in milliseconds");
+    }
+    else if (ImGui::BeginCombo("##type", plc_type_name(ui->edit_type)))
+    {
+        for (int i = 0; i < TAG_TYPE_COUNT; i++)
         {
-            if (protocol_is_supported(i) &&
-                ImGui::Selectable(plc_protocol_label(i), i == ui->new_plc_protocol))
+            if (ImGui::Selectable(plc_type_name(i), i == ui->edit_type))
             {
-                ui->new_plc_protocol = i;
+                ui->edit_type = i;
             }
         }
         ImGui::EndCombo();
     }
 
-    ImGui::SetNextItemWidth(ui_px(240.0f));
-    ImGui::InputTextWithHint(
-        "Address",
-        ui->new_plc_protocol == PROTO_ABCIP ? "192.168.1.10, or 192.168.1.10/1/3" : "not used",
-        ui->new_plc_address, sizeof(ui->new_plc_address));
-    if (ui->new_plc_protocol == PROTO_ABCIP)
+    ImGui::TableNextColumn();
+    if (ui->edit_kind == ROW_PLC && ui->edit_protocol == PROTO_ABCIP)
     {
-        ImGui::TextColored(theme_colors().dim,
-                           "The IP alone means slot 0. For another slot add /1/<slot>.");
+        ImGui::SetNextItemWidth(-1.0f);
+        save |= ImGui::InputTextWithHint("##address", "192.168.1.10", ui->edit_address,
+                                         sizeof(ui->edit_address), enter);
+        ImGui::SetItemTooltip("The IP alone means slot 0. For another slot add /1/<slot>.");
+    }
+    else if (ui->edit_kind == ROW_GROUP)
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(theme_colors().dim, "ms between reads");
     }
 
-    if (ImGui::Button("Add PLC"))
+    ImGui::TableNextColumn();
+    if (ImGui::Button("Save"))
     {
-        act->add_plc = 1;
+        save = true;
     }
-    ImGui::EndDisabled();
+    ImGui::TableNextColumn();
+    ImGui::TableNextColumn();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        ui->edit_kind = ROW_NONE;
+    }
+    ImGui::PopID();
+    act->save |= save;
 }
 
-static void draw_plc_detail(Project* project, Ui* ui, int plc_index, TagAction* act)
+// The name cell. Returns whether the row is open. The whole row selects, double-clicks to edit
+// and right-clicks to a menu.
+static bool draw_name(Project* project, Ui* ui, int kind, int index, int id, const char* label,
+                      const char* name)
 {
-    Plc* plc = &project->plcs[plc_index];
-
-    ImGui::Text("PLC       %s", plc->name);
-    ImGui::Text("Protocol  %s", plc_protocol_label(plc->protocol));
-    ImGui::Text("Address   %s", plc->address);
-
-    // Deleting a PLC takes its groups, tags, and value rows with it, and does
-    // not ask (section 7.11).
-    ImGui::BeginDisabled(project->running != 0); // configuration is frozen (3.6)
-    if (ImGui::Button("Delete this PLC"))
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAllColumns |
+                               ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_OpenOnArrow |
+                               ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_FramePadding |
+                               ImGuiTreeNodeFlags_DrawLinesToNodes;
+    if (kind == ROW_TAG)
     {
-        act->del_plc = plc_index;
+        flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     }
-    ImGui::SameLine();
-    ImGui::TextColored(theme_colors().dim, "takes its groups, tags, and history with it");
-
-    ImGui::Separator();
-    ImGui::TextUnformatted("Add a group");
-    ImGui::SetNextItemWidth(ui_px(240.0f));
-    ImGui::InputText("Name##group", ui->new_group_name, sizeof(ui->new_group_name));
-    ImGui::SetNextItemWidth(ui_px(240.0f));
-    ImGui::InputInt("Poll rate (ms)", &ui->new_group_period_ms);
-
-    if (ImGui::Button("Add group"))
+    if (ui->sel_kind == kind && ui->sel_id == id)
     {
-        act->add_group = 1;
+        flags |= ImGuiTreeNodeFlags_Selected;
     }
-    ImGui::EndDisabled();
+
+    float room = ImGui::GetContentRegionAvail().x;
+    bool stopped = project->running == 0;
+    bool open = ImGui::TreeNodeEx("row", flags, "%s", label);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) ||
+        ImGui::IsItemClicked(ImGuiMouseButton_Right))
+    {
+        ui->sel_kind = kind;
+        ui->sel_id = id;
+    }
+    if (stopped && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+    {
+        begin_edit(project, ui, kind, index);
+    }
+    if (ImGui::CalcTextSize(label).x + ImGui::GetTreeNodeToLabelSpacing() > room)
+    {
+        ImGui::SetItemTooltip("%s", name);
+    }
+
+    if (ImGui::BeginPopupContextItem("menu"))
+    {
+        const char* note = stopped ? nullptr : "stop recording first";
+        if (ImGui::MenuItem("Edit", note, false, stopped))
+        {
+            begin_edit(project, ui, kind, index);
+        }
+        if (kind != ROW_TAG &&
+            ImGui::MenuItem(kind == ROW_PLC ? "Add group" : "Add tag", note, false, stopped))
+        {
+            begin_new(ui, kind + 1, id);
+        }
+        if (ImGui::MenuItem("Copy name"))
+        {
+            ImGui::SetClipboardText(name);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Delete...", note, false, stopped))
+        {
+            ui->delete_kind = kind;
+            ui->delete_id = id;
+            ui->delete_ask = 1;
+        }
+        ImGui::EndPopup();
+    }
+    return open;
+}
+
+// Edit, add below, delete. The same places on every row.
+static void draw_row_buttons(Project* project, Ui* ui, int kind, int index, int id)
+{
+    ImGui::TableNextColumn();
+    if (project->running)
+    {
+        return;
+    }
+    if (theme_tool_button(ICON_EDIT, TOOL_BLUE, false, "Edit (or double-click the row)"))
+    {
+        begin_edit(project, ui, kind, index);
+    }
+    ImGui::SameLine(0.0f, 0.0f);
+    if (theme_tool_button(ICON_DELETE, TOOL_VERMILION, false, "Delete"))
+    {
+        ui->delete_kind = kind;
+        ui->delete_id = id;
+        ui->delete_ask = 1;
+    }
+    if (kind != ROW_TAG)
+    {
+        ImGui::SameLine(0.0f, 0.0f);
+        if (theme_tool_button(ICON_NEW, TOOL_MINT, false,
+                              kind == ROW_PLC ? "Add a group to this PLC"
+                                              : "Add a tag to this group"))
+        {
+            begin_new(ui, kind + 1, id);
+        }
+    }
 }
 
 static void draw_tag_row(Project* project, Ui* ui, int tag_index, TagAction* act)
 {
-    Tag* t = &project->tags[tag_index];
-    char text[64];
-
-    ImGui::TableNextRow();
-
-    ImGui::TableNextColumn();
-    ImGui::TextWrapped("%s", t->name);
-
-    ImGui::TableNextColumn();
-    ImGui::TextUnformatted(plc_type_name(t->type));
-
-    // have[] is what separates a tag nobody has polled yet from one whose last
-    // reading was bad. A new project should not open showing a page of faults.
-    ImGui::TableNextColumn();
-    if (!live_have[tag_index])
+    const Tag* t = &project->tags[tag_index];
+    if (is_editing(ui, ROW_TAG, t->id))
     {
-        ImGui::TextColored(theme_colors().dim, "--");
+        draw_edit_row(ui, act);
+        return;
     }
-    else
+
+    const ThemeColors& colors = theme_colors();
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::PushID(t->id);
+    draw_name(project, ui, ROW_TAG, tag_index, t->id, t->name, t->name);
+    ImGui::TableNextColumn();
+    ImGui::TextColored(colors.dim, "%s", plc_type_name(t->type));
+
+    // A tag nobody has read yet is not a bad one: a new project should not open as a page of
+    // faults.
+    ImGui::TableNextColumn();
+    const Value& value = live_values[tag_index];
+    if (live_have[tag_index])
     {
-        plc_value_text(live_values[tag_index], text, sizeof(text));
-        ImGui::TextColored(live_values[tag_index].good ? ImGui::GetStyle().Colors[ImGuiCol_Text]
-                                                       : theme_colors().fault,
+        char text[64];
+        plc_value_text(value, text, sizeof(text));
+        ImGui::TextColored(value.good ? ImGui::GetStyle().Colors[ImGuiCol_Text] : colors.fault,
                            "%s", text);
     }
-
     ImGui::TableNextColumn();
-    if (!live_have[tag_index])
+    ImGui::TextColored(!live_have[tag_index] ? colors.dim
+                       : value.good          ? colors.ok
+                                             : colors.fault,
+                       "%s",
+                       !live_have[tag_index] ? "not read yet"
+                       : value.good          ? "good"
+                                             : "bad");
+
+    // The queued write path (section 5.7), the same one the CLI uses.
+    ImGui::TableNextColumn();
+    if (project->running)
     {
-        ImGui::TextColored(theme_colors().dim, "never logged");
+        ImGui::SetNextItemWidth(ui_px(90.0f));
+        bool entered = ImGui::InputText("##write", ui->write_text[tag_index],
+                                        sizeof(ui->write_text[tag_index]),
+                                        ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if (ImGui::Button("Write") || entered)
+        {
+            act->write_tag = tag_index;
+        }
     }
-    else if (live_values[tag_index].good)
+    draw_row_buttons(project, ui, ROW_TAG, tag_index, t->id);
+    ImGui::PopID();
+}
+
+static bool contains_text(const char* text, const char* part)
+{
+    for (; *text; text++)
     {
-        ImGui::TextColored(theme_colors().ok, "good");
+        int i = 0;
+        while (part[i] && tolower((unsigned char)text[i]) == tolower((unsigned char)part[i]))
+        {
+            i++;
+        }
+        if (!part[i])
+        {
+            return true;
+        }
+    }
+    return part[0] == 0;
+}
+
+static void draw_group_rows(Project* project, Ui* ui, int group_index, TagAction* act)
+{
+    const Group* g = &project->groups[group_index];
+    bool open = true;
+    if (is_editing(ui, ROW_GROUP, g->id))
+    {
+        draw_edit_row(ui, act);
+        ImGui::TreePush("row");
     }
     else
     {
-        ImGui::TextColored(theme_colors().fault, "bad");
+        char label[MAX_NAME + 32];
+        snprintf(label, sizeof(label), "%s  (%d)", g->name, g->tag_count);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        if (is_adding_to(ui, ROW_TAG, g->id))
+        {
+            ImGui::SetNextItemOpen(true);
+        }
+        open = draw_name(project, ui, ROW_GROUP, group_index, g->id, label, g->name);
+        ImGui::TableNextColumn();
+        ImGui::TextColored(theme_colors().dim, "every %d ms", g->period_ms);
+        ImGui::TableNextColumn();
+        ImGui::TableNextColumn();
+        ImGui::TableNextColumn();
+        draw_row_buttons(project, ui, ROW_GROUP, group_index, g->id);
+    }
+    if (!open)
+    {
+        return;
     }
 
-    // The queued write path (section 5.7), the same one the CLI uses. Only
-    // live while recording, because nothing drains the queue otherwise.
-    ImGui::TableNextColumn();
-    ImGui::BeginDisabled(!project->running);
-    ImGui::SetNextItemWidth(ui_px(90.0f));
-    ImGui::InputText("##write", ui->write_text[tag_index], sizeof(ui->write_text[tag_index]));
-    ImGui::SameLine();
-    if (ImGui::Button("Write"))
+    if (is_adding_to(ui, ROW_TAG, g->id)) // on top, so it stays in place as tags are added
     {
-        act->write_tag = tag_index;
+        draw_edit_row(ui, act);
     }
-    ImGui::EndDisabled();
-
-    ImGui::TableNextColumn();
-    ImGui::BeginDisabled(project->running != 0);
-    if (ImGui::Button("Delete"))
+    for (int k = 0; k < g->tag_count; k++)
     {
-        act->del_tag = tag_index;
+        if (contains_text(project->tags[g->first_tag + k].name, ui->tag_filter))
+        {
+            draw_tag_row(project, ui, g->first_tag + k, act);
+        }
     }
-    ImGui::EndDisabled();
+    ImGui::TreePop();
 }
 
-static void draw_group_detail(Project* project, Ui* ui, int group_index, TagAction* act)
+static void draw_plc_rows(Project* project, Ui* ui, int plc_index, TagAction* act)
 {
-    Group* g = &project->groups[group_index];
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(g->name);
-    ImGui::SameLine();
-    ImGui::TextColored(theme_colors().dim, "%d tag%s, read every %d ms", g->tag_count,
-                       g->tag_count == 1 ? "" : "s", g->period_ms);
-    ImGui::SameLine(0.0f, ui_px(24.0f));
-
-    ImGui::BeginDisabled(project->running != 0); // configuration is frozen (3.6)
-    if (ImGui::Button("Delete this group"))
+    const Plc* plc = &project->plcs[plc_index];
+    const ThemeColors& colors = theme_colors();
+    bool open = true;
+    if (is_editing(ui, ROW_PLC, plc->id))
     {
-        act->del_group = group_index;
+        draw_edit_row(ui, act);
+        ImGui::TreePush("row");
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::TextColored(theme_colors().dim, "takes its tags and history with it");
-
-    ImGui::Separator();
-
-    const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-                                  ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY;
-    float height = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing();
-    if (height < 120.0f)
+    else
     {
-        height = 120.0f;
-    }
-
-    float room = ImGui::GetContentRegionAvail().x;
-    float least = ui_px(TABLE_MIN_WIDTH);
-    if (ImGui::BeginTable("tags", 6, flags, ImVec2(0.0f, height), room < least ? least : 0.0f))
-    {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, ui_px(60.0f));
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, ui_px(100.0f));
-        ImGui::TableSetupColumn("Quality", ImGuiTableColumnFlags_WidthFixed, ui_px(80.0f));
-        ImGui::TableSetupColumn("Write", ImGuiTableColumnFlags_WidthFixed, ui_px(160.0f));
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ui_px(70.0f));
-        ImGui::TableHeadersRow();
-
-        for (int k = 0; k < g->tag_count; k++)
+        char label[MAX_NAME + 32];
+        snprintf(label, sizeof(label), ICON_PLC "  %s", plc->name);
+        ImGui::TableNextRow(ImGuiTableRowFlags_None);
+        ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(ImGuiCol_ChildBg));
+        ImGui::TableNextColumn();
+        if (is_adding_to(ui, ROW_GROUP, plc->id))
         {
-            ImGui::PushID(k);
-            draw_tag_row(project, ui, g->first_tag + k, act);
+            ImGui::SetNextItemOpen(true);
+        }
+        open = draw_name(project, ui, ROW_PLC, plc_index, plc->id, label, plc->name);
+        ImGui::TableNextColumn();
+        ImGui::TextColored(colors.dim, "%s", plc_protocol_label(plc->protocol));
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(plc->address);
+        ImGui::TableNextColumn();
+        if (project->running)
+        {
+            ImGui::TextColored(plc->connected ? colors.ok : colors.fault, "%s",
+                               plc->connected ? "connected" : "no answer");
+        }
+        ImGui::TableNextColumn();
+        draw_row_buttons(project, ui, ROW_PLC, plc_index, plc->id);
+    }
+    if (!open)
+    {
+        return;
+    }
+
+    if (is_adding_to(ui, ROW_GROUP, plc->id))
+    {
+        draw_edit_row(ui, act);
+    }
+    for (int i = 0; i < project->group_count; i++)
+    {
+        if (project->groups[i].plc_index == plc_index)
+        {
+            ImGui::PushID(project->groups[i].id);
+            draw_group_rows(project, ui, i, act);
             ImGui::PopID();
         }
-        ImGui::EndTable();
     }
-
-    ImGui::BeginDisabled(project->running != 0); // configuration is frozen (3.6)
-    ImGui::SetNextItemWidth(-ui_px(200.0f));     // leaves room for the type and the button
-    ImGui::InputTextWithHint("##tag", "new tag, like Speed or Program:Main.Drive.Speed",
-                             ui->new_tag_name, sizeof(ui->new_tag_name));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ui_px(100.0f));
-    if (ImGui::BeginCombo("##type", plc_type_name(ui->new_tag_type)))
-    {
-        for (int i = 0; i < TAG_TYPE_COUNT; i++)
-        {
-            if (ImGui::Selectable(plc_type_name(i), i == ui->new_tag_type))
-            {
-                ui->new_tag_type = i;
-            }
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Add tag"))
-    {
-        act->add_tag = 1;
-    }
-    ImGui::EndDisabled();
+    ImGui::TreePop();
 }
 
 // ---------------------------------------------------------------------------
-//  What the frame asked for, done now that the frame is drawn. Every one of
-//  these reloads the project arrays, so at most one runs per frame and the
-//  selection is re-stated by name afterwards.
+//  Deleting asks first: it takes the history with it, and nothing brings that back.
 // ---------------------------------------------------------------------------
 
-static void apply(Project* project, Ui* ui, int plc_index, int group_index, TagAction* act)
+static int index_of(const Project* project, int kind, int id)
+{
+    int count = kind == ROW_PLC     ? project->plc_count
+                : kind == ROW_GROUP ? project->group_count
+                                    : project->tag_count;
+    for (int i = 0; i < count; i++)
+    {
+        int found = kind == ROW_PLC     ? project->plcs[i].id
+                    : kind == ROW_GROUP ? project->groups[i].id
+                                        : project->tags[i].id;
+        if (found == id)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static const char* name_of(const Project* project, int kind, int index)
+{
+    return kind == ROW_PLC     ? project->plcs[index].name
+           : kind == ROW_GROUP ? project->groups[index].name
+                               : project->tags[index].name;
+}
+
+static void draw_delete_popup(Project* project, Ui* ui, TagAction* act)
+{
+    if (ui->delete_ask)
+    {
+        ui->delete_ask = 0;
+        ImGui::OpenPopup("delete");
+    }
+    if (!ImGui::BeginPopup("delete"))
+    {
+        return;
+    }
+    int index = index_of(project, ui->delete_kind, ui->delete_id);
+    if (index < 0 || project->running)
+    {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    ImGui::Text("Delete %s?", name_of(project, ui->delete_kind, index));
+    ImGui::TextColored(theme_colors().dim, "%s",
+                       ui->delete_kind == ROW_TAG
+                           ? "Everything recorded for it goes too."
+                           : "Its tags and everything recorded for them go too.");
+    if (ImGui::Button("Delete"))
+    {
+        act->remove = true;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Keep it"))
+    {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// ---------------------------------------------------------------------------
+//  What the frame asked for, done now that it is drawn. At most one a frame.
+// ---------------------------------------------------------------------------
+
+static void write_tag(Project* project, Ui* ui, int tag_index)
+{
+    Value v;
+    if (plc_value_parse(project->tags[tag_index].type, ui->write_text[tag_index], &v) < 0 ||
+        engine_write_tag(project, tag_index, v) < 0)
+    {
+        ui_error(ui);
+        return;
+    }
+    ui_status(ui, "queued a write to %s", project->tags[tag_index].name);
+}
+
+static int save_change(Project* project, Ui* ui)
+{
+    int index = index_of(project, ui->edit_kind, ui->edit_id);
+    if (ui->edit_kind == ROW_PLC)
+    {
+        return project_update_plc(project, index, ui->edit_name, ui->edit_protocol,
+                                  ui->edit_address);
+    }
+    if (ui->edit_kind == ROW_GROUP)
+    {
+        return project_update_group(project, index, ui->edit_name, ui->edit_period_ms);
+    }
+    return project_update_tag(project, index, ui->edit_name, ui->edit_type);
+}
+
+// Returns the new row's id, or -1.
+static int save_new(Project* project, Ui* ui)
+{
+    if (ui->edit_kind == ROW_PLC)
+    {
+        int added = project_add_plc(project, ui->edit_name, ui->edit_protocol, ui->edit_address);
+        return added < 0 ? -1 : project->plcs[added].id;
+    }
+    int parent = index_of(project, ui->edit_kind - 1, ui->edit_parent);
+    if (ui->edit_kind == ROW_GROUP)
+    {
+        int added = project_add_group(project, parent, ui->edit_name, ui->edit_period_ms);
+        return added < 0 ? -1 : project->groups[added].id;
+    }
+    int added = project_add_tag(project, parent, ui->edit_name, ui->edit_type);
+    return added < 0 ? -1 : project->tags[added].id;
+}
+
+// A name copied from Studio or a spreadsheet can bring spaces or a tab along.
+static void trim(char* text)
+{
+    size_t length = strlen(text);
+    while (length > 0 && isspace((unsigned char)text[length - 1]))
+    {
+        text[--length] = 0;
+    }
+    size_t start = 0;
+    while (isspace((unsigned char)text[start]))
+    {
+        start++;
+    }
+    memmove(text, text + start, length - start + 1);
+}
+
+static void save(Project* project, Ui* ui)
+{
+    trim(ui->edit_name);
+    trim(ui->edit_address);
+    if (ui->edit_id != 0)
+    {
+        if (save_change(project, ui) < 0)
+        {
+            ui_error(ui);
+            ui->edit_focus = 1;
+            return;
+        }
+        ui_status(ui, "saved %s", ui->edit_name);
+        ui->edit_kind = ROW_NONE;
+        return;
+    }
+
+    int id = save_new(project, ui);
+    if (id < 0)
+    {
+        ui_error(ui);
+        ui->edit_focus = 1;
+        return;
+    }
+    ui_status(ui, "added %s", ui->edit_name);
+
+    // Straight on to what comes next: a PLC needs a group, a group needs tags, and tags come
+    // several at a time. Escape ends it.
+    if (ui->edit_kind == ROW_TAG)
+    {
+        begin_new(ui, ROW_TAG, ui->edit_parent);
+        return;
+    }
+    begin_new(ui, ui->edit_kind + 1, id);
+}
+
+static void remove_row(Project* project, Ui* ui)
+{
+    char name[MAX_NAME];
+    int index = index_of(project, ui->delete_kind, ui->delete_id);
+    snprintf(name, sizeof(name), "%s", name_of(project, ui->delete_kind, index));
+    int result = ui->delete_kind == ROW_PLC     ? project_delete_plc(project, index)
+                 : ui->delete_kind == ROW_GROUP ? project_delete_group(project, index)
+                                                : project_delete_tag(project, index);
+    if (result < 0)
+    {
+        ui_error(ui);
+        return;
+    }
+    ui->edit_kind = ROW_NONE; // it may have been inside what is gone
+    ui_status(ui, "deleted %s", name);
+}
+
+static void apply(Project* project, Ui* ui, const TagAction* act)
 {
     if (act->write_tag >= 0)
     {
-        Value v;
-        if (plc_value_parse(project->tags[act->write_tag].type, ui->write_text[act->write_tag],
-                            &v) < 0)
-        {
-            ui_error(ui);
-        }
-        else if (engine_write_tag(project, act->write_tag, v) < 0)
-        {
-            ui_error(ui);
-        }
-        else
-        {
-            ui_status(ui, "queued a write to %s", project->tags[act->write_tag].name);
-        }
+        write_tag(project, ui, act->write_tag);
+        return;
+    }
+    if (!act->save && !act->remove)
+    {
         return;
     }
 
-    // Any configuration change reindexes the tag array, and write_text is
-    // indexed by tag: without this, deleting a tag hands its half-typed write
-    // value to whichever tag slides into its slot. Clearing the lot is cheaper
-    // than tracking which box moved where, and a stale number in somebody
-    // else's write box is a real way to write the wrong value.
-    if (act->add_plc || act->add_group || act->add_tag || act->del_plc >= 0 ||
-        act->del_group >= 0 || act->del_tag >= 0)
+    // write_text is by tag index, and those are about to move: a half-typed number must not
+    // end up in another tag's box.
+    memset(ui->write_text, 0, sizeof(ui->write_text));
+    if (act->remove)
     {
-        memset(ui->write_text, 0, sizeof(ui->write_text));
-    }
-
-    if (act->add_plc)
-    {
-        if (project_add_plc(project, ui->new_plc_name, ui->new_plc_protocol, ui->new_plc_address) <
-            0)
-        {
-            ui_error(ui);
-            return;
-        }
-        select_plc(ui, ui->new_plc_name);
-        ui_status(ui, "added PLC %s", ui->new_plc_name);
-        ui->new_plc_name[0] = ui->new_plc_address[0] = 0;
+        remove_row(project, ui);
         return;
     }
-
-    if (act->add_group && plc_index >= 0)
-    {
-        char plc_name[MAX_NAME];
-        snprintf(plc_name, sizeof(plc_name), "%s", project->plcs[plc_index].name);
-
-        // The poll rate is clamped in the library, not here, so the stored
-        // number is the one that will be used (section 5.7). Saying so beats
-        // showing a group that quietly polls at a rate nobody typed.
-        int added =
-            project_add_group(project, plc_index, ui->new_group_name, ui->new_group_period_ms);
-        if (added < 0)
-        {
-            ui_error(ui);
-            return;
-        }
-        select_group(ui, plc_name, ui->new_group_name);
-        if (project->groups[added].period_ms != ui->new_group_period_ms)
-        {
-            ui_status(ui, "added group %s -- poll rate raised to %d ms", ui->new_group_name,
-                      project->groups[added].period_ms);
-        }
-        else
-        {
-            ui_status(ui, "added group %s", ui->new_group_name);
-        }
-        ui->new_group_name[0] = 0;
-        return;
-    }
-
-    if (act->add_tag && group_index >= 0)
-    {
-        if (project_add_tag(project, group_index, ui->new_tag_name, ui->new_tag_type) < 0)
-        {
-            ui_error(ui);
-            return;
-        }
-        ui_status(ui, "added tag %s", ui->new_tag_name);
-        ui->new_tag_name[0] = 0;
-        return;
-    }
-
-    if (act->del_tag >= 0)
-    {
-        char name[MAX_NAME];
-        snprintf(name, sizeof(name), "%s", project->tags[act->del_tag].name);
-        if (project_delete_tag(project, act->del_tag) < 0)
-        {
-            ui_error(ui);
-        }
-        else
-        {
-            ui_status(ui, "deleted tag %s", name);
-        }
-        return;
-    }
-
-    if (act->del_group >= 0)
-    {
-        char name[MAX_NAME];
-        snprintf(name, sizeof(name), "%s", project->groups[act->del_group].name);
-        if (project_delete_group(project, act->del_group) < 0)
-        {
-            ui_error(ui);
-        }
-        else
-        {
-            ui_status(ui, "deleted group %s and its history", name);
-        }
-        ui->sel_group[0] = 0;
-        return;
-    }
-
-    if (act->del_plc >= 0)
-    {
-        char name[MAX_NAME];
-        snprintf(name, sizeof(name), "%s", project->plcs[act->del_plc].name);
-        if (project_delete_plc(project, act->del_plc) < 0)
-        {
-            ui_error(ui);
-        }
-        else
-        {
-            ui_status(ui, "deleted PLC %s and everything under it", name);
-        }
-        select_none(ui);
-    }
+    save(project, ui);
 }
 
 // ---------------------------------------------------------------------------
 
+void ui_tags_toolbar(Project* project, Ui* ui)
+{
+    ImGui::BeginDisabled(project->running != 0);
+    if (theme_tool_button(ICON_NEW "  Add PLC", TOOL_BLUE, false,
+                          project->running ? "Stop recording first" : "Add a PLC"))
+    {
+        begin_new(ui, ROW_PLC, 0);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ui_px(FILTER_WIDTH));
+    ImGui::InputTextWithHint("##filter", "find a tag", ui->tag_filter, sizeof(ui->tag_filter));
+}
+
 void ui_tags(Project* project, Ui* ui)
 {
-    TagAction act;
-    int plc_index, group_index;
-
-    if (!project->db)
+    TagAction act = {};
+    act.write_tag = -1;
+    if (project->running)
     {
-        ImGui::TextUnformatted("No project open. File > New or File > Open.");
-        return;
+        ui->edit_kind = ROW_NONE;
     }
 
-    // One query for the whole table, every frame, deliberately (section 7.4).
+    // One query for the whole page, every frame, deliberately (section 7.4).
     if (project_last_values(project, live_values, live_have, MAX_TAGS) < 0)
     {
         memset(live_have, 0, sizeof(live_have));
         ui_error(ui);
     }
 
-    resolve(project, ui, &plc_index, &group_index);
-
-    memset(&act, 0, sizeof(act));
-    act.del_plc = act.del_group = act.del_tag = act.write_tag = -1;
-
-    ImGui::BeginChild("tree", ImVec2(ui_px(TREE_WIDTH), 0.0f), ImGuiChildFlags_Borders,
-                      ImGuiWindowFlags_HorizontalScrollbar);
-    draw_tree(project, ui, plc_index, group_index);
-    ImGui::EndChild();
-
-    ImGui::SameLine();
-
-    // Not blanket-disabled while recording: the freeze is per widget, because
-    // the tag table's write column is live exactly when the rest is not, and
-    // BeginDisabled nests one way only.
-    ImGui::BeginChild("detail", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
-    if (group_index >= 0)
+    const ImGuiTableFlags flags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
+                                  ImGuiTableFlags_PadOuterX | ImGuiTableFlags_Hideable;
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ui_px(8.0f), ui_px(1.0f)));
+    if (ImGui::BeginTable("tags", 6, flags, ImVec2(0.0f, 0.0f)))
     {
-        draw_group_detail(project, ui, group_index, &act);
-    }
-    else if (plc_index >= 0)
-    {
-        draw_plc_detail(project, ui, plc_index, &act);
-    }
-    else
-    {
-        draw_project_detail(project, ui, &act);
-    }
-    ImGui::EndChild();
+        const ImGuiTableColumnFlags fixed = ImGuiTableColumnFlags_WidthFixed;
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Type", fixed, ui_px(TYPE_WIDTH));
+        ImGui::TableSetupColumn("Value", fixed, ui_px(VALUE_WIDTH));
+        ImGui::TableSetupColumn("State", fixed, ui_px(STATE_WIDTH));
+        ImGui::TableSetupColumn(project->running ? "Write###write" : "###write", fixed,
+                                ui_px(WRITE_WIDTH));
+        ImGui::TableSetupColumn("##buttons", fixed | ImGuiTableColumnFlags_NoResize,
+                                ui_px(BUTTONS_WIDTH));
+        // Writing needs the engine and editing needs it stopped, so only one of them is there.
+        ImGui::TableSetColumnEnabled(4, project->running != 0);
+        ImGui::TableSetColumnEnabled(5, !project->running);
+        ImGui::TableHeadersRow();
 
-    apply(project, ui, plc_index, group_index, &act);
+        if (is_adding_to(ui, ROW_PLC, 0))
+        {
+            draw_edit_row(ui, &act);
+        }
+        for (int i = 0; i < project->plc_count; i++)
+        {
+            ImGui::PushID(project->plcs[i].id);
+            draw_plc_rows(project, ui, i, &act);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
+
+    // F2, as in Explorer.
+    int selected = index_of(project, ui->sel_kind, ui->sel_id);
+    if (ui->sel_kind != ROW_NONE && selected >= 0 && !project->running &&
+        ui->edit_kind == ROW_NONE && ImGui::IsKeyPressed(ImGuiKey_F2))
+    {
+        begin_edit(project, ui, ui->sel_kind, selected);
+    }
+
+    draw_delete_popup(project, ui, &act);
+    apply(project, ui, &act);
 }

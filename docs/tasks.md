@@ -96,7 +96,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
     chart series are read from SQLite every frame, deliberately, with the in-memory fallback
     written down and not taken. ImPlot is vendored as a second submodule for the charts.
     Chart series colors are a preset palette and chart resampling is a last-known-value hold
-    drawn as stairs — the two deferred items milestone 3 owed. There is **no editing API**:
+    drawn as stairs — the two deferred items milestone 3 owed. There was **no editing API** until 0.4.0:
     device, group, and tag configuration stays add-and-delete, since a tag under a new name is
     a new tag. The library calls the pages need are listed in §7.10 — chart CRUD, the bulk
     live-value read, and the resampled series — and whether chart CRUD works while recording
@@ -414,8 +414,8 @@ Still open. None of them block milestone 1:
   it on 2026-12-24; those two were not.
 - **Browse in the GUI.** Tag names have to be typed; `plc browse` lists them. Names this long make
   it worth more than it was.
-- **Studio 5000's `\Program.Tag` spelling.** Only `Program:Name.Tag` is understood, so a name copied
-  from a Studio trend fails.
+- **Pasting a list of tags.** One name at a time goes into the box; a copied column does not become
+  several tags.
 - **Charts can only be changed while stopped** (`gui-design.md` §7.5). Choosing tags or settings
   means a gap in the recording.
 - **Lane order** is the order of tag names; there is no way to change it.

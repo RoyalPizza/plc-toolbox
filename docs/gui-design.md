@@ -84,12 +84,12 @@ Redrawn 2026-12-24 at the owner's request, after Hanko and dev-standards `themes
 +--------------------------------------------------------------+
 | [icon] File View            (name in Japanese)       _  []  X |  title row
 +--------------------------------------------------------------+
-| Record | Charts Tags Health | <the Charts page's own tools>   |  toolbar
+| Record | Charts Tags Health | <the page's own tools>          |  toolbar
 +--------------------------------------------------------------+
-|   the page, as panels floating on the patterned canvas        |  canvas
+|   the page, edge to edge                                      |  page
 +--------------------------------------------------------------+
 | Recording  1 of 1 PLC connected  N values  <last message>     |
-|                                     project | PLC Toolbox 0.3 |  status bar
+|                                     project | PLC Toolbox 0.4 |  status bar
 +--------------------------------------------------------------+
 ```
 
@@ -101,7 +101,8 @@ Redrawn 2026-12-24 at the owner's request, after Hanko and dev-standards `themes
 - **Tools** are flat icons, each its own colour, filled while active, each with a tooltip.
 - **The font is Segoe UI**, not Matsuri's textbook font, which makes `1`, `l` and `I` hard to tell
   apart in tag names. The canvas pattern and the Japanese name are Matsuri's.
-- With no project open the canvas offers New and Open.
+- **The page uses all of the space** (owner, 2026-12-24): no cards, margins or pattern around it.
+  The pattern only shows with no project open, behind New and Open.
 
 **File menu:** New, Open, Close, Exit. New and Open go through the platform's native dialog
 (§7.8). All four are disabled while recording — a project cannot be swapped out from under a
@@ -109,10 +110,10 @@ running engine, and the alternative is stopping it behind the user's back.
 
 **View menu:** the three pages, and a lane for each tag.
 
-**Selection is held by name, never by index.** Array indices are a load-time artifact that
+**Selection is held by name or id, never by index.** Array indices are a load-time artifact that
 shifts on every add and delete (§5.9), and the GUI holds its selection across exactly those
-events. `Ui` stores the selected PLC, group, and chart as names and re-finds them each frame
-with `project_find_*`; a name that no longer resolves clears the selection. This is the same
+events. `Ui` stores the selected chart as a name and the selected or edited row of the tag tree
+as a database id, and re-finds them each frame; one that no longer resolves is no selection. This is the same
 rule the CLI settled on (§6.1), for the same reason, and it is the single most important
 thing to get right in the GUI's state.
 
@@ -120,49 +121,36 @@ The fields are in `ui.hpp`.
 
 One global, plain struct, no allocation. The GUI's entire state is that plus the `Project`.
 
-### 7.4 Tags page — configuration and live values in one table
+### 7.4 Tags page — one tree, edited in place
 
-Left, the tree: PLCs and their groups, always expanded, with a tag count. While recording, each
-PLC's icon says whether it is connected. Tags are not in the tree: the table beside it has them,
-with room for their names. Right, whatever is selected: a PLC's name / protocol / address, or a
-group's rate and its tag table. The tree is **navigation only** (settled while building 9b-3).
-Deleting a thing is a button on that thing's own detail pane, and adding one is a form on the
-level above it — the project pane adds a PLC, the PLC pane adds a group, the group pane adds a tag.
+Redrawn 2026-12-24 at the owner's request. One tree over the whole page: PLCs hold groups, groups
+hold tags, and each row has its own columns.
+
+| | Name | Type | Value | State | Write | buttons |
+| --- | --- | --- | --- | --- | --- | --- |
+| PLC | name | protocol | address | connected or not, while recording | | edit, delete, add group |
+| Group | name (tag count) | poll rate | | | | edit, delete, add tag |
+| Tag | name | type | last value | good, bad, not read yet | box and button | edit, delete |
+
+`Write` is there only while recording and the buttons only while stopped, so neither takes width
+from the names when it cannot be used. A name that still does not fit shows whole on hover. The
+toolbar has Add PLC and a box that filters tags by any part of their name.
+
+**Editing happens in the row.** The pencil, a double-click, F2 or the right-click menu turns the row
+into its fields; Enter or Save keeps it, Escape or Cancel does not. Adding uses the same fields in a
+new row. After a PLC comes its first group, after a group its first tag, and after a tag the next
+one, until Escape.
+
+**Editing keeps the history.** `project_update_*` changes the row under its id, so what was recorded
+and the charts it is on stay (until 0.4.0 there was only delete and add, which lost both). Changing
+a tag's type keeps its old values too; they are read as the new type.
+
+**Deleting asks first**, because the history goes with it.
 
 **Tag names are long.** A program-scope path through nested structures runs past 100 characters.
-The tables wrap them, the box to type one in takes the width that is left, and a chart lane gives
-the name the whole width.
 
-The tag table is the page's point. One row per tag, columns:
-
-| Name | Type | Value | Quality | Write | Delete |
-
-`Name` and `Type` are the stored configuration, shown but not edited here. `Value` and
-`Quality` come from the history. `Write` is a value box and a button, live only while
-recording. `Delete` is the sixth column because the tree does not carry the buttons; it is
-where anybody would look for it anyway.
-
-**There is no in-place editing.** The library's configuration API is add and delete, and the
-GUI does not extend it — same set the CLI has (§5.6, §6.2). Changing a tag means deleting it
-and adding the one you meant, which is the honest reading of what happened: a tag under a new
-name is a new tag, and the trend that was recorded belonged to the old one. No
-`project_update_*`, no rowid-preserving rename, no third state between "this tag" and "a
-different tag".
-
-The consequence to keep in view is the one above tag level. A PLC whose IP address changed,
-or a group whose poll rate wants adjusting, is the same delete-and-re-add — and that cascades
-(§5.9), taking every group, tag, and value row beneath it. Retyping a device's tag list to
-correct a typo in its address is a real cost, and it is the one case worth revisiting if it
-bites. Listed in §10; not solved now, because the machinery to solve it is exactly the
-editing API we just decided against.
-
-**Configuration is frozen while running** (§3.6). Every add and delete button sits inside
-`ImGui::BeginDisabled(project.running)`. The tree stays navigable and the values keep
-updating; nothing about the shape of the project can move while connections are open.
-
-The guard goes on each widget, **not around the pane**. The tag table's `Write` column is
-live exactly when the rest of the page is not, and `BeginDisabled` nests one way only — an
-inner `BeginDisabled(false)` cannot re-enable anything inside an outer disabled scope.
+**Configuration is frozen while running** (§3.6): adding, editing and deleting are all off while
+recording. The tree stays navigable and the values keep updating.
 
 **Live values.** One call per frame fills every tag:
 
@@ -343,7 +331,7 @@ equivalent comes with the Linux build; the call sites are two functions,
 ### 7.9 Shape of the code
 
 **Checking the look without a person:** `plcgui.exe <project> --page charts|tags|health --chart <name>
---plc <name> --group <name> --record --mouse x,y --click x,y --screenshot out.bmp --delay <ms>`.
+--record --mouse x,y --click x,y --screenshot out.bmp --delay <ms>`.
 `--click` can repeat, and takes `x,y,to_x,to_y` for a drag and a leading `r` for the right button.
 
 Under `gui/src/`. The CLI is one file because it is one dispatch table; the GUI is
@@ -351,15 +339,15 @@ three pages plus a shell, and one file per page is the split that stops it spraw
 
 | File | Contents |
 | --- | --- |
-| `main.cpp` | Win32 window, D3D11 device, the loop of §7.2, menus, toolbar, canvas, status bar, the two file dialogs, the command line. |
+| `main.cpp` | Win32 window, D3D11 device, the loop of §7.2, menus, toolbar, page, status bar, the two file dialogs, the command line. |
 | `title_bar.hpp` / `.cpp` | The title row and its window messages. |
 | `theme.hpp` / `.cpp` | Matsuri's colours and pattern from dev-standards, and the flat toolbar button. |
 | `icons.hpp` | The Font Awesome icons in use. The font is a resource in the exe. |
 | `screenshot.hpp` / `.cpp` | `--screenshot`: saves the window as a BMP, for tests and the README. |
 | `ui.hpp` | The `Ui` struct, the three page functions, and the two status-line helpers every page reports through. Nothing else. |
-| `ui_tags.cpp` | Tree, config editors, tag table, write. |
+| `ui_tags.cpp` | The Tags page and its part of the toolbar: the tree, editing, delete question, write. |
 | `ui_charts.cpp` | The Charts page and its part of the toolbar: lanes, time axis, mouse, popups. |
-| `ui_health.cpp` | Check button and the results table. |
+| `ui_health.cpp` | The results table, and its Check button in the toolbar. |
 
 Each page function is `void ui_tags(Project *p, Ui *ui)`,
 called from `draw_frame`, with no state of its own beyond `ui`.
@@ -369,8 +357,7 @@ called from `draw_frame`, with no state of its own beyond `ui`.
 All of them exist because a page could not be written over the library as it stands. That is
 §6's rule doing its job again.
 
-There is no editing API here. Device, group, and tag configuration stays add-and-delete, the
-set the library already has (§7.4).
+`project_update_plc`, `_group` and `_tag` came later, in 0.4.0 (§7.4).
 
 ```c
 // project.hpp -- one query for the whole tag table, newest row per tag (7.4). have[i] is 0
