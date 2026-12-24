@@ -15,6 +15,15 @@ enum
 
 #define CHART_BACK_MAX 16
 
+// Rows of the tag tree, each inside the one before.
+enum
+{
+    ROW_NONE,
+    ROW_PLC,
+    ROW_GROUP,
+    ROW_TAG
+};
+
 struct TimeSpan
 {
     double from, to; // unix seconds
@@ -22,12 +31,8 @@ struct TimeSpan
 
 struct Ui
 {
-    // Selection is held by name, never by index. Array indices are a load-time
-    // artifact that shifts on every add and delete (section 5.9), and the
-    // selection has to survive exactly those events, so every frame re-finds
-    // these with project_find_* and a name that no longer resolves clears
-    // itself. This is the same rule the CLI settled on.
-    char sel_plc[MAX_NAME], sel_group[MAX_NAME];
+    // Held by name or database id, never by array index: those shift on every change
+    // (section 5.9).
     char sel_chart[MAX_NAME];
 
     int tab; // which page is up
@@ -53,13 +58,17 @@ struct Ui
 
     // In-progress edit fields, flat and fixed like everything else. Adds are
     // typed here and committed by a button; nothing here is stored until it is.
-    char new_plc_name[MAX_NAME];
-    int new_plc_protocol;
-    char new_plc_address[MAX_ADDRESS];
-    char new_group_name[MAX_NAME];
-    int new_group_period_ms;
-    char new_tag_name[MAX_NAME];
-    int new_tag_type;
+    // The row of the tag tree being typed into, held by database id. edit_id 0 is a new one,
+    // under edit_parent.
+    int edit_kind, edit_id, edit_parent;
+    int edit_focus; // put the caret in its name at the next draw
+    char edit_name[MAX_NAME];
+    char edit_address[MAX_ADDRESS];
+    int edit_protocol, edit_period_ms, edit_type;
+    int sel_kind, sel_id;       // the selected row
+    int delete_kind, delete_id; // the row the delete question is about
+    int delete_ask;             // open that question at the next draw
+    char tag_filter[MAX_NAME];
 
     // One write box per row of the tag table. Sharing a single box across a
     // table of tags would be a good way to write the right value to the wrong
@@ -98,8 +107,10 @@ void ui_tags(Project* project, Ui* ui);
 void ui_charts(Project* project, Ui* ui);
 void ui_health(Project* project, Ui* ui);
 
-// The Charts page's part of the toolbar. Call before ui_charts, in the same frame.
+// Each page's own part of the toolbar. Call before the page, in the same frame.
+void ui_tags_toolbar(Project* project, Ui* ui);
 void ui_charts_toolbar(Project* project, Ui* ui);
+void ui_health_toolbar(Project* project, Ui* ui);
 
 // The project's file name without folder or extension.
 const char* ui_project_name(const Project* project);

@@ -33,7 +33,7 @@ The repo also holds:
 
 ## Status
 
-Version 0.3, a test version. The Allen-Bradley driver has connected to one real Logix processor
+Version 0.4, a test version. The Allen-Bradley driver has connected to one real Logix processor
 and read its tags; long recordings and writes have only been tried on a fake one. Writing a tag
 changes the running PLC, with no confirmation.
 
@@ -63,10 +63,10 @@ build.bat release
 `gui\bin\plcgui.exe`:
 
 1. **File > New** and choose where to save the project.
-2. On **Tags**, add a PLC. For Allen-Bradley the address is its IP, which means slot 0; add
-   `/1/<slot>` for another slot, as in `192.168.1.10/1/3`. Select it and add a group with a poll
-   rate, then select the group and add tags by name: `Speed`, `Line.Speed`, `Temps[3]`,
-   `Program:Main.Count`.
+2. On **Tags**, press **Add PLC**. For Allen-Bradley the address is its IP, which means slot 0; add
+   `/1/<slot>` for another slot, as in `192.168.1.10/1/3`. Then give it a group with a poll rate, and
+   the group its tags: `Speed`, `Line.Speed`, `Temps[3]`, or a program's tag as Studio 5000 shows it,
+   `\Main.Count` (`Program:Main.Count` works too). Double-click a row to change it.
 3. On **Charts**, press **New chart**, then **Choose tags**. Right-click the chart for its settings.
 4. Press **Record**. Tags and charts can only be changed while stopped.
 

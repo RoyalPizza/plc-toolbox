@@ -20,5 +20,7 @@
 #define ICON_HAND "\xEF\x89\x96"     // hand, U+F256
 #define ICON_SELECT "\xEF\x81\xBE"   // arrows-left-right, U+F07E
 #define ICON_BACK "\xEF\x83\xA2"     // arrow-rotate-left, U+F0E2
+#define ICON_EDIT "\xEF\x8C\x84"     // pen, U+F304
+#define ICON_DELETE "\xEF\x87\xB8"   // trash, U+F1F8
 #define ICON_TOOLBOX "\xEF\x95\x92"  // toolbox, U+F552
 #define ICON_PLC "\xEF\x8B\x9B"      // microchip, U+F2DB

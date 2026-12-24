@@ -32,11 +32,8 @@ Open, and deliberately not blocking:
 - **Writing a bit inside an integer** (§12.11). Read Modify Write is the right mechanism,
   but the tag model has no notion of a bit within a word and inventing one reaches out of
   the protocol file into `Tag` and both front ends.
-- **Re-typing a device to correct its address.** With no editing API (§7.4), changing a PLC's
-  IP or a group's poll rate is a delete and a re-add, and the delete cascades everything
-  under it. Fine for a tag, expensive for a device with fifty tags configured. Revisit only
-  if it actually bites; the fix would be the editing API this design deliberately does not
-  have.
+- ~~Re-typing a device to correct its address.~~ Solved in 0.4.0: PLCs, groups and tags are edited
+  in place (§7.4).
 - **What per-frame querying actually costs.** The GUI reads its live values and its chart
   series out of SQLite on every frame (§7.4, §7.5) rather than keeping its own copy, on the
   grounds that the stored row *is* the live value (§3.4) and one source of truth is worth
@@ -149,8 +146,8 @@ Settled at the GUI design prep (task 9):
 - **Selection is held by name** — the GUI stores selected names and re-finds indices each
   frame, since indices do not survive a configuration change (§5.9, §7.3). Same rule as the
   CLI, and the thing most likely to bite if it is got wrong.
-- **No editing API** — device, group, and tag configuration stays add-and-delete, the set the
-  library already has (§7.4). A tag under a new name is a new tag, and the trend that was
+- **No editing API** (reversed in 0.4.0, below) — device, group, and tag configuration stays
+  add-and-delete, the set the library already has (§7.4). A tag under a new name is a new tag, and the trend that was
   recorded belonged to the old one. The cost is above tag level: correcting a PLC's address
   means deleting the PLC, which cascades its groups, tags, and history. Accepted; noted in
   the open list.
@@ -334,6 +331,11 @@ Raised by the implementation and still open. None of them block milestone 2:
 
 **Settled 2026-12-24 (after the owner used 0.2.0 on a real processor):**
 
+- **Configuration is edited in place** (§7.4, 0.4.0), under the same database id, so history and
+  charts stay. This reverses the earlier add-and-delete-only decision, at the owner's request.
+- **Studio's `\Program.Tag` is accepted** and translated when the request path is built (§12.6); the
+  project keeps the name as typed.
+- **No cards, margins or background around a page** (§7.3), at the owner's request.
 - **A lane for each tag is the default chart** (§7.5), all moving through time together, with one
   time axis that stays put. One plot for everything is a button away.
 - **Chart settings are on the right-click menu**, not on the page. No side panel on Charts.

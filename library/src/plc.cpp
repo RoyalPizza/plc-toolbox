@@ -249,7 +249,7 @@ const char* plc_protocol_label(int protocol)
         case PROTO_SIM:
             return "Simulated PLC";
         case PROTO_ABCIP:
-            return "Allen-Bradley CompactLogix / ControlLogix";
+            return "Allen-Bradley";
         case PROTO_S7:
             return "Siemens S7";
     }

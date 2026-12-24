@@ -187,6 +187,9 @@ void project_close (Project *p);
 int  project_add_plc     (Project *p, const char *name, int protocol, const char *address);
 int  project_add_group   (Project *p, int plc_index, const char *name, int period_ms);
 int  project_add_tag     (Project *p, int group_index, const char *name, int type);
+int  project_update_plc  (Project *p, int plc_index, const char *name, int protocol, const char *address);
+int  project_update_group(Project *p, int group_index, const char *name, int period_ms);
+int  project_update_tag  (Project *p, int tag_index, const char *name, int type);   // ids, history and charts stay
 int  project_delete_plc  (Project *p, int plc_index);
 int  project_delete_group(Project *p, int group_index);
 int  project_delete_tag  (Project *p, int tag_index);
@@ -198,7 +201,7 @@ int  project_history   (Project *p, int tag_index, int64_t from_ms, int64_t to_m
                         int64_t *times, Value *values, int max);
 ```
 
-**Array indices do not survive a configuration change.** Every add and delete rebuilds the
+**Array indices do not survive a configuration change.** Every add, update and delete rebuilds the
 arrays, so an index held across one is meaningless. Callers re-find what they need by name
 or by id. The rowid is the thing that is stable, not the index (§5.9).
 
@@ -689,6 +692,11 @@ round trips — see §12.7.
 | `[n]`, larger | `2A 00 <UDINT>` | |
 | `[a,b]` or `[a,b,c]` | One member segment per index, in order | |
 | `Program:MainProgram` | Nothing special — a component containing a colon | `[proto §5.4]` |
+| `\MainProgram.Tag` | Sent as `Program:MainProgram`, then `Tag` | |
+
+`\Program.Tag` is how Studio 5000 shows a program's tag. It is only display: the controller knows the
+program as `Program:<name>`. The name is kept as it was typed and translated here, so names copied
+from Studio work.
 
 `Program:` needing no special case is worth noticing: it is literally a symbolic segment
 whose text contains a colon, so the generic component encoder already handles it.

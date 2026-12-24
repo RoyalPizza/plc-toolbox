@@ -34,8 +34,8 @@ int abcip_idle(Plc* plc);
 int abcip_parse_address(const char* addr, char* ip, int ip_size, unsigned char* route,
                         int route_max);
 
-// "Program:Main.Motor.Speed[3]" -> symbolic and member segments
-// [proto section 5]. Returns the path length in bytes, always even, or -1.
+// "Program:Main.Motor.Speed[3]", or Studio's "\Main.Motor.Speed[3]" -> symbolic and member
+// segments [proto section 5]. Returns the path length in bytes, always even, or -1.
 int abcip_build_tag_path(const char* name, unsigned char* out, int max);
 
 // Section 12.8: a lossless widening is fine, anything else is a mismatch.

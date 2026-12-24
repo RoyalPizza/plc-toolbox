@@ -650,7 +650,9 @@ too_long:
 //
 //  Components split on '.', each one an ANSI extended symbol segment; a [n]
 //  suffix becomes a member segment per index. "Program:MainProgram" needs no
-//  special case -- it is a component that happens to contain a colon.
+//  special case -- it is a component that happens to contain a colon. Studio
+//  5000 shows the same tag as "\MainProgram.Tag"; the controller does not know
+//  that spelling, so it goes out as "Program:MainProgram".
 // ---------------------------------------------------------------------------
 
 static int put_member(unsigned char* out, int* n, int max, unsigned index)
@@ -697,6 +699,18 @@ int abcip_build_tag_path(const char* name, unsigned char* out, int max)
         return -1;
     }
 
+    const char* prefix = ""; // goes in front of the first component
+    if (name[0] == '\\')
+    {
+        if (!strchr(name, '.'))
+        {
+            plc_set_error("bad tag name \"%s\": it names a program but no tag in it", name);
+            return -1;
+        }
+        prefix = "Program:";
+        i = 1;
+    }
+
     for (;;)
     {
         int start = i;
@@ -711,6 +725,8 @@ int abcip_build_tag_path(const char* name, unsigned char* out, int max)
             plc_set_error("bad tag name \"%s\": empty name component", name);
             return -1;
         }
+        int prefix_len = (int)strlen(prefix);
+        len += prefix_len;
         if (len > 255)
         {
             plc_set_error("bad tag name \"%s\": component is longer than 255 bytes", name);
@@ -725,7 +741,9 @@ int abcip_build_tag_path(const char* name, unsigned char* out, int max)
         }
         write_u8(out, &n, 0x91);
         write_u8(out, &n, (unsigned)len);
-        memcpy(out + n, name + start, (size_t)len);
+        memcpy(out + n, prefix, (size_t)prefix_len);
+        memcpy(out + n + prefix_len, name + start, (size_t)(len - prefix_len));
+        prefix = "";
         n += len;
         if (pad)
         {

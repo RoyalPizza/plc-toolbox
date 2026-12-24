@@ -49,8 +49,8 @@ constexpr UINT DRAG_TIMER_MS = 10;
 constexpr float FONT_SIZE = 17.0f;
 constexpr float ICON_SIZE = 15.0f;
 constexpr float ICON_WIDTH = 18.0f; // the same for every icon, so buttons line up
-constexpr float CANVAS_MARGIN = 12.0f;
-constexpr int CLICK_FRAMES = 12; // from one --click to the next
+constexpr float EDGE_MARGIN = 8.0f; // of the toolbar and the status bar
+constexpr int CLICK_FRAMES = 12;    // from one --click to the next
 constexpr int WINDOW_WIDTH = 1280;
 constexpr int WINDOW_HEIGHT = 800;
 
@@ -65,9 +65,7 @@ struct Click
 struct Options
 {
     std::string project_path;
-    std::string chart; // selected on open
-    std::string plc;   // with group, selected on the Tags page
-    std::string group;
+    std::string chart;           // selected on open
     std::string screenshot_path; // saved after delay_ms, then the program exits
     int delay_ms = 1000;
     int64_t screenshot_at_ms = 0;
@@ -119,9 +117,9 @@ void ui_reset(Ui* ui)
     // The chart editor's fields are not here: they are staged from whichever
     // chart is selected, and chart_edit_id being zero is what loads them.
     ui->chart_refit = 1;
-    ui->new_plc_protocol = PROTO_SIM;
-    ui->new_group_period_ms = 1000;
-    ui->new_tag_type = TAG_INT;
+    ui->edit_protocol = PROTO_ABCIP;
+    ui->edit_period_ms = 100;
+    ui->edit_type = TAG_BOOL;
 }
 
 void ui_status(Ui* ui, const char* fmt, ...)
@@ -531,7 +529,7 @@ static void toolbar(void)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
     float top = ImGui::GetCursorPosY();
-    ImGui::SetCursorPos(ImVec2(ui_px(CANVAS_MARGIN), top + style.ItemSpacing.y));
+    ImGui::SetCursorPos(ImVec2(ui_px(EDGE_MARGIN), top + style.ItemSpacing.y));
     record_button();
     theme_tool_gap();
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() - style.ItemSpacing.x); // page_button adds it
@@ -539,10 +537,21 @@ static void toolbar(void)
     page_button(ICON_CHART "  Charts", TOOL_MARIGOLD, TAB_CHARTS, "Live and recorded trends");
     page_button(ICON_TAGS "  Tags", TOOL_MINT, TAB_TAGS, "PLCs, tags and their values");
     page_button(ICON_HEALTH "  Health", TOOL_TEAL, TAB_HEALTH, "Check every PLC and tag");
-    if (app_ui.tab == TAB_CHARTS && app_project.db != 0)
+    if (app_project.db != 0)
     {
         theme_tool_gap();
-        ui_charts_toolbar(&app_project, &app_ui);
+        if (app_ui.tab == TAB_TAGS)
+        {
+            ui_tags_toolbar(&app_project, &app_ui);
+        }
+        else if (app_ui.tab == TAB_CHARTS)
+        {
+            ui_charts_toolbar(&app_project, &app_ui);
+        }
+        else
+        {
+            ui_health_toolbar(&app_project, &app_ui);
+        }
     }
     ImGui::SetCursorPosY(top + ImGui::GetFrameHeight() + 2.0f * style.ItemSpacing.y);
 }
@@ -563,9 +572,9 @@ static void status_bar(void)
     snprintf(name, sizeof(name), "%s%sPLC Toolbox %s",
              app_project.db != 0 ? ui_project_name(&app_project) : "",
              app_project.db != 0 ? "   |   " : "", plc_version());
-    float name_x = ImGui::GetWindowWidth() - ImGui::CalcTextSize(name).x - ui_px(CANVAS_MARGIN);
+    float name_x = ImGui::GetWindowWidth() - ImGui::CalcTextSize(name).x - ui_px(EDGE_MARGIN);
 
-    ImGui::SetCursorPosX(ui_px(CANVAS_MARGIN));
+    ImGui::SetCursorPosX(ui_px(EDGE_MARGIN));
     if (app_project.running)
     {
         int connected = engine_connected_count(&app_project);
@@ -622,17 +631,25 @@ static void welcome(void)
     ImGui::EndChild();
 }
 
-// The panels float on the canvas, so the page itself has no background.
-static void canvas(float height)
+// The page has all of the window between the toolbar and the status bar. The pattern only shows
+// when there is nothing to put on it.
+static void draw_page(float height)
 {
-    float margin = ui_px(CANVAS_MARGIN);
     ImVec2 low = ImGui::GetCursorScreenPos();
     ImVec2 high(low.x + ImGui::GetWindowWidth(), low.y + height);
-    theme_draw_canvas(ImGui::GetWindowDrawList(), low, high, ui_px(1.0f));
+    if (app_project.db == 0)
+    {
+        theme_draw_canvas(ImGui::GetWindowDrawList(), low, high, ui_px(1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    }
+    else
+    {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_ChildBg));
+    }
 
-    ImGui::SetCursorScreenPos(ImVec2(low.x + margin, low.y + margin));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::BeginChild("page", ImVec2(high.x - low.x - 2.0f * margin, height - 2.0f * margin));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f); // nothing to round against
+    ImGui::BeginChild("page", ImVec2(high.x - low.x, height));
+    ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     if (app_project.db == 0)
     {
@@ -726,7 +743,7 @@ static void draw_frame(void)
 
     float space = ui_px(5.0f);
     float status_height = ImGui::GetTextLineHeight() + 2.0f * space;
-    canvas(ImGui::GetWindowHeight() - ImGui::GetCursorPosY() - status_height);
+    draw_page(ImGui::GetWindowHeight() - ImGui::GetCursorPosY() - status_height);
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - status_height + space);
     status_bar();
     ImGui::End();
@@ -861,14 +878,6 @@ static bool read_options(void)
         {
             options.chart = value;
         }
-        else if (name == "--plc")
-        {
-            options.plc = value;
-        }
-        else if (name == "--group")
-        {
-            options.group = value;
-        }
         else if (name == "--screenshot")
         {
             options.screenshot_path = value;
@@ -920,8 +929,6 @@ static void open_from_options(void)
 
     ui_status(&app_ui, "opened %s", ui_project_name(&app_project));
     snprintf(app_ui.sel_chart, sizeof(app_ui.sel_chart), "%s", options.chart.c_str());
-    snprintf(app_ui.sel_plc, sizeof(app_ui.sel_plc), "%s", options.plc.c_str());
-    snprintf(app_ui.sel_group, sizeof(app_ui.sel_group), "%s", options.group.c_str());
     if (options.record)
     {
         start_recording();
@@ -992,7 +999,7 @@ static void start_imgui(float scale)
 
     // Plots sit straight on their panel, and may get small when there are many lanes.
     ImPlot::PushStyleColor(ImPlotCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImPlot::PushStyleColor(ImPlotCol_PlotBg, ImGui::GetStyle().Colors[ImGuiCol_WindowBg]);
+    ImPlot::PushStyleColor(ImPlotCol_PlotBg, ImGui::GetStyle().Colors[ImGuiCol_MenuBarBg]);
     ImPlot::GetStyle().PlotMinSize = ImVec2(50.0f, 20.0f);
 
     ImGui_ImplWin32_Init(app_window);

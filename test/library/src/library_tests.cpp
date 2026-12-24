@@ -80,6 +80,13 @@ static void test_addresses()
     check(abcip_build_tag_path("Speed[3]", path, 256) == 10 && memcmp(path, expected, 10) == 0,
           "an array element's path");
     check(abcip_build_tag_path("Program:Main.Run", path, 256) == 20, "a program tag's path");
+    unsigned char studio[256];
+    int length = abcip_build_tag_path("Program:Main.Line[2].Run", path, 256);
+    check(length > 0 && abcip_build_tag_path("\\Main.Line[2].Run", studio, 256) == length &&
+              memcmp(path, studio, (size_t)length) == 0,
+          "Studio's spelling of a program tag is the same path");
+    check(abcip_build_tag_path("\\Main", path, 256) < 0, "a program alone is refused");
+    check(abcip_build_tag_path("\\.Run", path, 256) < 0, "an empty program name is refused");
     check(abcip_build_tag_path("A[300]", path, 256) == 8, "a wide index");
     check(abcip_build_tag_path("A..B", path, 256) < 0, "an empty component is refused");
     check(abcip_build_tag_path("A[", path, 256) < 0, "an open bracket is refused");
@@ -223,6 +230,36 @@ static void run_engine(int ms)
     {
         engine_tick(&project);
     }
+}
+
+// Editing keeps the history and the charts.
+static void test_update()
+{
+    check(make_project(PROTO_SIM, "", 20, "Old", TAG_DINT), "make a project");
+    check(project_add_tag(&project, 0, "Zebra", TAG_DINT) == 1, "a second tag");
+    check(project_add_chart(&project, "C", 60000, 100) == 0 &&
+              project_add_chart_tag(&project, 0, 0, 0x112233) == 0,
+          "put it on a chart");
+    project_insert_value(&project, 0, BASE_MS, dint(5));
+
+    check(project_update_tag(&project, 0, "New", TAG_REAL) == 0, "rename it and change its type");
+    Value v = {};
+    check(strcmp(project.tags[0].name, "New") == 0 && project.tags[0].type == TAG_REAL, "it took");
+    check(project_value_at(&project, 0, BASE_MS, &v) == 1 && v.good && v.f == 5.0f,
+          "the old value reads as the new type");
+    check(project.chart_tag_count == 1 && project.chart_tags[0].tag_index == 0, "still charted");
+    check(project_update_tag(&project, 0, "Zebra", TAG_REAL) < 0 &&
+              strcmp(project.tags[0].name, "New") == 0,
+          "a name already in the group is refused and changes nothing");
+    check(project_update_tag(&project, 0, "", TAG_REAL) < 0, "an empty name is refused");
+
+    check(project_update_group(&project, 0, "Fast", 1) == 0 &&
+              project.groups[0].period_ms == MIN_PERIOD_MS && project.groups[0].tag_count == 2,
+          "a group's rate is clamped and it keeps its tags");
+    check(project_update_plc(&project, 0, "Press", PROTO_ABCIP, "10.1.1.5/1/3") == 0 &&
+              project.plcs[0].protocol == PROTO_ABCIP &&
+              strcmp(project.plcs[0].address, "10.1.1.5/1/3") == 0 && project.group_count == 1,
+          "a PLC's address changes and it keeps its groups");
 }
 
 static void test_name_limit()
@@ -421,6 +458,7 @@ int main(int argc, char** argv)
         test_curve();
         test_long_history();
         test_name_limit();
+        test_update();
         test_engine();
         test_gap();
     }
