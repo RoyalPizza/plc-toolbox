@@ -378,6 +378,9 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
       the old checkout, and holds nothing the root `docs/` lacks.
     - [ ] Recreate the root `plc-toolbox.10x` editor workspace, if wanted. It was lost
       before the move.
+  - [x] **13a-2. Bring in `enip-scan`.** Merged from the `controls-tools` repo with its history
+    and `enip-scan-v*` tags. The top-level `build.bat` builds it. Its tasks stay in
+    `enip-scan/TASKS.md`.
   - [ ] **13b. Design the library split.** Which files go in the communications part and
     which in the project part, and what the two are called. `overview.md` §13 records it.
     No code. **STOP for human review.**

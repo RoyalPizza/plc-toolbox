@@ -140,6 +140,7 @@ gui/
   obj/  bin/
 scada/                   SCADA HMI, its own build scripts (§13).
 enet-tool/               EtherNet/IP commissioning tool, its own build script (§13).
+enip-scan/               EtherNet/IP diagnostics scanner, its own build script (§13).
 ```
 
 Every build puts only executables in `bin/`. Everything else it makes — `.obj`, `.lib`,
@@ -186,10 +187,12 @@ submodules of our own code, one `build.bat`.
 | `gui/`       | Config, live values, writes, logging, charts.         | here                   |
 | `scada/`     | The SCADA HMI: library, editor, runtimes, cli.        | `scada-toolbox` repo   |
 | `enet-tool/` | EtherNet/IP device finder and commissioning tool.     | `plc-enet-tool` repo   |
+| `enip-scan/` | EtherNet/IP diagnostics scanner, saves CSV.           | `controls-tools` repo  |
 
 `scada/` and `enet-tool/` were copied in as they were, without their git history. They keep
 their own build scripts for now; the top-level `build.bat` calls them. Their `CLAUDE.md`
-still applies inside their folders.
+still applies inside their folders. `enip-scan/` was merged in with its git history and release
+tags, and keeps its own build script, `CLAUDE.md`, `README.md`, `TASKS.md` and version number.
 
 All documentation lives in the root `docs/`, one design doc per product. Docs we write are
 committed. Other people's documents (vendor manuals, specs, RFCs, reference source) live in
@@ -230,4 +233,4 @@ move onto the shared communications code instead of their own.
   They skip that step when `cl` is already on the path, so the top-level build only pays
   for it once.
 - `enet-tool/src/lib` has its own EtherNet/IP and CIP code beside `library/src/abcip.cpp`.
-  Two copies of one protocol until task 13 merges them.
+  Two copies of one protocol until task 13 merges them. `enip-scan/src` is a third.

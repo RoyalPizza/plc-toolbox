@@ -15,6 +15,7 @@ Three products. The library does all the real work; the other two are thin shell
 | `gui/` | Dear ImGui app for configuration, live values, and charts. |
 | `scada/` | SCADA HMI: library, editor, runtimes, CLI. |
 | `enet-tool/` | Finds and commissions EtherNet/IP devices. |
+| [`enip-scan/`](enip-scan/README.md) | EtherNet/IP diagnostics: port error counters, ring state, connection counters, POINT I/O rack modules. Saves CSV. |
 
 ## Requirements
 
@@ -33,7 +34,7 @@ cd plc-toolbox
 git submodule update --init --recursive
 ```
 
-The submodule step is not optional — the GUI, SCADA and enet-tool will not build without
+The submodule step is not optional — the GUI, SCADA, enet-tool and enip-scan will not build without
 Dear ImGui, ImPlot and tomlc17.
 
 The vendor manuals and specs the docs refer to are not in git. To fetch them into
@@ -57,9 +58,10 @@ cli\bin\plc.exe
 gui\bin\plcgui.exe
 scada\<project>\bin\      SCADA HMI executables
 enet-tool\bin\            EtherNet/IP commissioning tool (always debug and release)
+enip-scan\bin\enip-scan.exe
 ```
 
-`scada\` and `enet-tool\` were their own repos and keep their own `README` and build
+`scada\`, `enet-tool\` and `enip-scan\` were their own repos and keep their own `README` and build
 scripts; see `docs/overview.md` §13.
 
 Each product also builds on its own, from any working directory:
@@ -84,6 +86,7 @@ would cost more than it saves, and a clean build is a few seconds.
 | Dear ImGui | Git submodule at `gui/third-party/imgui`, `master` branch — **not** the docking branch. Compiled straight into the GUI executable. |
 | ImPlot | Git submodule at `gui/third-party/implot`. Charts only. Compiled the same way. |
 | Dear ImGui (enet-tool) | Git submodule at `enet-tool/third-party/imgui`, `master` branch. |
+| Dear ImGui (enip-scan) | Git submodule at `enip-scan/third-party/imgui`, v1.93.1. |
 | Dear ImGui (scada) | Git submodule at `scada/hmi-editor/third-party/imgui`, **docking** branch. |
 | tomlc17 | Git submodule at `scada/hmi-library/third-party/tomlc17`. Project files for the SCADA HMI. |
 

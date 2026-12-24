@@ -14,3 +14,6 @@
 	path = scada/hmi-editor/third-party/imgui
 	url = https://github.com/ocornut/imgui.git
 	branch = docking
+[submodule "enip-scan/third-party/imgui"]
+	path = enip-scan/third-party/imgui
+	url = https://github.com/ocornut/imgui.git

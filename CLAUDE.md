@@ -90,6 +90,7 @@ gui/                     Dear ImGui executable.
   third-party/implot/    ImPlot submodule, charts only. Compiled like ImGui.
 scada/                   SCADA HMI. Own build scripts (build_config.bat, not setup_msvc).
 enet-tool/               EtherNet/IP commissioning tool. Own build script and CLAUDE.md.
+enip-scan/               EtherNet/IP diagnostics scanner. Own build script and CLAUDE.md.
 test/                    Test tools, one folder each, each with its own build.bat.
   abprobe/               Read-only probe of a real AB processor (task 10d).
   enetprobe/             Read-only probe of EtherNet/IP discovery, on enet-tool's library.
@@ -97,7 +98,8 @@ test/                    Test tools, one folder each, each with its own build.ba
 
 This is the one repo for every PLC app (`docs/overview.md` §13). `scada/` and `enet-tool/`
 were copied in from their own repos. Work inside `enet-tool/` also follows
-`enet-tool/CLAUDE.md`. Their design docs are `docs/scada-design.md` and
+`enet-tool/CLAUDE.md`. `enip-scan/` was merged in from `controls-tools` with its history;
+work inside it follows `enip-scan/CLAUDE.md`, which wins over this file there. The `scada/` and `enet-tool/` design docs are `docs/scada-design.md` and
 `docs/enet-tool-design.md`.
 
 Build output: `bin/` holds executables only. Everything else a build makes — `.obj`,

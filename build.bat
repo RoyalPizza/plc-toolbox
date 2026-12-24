@@ -1,6 +1,6 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem  Builds everything, in order: library, cli, gui, scada, enet-tool.
+rem  Builds everything, in order: library, cli, gui, scada, enet-tool, enip-scan.
 rem  Usage:  build.bat [debug|release]
 rem ---------------------------------------------------------------------------
 setlocal
@@ -28,12 +28,16 @@ if errorlevel 1 goto :failed
 call "%~dp0enet-tool\build.bat"
 if errorlevel 1 goto :failed
 
+call "%~dp0enip-scan\build.bat" %1
+if errorlevel 1 goto :failed
+
 echo.
 echo [build] everything built.
 echo [build]   cli\bin\plc.exe
 echo [build]   gui\bin\plcgui.exe
 echo [build]   scada\*\bin\
 echo [build]   enet-tool\bin\
+echo [build]   enip-scan\bin\enip-scan.exe
 exit /b 0
 
 :failed

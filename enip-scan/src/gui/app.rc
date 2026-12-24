@@ -1,0 +1,41 @@
+// Resources for enip-scan.exe: the icon, version info and manifest. build.bat runs rc.exe from
+// the tool's folder with /I src, so file paths here are relative to that folder.
+
+#include <windows.h>
+
+#include "version.hpp"
+
+// The logo. Explorer and the taskbar show it; the window loads it too (gui_main.cpp).
+1 ICON "assets\\enip-scan.ico"
+
+// Per-monitor DPI, no admin, modern common controls (app.manifest).
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "src\\gui\\app.manifest"
+
+// File properties > Details.
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, 0
+PRODUCTVERSION VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", APP_COMPANY_TEXT
+            VALUE "FileDescription", "enip-scan: EtherNet/IP device diagnostics"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "InternalName", APP_NAME_TEXT
+            VALUE "OriginalFilename", "enip-scan.exe"
+            VALUE "ProductName", APP_NAME_TEXT
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

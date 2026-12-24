@@ -30,6 +30,9 @@ docs/downloaded/
 *-shm
 *-journal
 
+# Python bytecode, from the test tools.
+__pycache__/
+
 # IDE and editor state.
 .vs/
 .vscode/
