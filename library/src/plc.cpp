@@ -24,7 +24,7 @@ static const char* PROTOCOL_NAMES[PROTO_COUNT] = { "sim", "abcip", "s7" };
 //  threaded. See docs/library-design.md section 5.2.
 // ---------------------------------------------------------------------------
 
-static char last_error[512] = "no error";
+static char last_error[MAX_NAME + 512] = "no error";
 
 const char* plc_last_error(void)
 {

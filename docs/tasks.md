@@ -318,7 +318,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
   - [ ] **10d. Hardware pass with `abprobe`.** A read-only probe, `test/abprobe/` (`abprobe.exe`), run once
     against a real processor: a 1756-L8x GuardLogix in slot 0. Configured by
     `abprobe.ini` beside the exe; writes `abprobe-<date>-<time>.log` beside it, with every step,
-    every value, and a hex dump of every packet. Covers the �12.13 hardware list: ListIdentity,
+    every value, and a hex dump of every packet. Covers the §12.13 hardware list: ListIdentity,
     connect and the Forward Open fallback, the processor's identity, a raw unfiltered symbol
     listing (controller and every program) against the library's browse, the ini's tags read raw
     and through the library, every browsed tag through the batched read, deliberate failures
@@ -412,7 +412,13 @@ Still open. None of them block milestone 1:
   human, 2026-10-19.
 - **dev-standards in `scada/` and `enet-tool/`.** The library, CLI, GUI and tests were moved to
   it on 2026-12-24; those two were not.
-- **Browse in the GUI.** Tag names have to be typed; `plc browse` lists them.
+- **Browse in the GUI.** Tag names have to be typed; `plc browse` lists them. Names this long make
+  it worth more than it was.
+- **Studio 5000's `\Program.Tag` spelling.** Only `Program:Name.Tag` is understood, so a name copied
+  from a Studio trend fails.
+- **Charts can only be changed while stopped** (`gui-design.md` §7.5). Choosing tags or settings
+  means a gap in the recording.
+- **Lane order** is the order of tag names; there is no way to change it.
 - **The health check blocks the window** while it runs, up to a few seconds per dead device.
 
 Closed at task 10b (`library-design.md` §12, recorded in §10):

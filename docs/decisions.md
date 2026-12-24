@@ -281,7 +281,7 @@ Settled at design review (task 6):
 - **Deleting a tag** — cascades, taking its history with it (§5.9).
 - **Creating over an existing file** — the CLI overwrites; the GUI's native dialog prompts
   (§3.4, §5.6).
-- **`MAX_NAME`** — 128, for Allen-Bradley symbolic paths (§5.3).
+- **`MAX_NAME`** — 512 (128 before 0.3.0, which cut long names), for Allen-Bradley symbolic paths (§5.3).
 - **Clocks** — monotonic for scheduling, wall clock for row timestamps (§5.7).
 - **Schema version / oversized files** — refuse both, loudly (§5.9).
 
@@ -331,3 +331,16 @@ Raised by the implementation and still open. None of them block milestone 2:
   or a second PC, until its old connection timed out.
 - **The code was moved to dev-standards**; the differences left are listed in `CLAUDE.md`.
 - **Numbers are drawn as lines from poll to poll**, bools as steps (§7.5). Owner's request.
+
+**Settled 2026-12-24 (after the owner used 0.2.0 on a real processor):**
+
+- **A lane for each tag is the default chart** (§7.5), all moving through time together, with one
+  time axis that stays put. One plot for everything is a button away.
+- **Chart settings are on the right-click menu**, not on the page. No side panel on Charts.
+- **The window follows Hanko and Matsuri** (§7.3): own title row, one flat toolbar, Record first,
+  project and app name in the status bar, no folder path on screen.
+- **Segoe UI instead of Matsuri's textbook font**: tag names need `1`, `l` and `I` to differ.
+- **Tags are not in the tree** (§7.4); the table shows them with their whole names.
+- **`MAX_CHART_TAGS` is 512**, was 64: every tag there can be, on a chart.
+- **A name that is too long is refused**, never cut (§5.3). One too long for its connection makes
+  that tag bad and leaves the others alone.

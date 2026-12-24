@@ -91,6 +91,21 @@ static void copy_text(char* dst, int size, const unsigned char* src)
     dst[size - 1] = 0;
 }
 
+static bool name_is_ok(const char* what, const char* name)
+{
+    if (!name || !name[0])
+    {
+        plc_set_error("a %s needs a name", what);
+        return false;
+    }
+    if (strlen(name) >= MAX_NAME)
+    {
+        plc_set_error("a %s name can be at most %d characters", what, MAX_NAME - 1);
+        return false;
+    }
+    return true;
+}
+
 static int plc_index_of_id(Project* project, int id)
 {
     for (int i = 0; i < project->plc_count; i++)
@@ -598,9 +613,8 @@ int project_add_plc(Project* project, const char* name, int protocol, const char
     {
         return -1;
     }
-    if (!name || !name[0])
+    if (!name_is_ok("plc", name))
     {
-        plc_set_error("a plc needs a name");
         return -1;
     }
     if (protocol < 0 || protocol >= PROTO_COUNT)
@@ -656,9 +670,8 @@ int project_add_group(Project* project, int plc_index, const char* name, int per
         plc_set_error("there is no plc at index %d", plc_index);
         return -1;
     }
-    if (!name || !name[0])
+    if (!name_is_ok("group", name))
     {
-        plc_set_error("a group needs a name");
         return -1;
     }
 
@@ -716,9 +729,8 @@ int project_add_tag(Project* project, int group_index, const char* name, int typ
         plc_set_error("there is no group at index %d", group_index);
         return -1;
     }
-    if (!name || !name[0])
+    if (!name_is_ok("tag", name))
     {
-        plc_set_error("a tag needs a name");
         return -1;
     }
     if (type < 0 || type >= TAG_TYPE_COUNT)
@@ -898,9 +910,8 @@ int project_add_chart(Project* project, const char* name, int window_ms, int int
     {
         return -1;
     }
-    if (!name || !name[0])
+    if (!name_is_ok("chart", name))
     {
-        plc_set_error("a chart needs a name");
         return -1;
     }
     clamp_chart(name, &window_ms, &interval_ms);
@@ -958,9 +969,8 @@ int project_update_chart(Project* project, int chart_index, const char* name, in
         plc_set_error("there is no chart at index %d", chart_index);
         return -1;
     }
-    if (!name || !name[0])
+    if (!name_is_ok("chart", name))
     {
-        plc_set_error("a chart needs a name");
         return -1;
     }
     clamp_chart(name, &window_ms, &interval_ms);

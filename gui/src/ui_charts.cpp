@@ -1,12 +1,11 @@
-// The Charts page: one toolbar, the names of the series, and the plot in all the
-// room that is left. Choosing tags and settings are popups. See
-// docs/gui-design.md section 7.5.
+// The Charts page. Each tag has a lane of its own, or they all share one plot; either way
+// every plot shows the same stretch of time and moves together. Choosing tags and settings
+// are popups. See docs/gui-design.md section 7.5.
 //
-// A chart, unlike a device, is edited in place -- turning its knobs cascades
-// nothing -- so the settings stage their fields and Save writes them. Chart CRUD
-// is stopped-only, like every other configuration change; the plot draws either
-// way, which is the point of it.
+// Chart CRUD is stopped-only, like every other configuration change; the plots draw either
+// way, which is the point of them.
 
+#include "icons.hpp"
 #include "plc.hpp"
 #include "project.hpp"
 #include "theme.hpp"
@@ -15,15 +14,27 @@
 #include "imgui.h"
 #include "implot.h"
 
+#include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 
-#define CHART_COMBO_WIDTH 220.0f
+#define CHART_COMBO_WIDTH 180.0f
 #define FIELD_WIDTH 160.0f
 #define TAG_LIST_ROWS 14
 #define MAX_WINDOW_SECONDS (7 * 24 * 3600)
 #define CURSOR_VALUE_WIDTH 90.0f
+#define LEGEND_MAX_SHARE 0.35f // of the page
+
+#define LANE_PADDING 10.0f
+#define NUMBER_LANE_SHARE 2.2f // an on/off lane is 1
+#define MIN_LANE_HEIGHT 28.0f  // of an on/off lane
+#define MAX_BOOL_HEIGHT 70.0f
+#define TIME_AXIS_EXTRA 18.0f
+#define SCROLL_STEP 60.0f
+#define MIN_VIEW_SECONDS 0.02
+#define MAX_VIEW_SECONDS (366.0 * 24 * 3600)
 
 // What a brand new chart opens at. The interval is the finest detail drawn, so it is kept near
 // the poll rates people use: a slower one hides changes that were recorded.
@@ -46,6 +57,16 @@ struct ChartAction
     int del_series;   // tag index, -1 for nothing
     int color_series; // tag index, -1 for nothing
     unsigned int color;
+};
+
+static ChartAction action;
+
+// Where the mouse is on whichever plot it is over, and where the plots are.
+struct PlotMouse
+{
+    bool hovered;
+    double time; // unix seconds
+    float plot_x, plot_width;
 };
 
 // ---------------------------------------------------------------------------
@@ -91,6 +112,26 @@ static void tag_label(const Project* project, int tag_index, char* buf, int size
 static bool series_is_hidden(const Project* project, const Ui* ui, int tag_index)
 {
     return ui->hidden_tag_id[tag_index] == project->tags[tag_index].id;
+}
+
+// Popups all open from ui_charts, whatever asked for them, so they share one ID scope.
+static void open_popup(Ui* ui, const char* name, ImVec2 at)
+{
+    ui->chart_popup = name;
+    ui->chart_popup_x = at.x;
+    ui->chart_popup_y = at.y;
+}
+
+// Held by name, re-found every frame. The first chart stands in for none.
+static int current_chart(Project* project, Ui* ui)
+{
+    int chart_index = ui->sel_chart[0] ? project_find_chart(project, ui->sel_chart) : -1;
+    if (chart_index < 0 && project->chart_count > 0)
+    {
+        chart_index = 0;
+        snprintf(ui->sel_chart, sizeof(ui->sel_chart), "%s", project->charts[0].name);
+    }
+    return chart_index;
 }
 
 // ---------------------------------------------------------------------------
@@ -139,7 +180,19 @@ static void draw_tags_popup(Project* project, int chart_index, ChartAction* act)
     bool scrolls = project->tag_count > TAG_LIST_ROWS;
     if (scrolls)
     {
-        ImGui::BeginChild("list", ImVec2(ui_px(560.0f), row * TAG_LIST_ROWS));
+        float widest = 0.0f;
+        for (int i = 0; i < project->tag_count; i++)
+        {
+            tag_label(project, i, label, sizeof(label));
+            float width = ImGui::CalcTextSize(label).x;
+            widest = width > widest ? width : widest;
+        }
+        const ImGuiStyle& style = ImGui::GetStyle();
+        float list_width = widest + 2.0f * (row + style.ItemSpacing.x) + style.ScrollbarSize;
+        float most = ImGui::GetMainViewport()->WorkSize.x * 0.8f;
+        ImGui::BeginChild("list",
+                          ImVec2(list_width < most ? list_width : most, row * TAG_LIST_ROWS),
+                          ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     }
     for (int i = 0; i < project->tag_count; i++)
     {
@@ -235,92 +288,215 @@ static void draw_settings_popup(Project* project, Ui* ui, int chart_index, Chart
     ImGui::EndPopup();
 }
 
-// ---------------------------------------------------------------------------
-//  The toolbar: which chart, what is on it, and moving through time.
-// ---------------------------------------------------------------------------
-
-// A button that opens a popup, greyed out while recording (stopped only, 7.5).
-static void popup_button(const Project* project, const char* text, const char* popup)
+// Right-clicking a plot. The settings live here, so they take no room on the page.
+static void draw_menu_popup(Project* project, Ui* ui)
 {
-    ImGui::SameLine();
-    ImGui::BeginDisabled(project->running != 0);
-    if (ImGui::Button(text))
+    if (!ImGui::BeginPopup("chartmenu"))
     {
-        ImGui::OpenPopup(popup);
+        return;
     }
-    ImGui::EndDisabled();
-    if (project->running && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    bool stopped = project->running == 0;
+    const char* note = stopped ? nullptr : "stop recording first";
+    const char* next = nullptr;
+    if (ImGui::MenuItem("Chart settings...", note, false, stopped))
     {
-        ImGui::SetTooltip("Stop recording to change this");
+        next = "chartsettings";
     }
-
-    // The popup is drawn next; open it under its button, not over it.
-    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y));
+    if (ImGui::MenuItem("Choose tags...", note, false, stopped))
+    {
+        next = "charttags";
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("A lane for each tag", nullptr, ui->chart_together == 0))
+    {
+        ui->chart_together = !ui->chart_together;
+    }
+    if (next != nullptr)
+    {
+        ImVec2 at = ImGui::GetWindowPos();
+        open_popup(ui, next, at);
+    }
+    ImGui::EndPopup();
 }
 
-static void draw_toolbar(Project* project, Ui* ui, int chart_index, ChartAction* act)
+// ---------------------------------------------------------------------------
+//  Moving through time. Every plot shows the same span, chart_from to chart_to.
+// ---------------------------------------------------------------------------
+
+static void remember_view(Ui* ui)
+{
+    if (ui->chart_back_count == CHART_BACK_MAX)
+    {
+        memmove(ui->chart_back, ui->chart_back + 1,
+                sizeof(ui->chart_back[0]) * (CHART_BACK_MAX - 1));
+        ui->chart_back_count--;
+    }
+    ui->chart_back[ui->chart_back_count].from = ui->chart_from;
+    ui->chart_back[ui->chart_back_count].to = ui->chart_to;
+    ui->chart_back_count++;
+}
+
+// About the middle. Live, the right edge goes back to now by itself.
+static void zoom(Ui* ui, double factor)
+{
+    double middle = (ui->chart_from + ui->chart_to) / 2.0;
+    double half = (ui->chart_to - ui->chart_from) / 2.0 * factor;
+    if (half * 2.0 < MIN_VIEW_SECONDS || half * 2.0 > MAX_VIEW_SECONDS)
+    {
+        return;
+    }
+    remember_view(ui);
+    ui->chart_from = middle - half;
+    ui->chart_to = middle + half;
+}
+
+// Live, the view slides with the clock and keeps whatever width it was zoomed to. Paused or
+// stopped it holds still.
+static void follow_time(Project* project, Ui* ui, const Chart* c, int64_t newest_ms)
+{
+    if (ui->chart_view_id != c->id)
+    {
+        ui->chart_view_id = c->id;
+        ui->chart_refit = 1;
+        ui->chart_back_count = 0;
+    }
+    bool live = project->running && !ui->chart_paused;
+    double newest = (double)newest_ms / 1000.0;
+    if (ui->chart_refit)
+    {
+        ui->chart_from = newest - (double)c->window_ms / 1000.0;
+        ui->chart_to = newest;
+        ui->chart_refit = 0;
+    }
+    else if (live)
+    {
+        ui->chart_from = newest - (ui->chart_to - ui->chart_from);
+        ui->chart_to = newest;
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  This page's part of the toolbar.
+// ---------------------------------------------------------------------------
+
+static void draw_chart_combo(Project* project, Ui* ui, int chart_index)
 {
     ImGui::SetNextItemWidth(ui_px(CHART_COMBO_WIDTH));
-    if (ImGui::BeginCombo("##chart",
-                          chart_index < 0 ? "no chart" : project->charts[chart_index].name))
-    {
-        for (int i = 0; i < project->chart_count; i++)
-        {
-            ImGui::PushID(i);
-            if (ImGui::Selectable(project->charts[i].name, i == chart_index))
-            {
-                snprintf(ui->sel_chart, sizeof(ui->sel_chart), "%s", project->charts[i].name);
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
-    }
-
-    popup_button(project, "New chart", "newchart");
-    draw_new_popup(ui, act);
-    if (chart_index < 0)
+    bool open = ImGui::BeginCombo("##chart", chart_index < 0 ? "no chart"
+                                                             : project->charts[chart_index].name);
+    ImVec2 below(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y);
+    if (!open)
     {
         return;
     }
-    popup_button(project, "Choose tags", "charttags");
-    draw_tags_popup(project, chart_index, act);
-    popup_button(project, "Settings", "chartsettings");
-    draw_settings_popup(project, ui, chart_index, act);
-
-    ImGui::SameLine(0.0f, ui_px(24.0f));
-    if (project->running)
+    for (int i = 0; i < project->chart_count; i++)
     {
-        if (ImGui::Button(ui->chart_paused ? "Resume" : "Pause"))
+        ImGui::PushID(i);
+        if (ImGui::Selectable(project->charts[i].name, i == chart_index))
         {
-            ui->chart_paused = !ui->chart_paused;
+            snprintf(ui->sel_chart, sizeof(ui->sel_chart), "%s", project->charts[i].name);
         }
-        ImGui::SameLine();
+        ImGui::PopID();
     }
-    if (project->running && !ui->chart_paused)
+    ImGui::Separator();
+    ImGui::BeginDisabled(project->running != 0);
+    if (ImGui::Selectable(ICON_NEW "  New chart..."))
     {
-        ImGui::TextColored(theme_colors().dim, "live");
-        return;
+        open_popup(ui, "newchart", below);
     }
-    if (ImGui::Button("Go to newest"))
-    {
-        ui->chart_refit = 1;
-    }
-    ImGui::SameLine();
-    ImGui::TextColored(theme_colors().dim, "drag to move, scroll to zoom");
+    ImGui::EndDisabled();
+    ImGui::EndCombo();
 }
 
-// The names of the series, wrapped over as many lines as they need. Ours rather
-// than ImPlot's, which sits on top of the data. Clicking one hides its line.
-static void draw_legend(Project* project, Ui* ui, int chart_index)
+void ui_charts_toolbar(Project* project, Ui* ui)
 {
-    const Chart* c = &project->charts[chart_index];
-    char label[MAX_NAME * 2 + 8];
-    if (c->series_count == 0)
+    int chart_index = current_chart(project, ui);
+    draw_chart_combo(project, ui, chart_index);
+
+    ImGui::BeginDisabled(chart_index < 0);
+    ImGui::SameLine();
+    ImVec2 below = ImGui::GetCursorScreenPos();
+    below.y += ImGui::GetFrameHeight();
+    ImGui::BeginDisabled(project->running != 0);
+    if (theme_tool_button(ICON_CHOOSE, TOOL_LEMON, false,
+                          project->running ? "Choose tags (stop recording first)"
+                                           : "Choose the tags on this chart"))
     {
-        ImGui::TextColored(theme_colors().dim, "No tags on this chart yet. Press Choose tags.");
-        return;
+        open_popup(ui, "charttags", below);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (theme_tool_button(ICON_LANES, TOOL_LAVENDER, ui->chart_together == 0,
+                          "A lane for each tag, or all of them on one scale"))
+    {
+        ui->chart_together = !ui->chart_together;
     }
 
+    theme_tool_gap();
+    if (theme_tool_button(ICON_HAND, TOOL_MARIGOLD, ui->chart_select == 0, "Drag to move"))
+    {
+        ui->chart_select = 0;
+    }
+    ImGui::SameLine();
+    if (theme_tool_button(ICON_SELECT, TOOL_TEAL, ui->chart_select != 0,
+                          "Drag over a stretch of time to zoom into it"))
+    {
+        ui->chart_select = 1;
+    }
+
+    theme_tool_gap();
+    if (theme_tool_button(ICON_ZOOM_OUT, TOOL_BLUE, false, "Zoom out (or the mouse wheel)"))
+    {
+        zoom(ui, 2.0);
+    }
+    ImGui::SameLine();
+    if (theme_tool_button(ICON_ZOOM_IN, TOOL_BLUE, false, "Zoom in (or the mouse wheel)"))
+    {
+        zoom(ui, 0.5);
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(ui->chart_back_count == 0);
+    if (theme_tool_button(ICON_BACK, TOOL_BLUE, false, "Back to the view before"))
+    {
+        ui->chart_back_count--;
+        ui->chart_from = ui->chart_back[ui->chart_back_count].from;
+        ui->chart_to = ui->chart_back[ui->chart_back_count].to;
+    }
+    ImGui::EndDisabled();
+
+    theme_tool_gap();
+    ImGui::BeginDisabled(!project->running);
+    if (theme_tool_button(ui->chart_paused ? ICON_PLAY : ICON_PAUSE, TOOL_MINT,
+                          project->running && ui->chart_paused,
+                          ui->chart_paused ? "Follow the newest values again"
+                                           : "Hold the chart still; recording carries on"))
+    {
+        ui->chart_paused = !ui->chart_paused;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (theme_tool_button(ICON_NEWEST, TOOL_MINT, false, "Go to the newest values"))
+    {
+        ui->chart_refit = 1;
+        ui->chart_paused = 0;
+    }
+    ImGui::EndDisabled();
+}
+
+// ---------------------------------------------------------------------------
+//  The names. In lanes each one heads its own lane; together they are a legend.
+// ---------------------------------------------------------------------------
+
+static void draw_swatch(ImVec2 at, float size, ImU32 color)
+{
+    ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + size, at.y + size), color,
+                                              ui_px(3.0f));
+}
+
+// Wrapped over as many lines as they need. Clicking one hides its line.
+static void draw_legend(Project* project, Ui* ui, const Chart* c)
+{
+    char label[MAX_NAME * 2 + 8];
     float swatch = ImGui::GetTextLineHeight();
     float gap = ImGui::GetStyle().ItemInnerSpacing.x;
     float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
@@ -343,9 +519,7 @@ static void draw_legend(Project* project, Ui* ui, int chart_index)
         }
         ImGui::SetItemTooltip(hidden ? "Click to show" : "Click to hide");
         ImU32 dim = ImGui::GetColorU32(theme_colors().dim);
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            at, ImVec2(at.x + swatch, at.y + swatch),
-            hidden ? dim : ImGui::GetColorU32(rgb_to_vec4(ct->color)), ui_px(3.0f));
+        draw_swatch(at, swatch, hidden ? dim : ImGui::GetColorU32(rgb_to_vec4(ct->color)));
         ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + swatch + gap, at.y),
                                             hidden ? dim : ImGui::GetColorU32(ImGuiCol_Text),
                                             label);
@@ -353,88 +527,190 @@ static void draw_legend(Project* project, Ui* ui, int chart_index)
     }
 }
 
-// ---------------------------------------------------------------------------
-//  The plot. Re-queried every frame, on purpose, the same as the tag table.
-// ---------------------------------------------------------------------------
-
-// A line under the mouse, and what every series was at that moment. The values
-// are the recorded ones, not read off the drawn line.
-static void draw_cursor(Project* project, const Ui* ui, const Chart* c, int64_t newest_ms)
+// What a series was at a moment, as recorded: not read off the drawn line.
+static void value_text(Project* project, int tag_index, int64_t at_ms, int64_t newest_ms,
+                       char* text, int size)
 {
-    double at_seconds = ImPlot::GetPlotMousePos().x;
-    int64_t at_ms = (int64_t)(at_seconds * 1000.0);
+    Value v = {};
+    if (at_ms <= newest_ms && project_value_at(project, tag_index, at_ms, &v) > 0 && v.good)
+    {
+        plc_value_text(v, text, size);
+        return;
+    }
+    snprintf(text, (size_t)size, "no data");
+}
 
-    ImPlotRect view = ImPlot::GetPlotLimits();
-    ImPlot::PushPlotClipRect();
-    ImPlot::GetPlotDrawList()->AddLine(ImPlot::PlotToPixels(at_seconds, view.Y.Min),
-                                       ImPlot::PlotToPixels(at_seconds, view.Y.Max),
-                                       ImGui::GetColorU32(ImGuiCol_TextDisabled));
-    ImPlot::PopPlotClipRect();
+// Swatch and name on the left, the value on the right: the newest, or the one under the mouse.
+static void draw_lane_header(Project* project, const Ui* ui, const ChartTag* ct, int64_t newest_ms)
+{
+    char label[MAX_NAME * 2 + 8];
+    char text[64];
+    tag_label(project, ct->tag_index, label, sizeof(label));
+    value_text(project, ct->tag_index, ui->chart_cursor_ms ? ui->chart_cursor_ms : newest_ms,
+               newest_ms, text, sizeof(text));
 
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    float line = ImGui::GetTextLineHeight();
+    float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    float right = at.x + ImGui::GetContentRegionAvail().x - ui_px(LANE_PADDING);
+    float value_x = right - ImGui::CalcTextSize(text).x;
+    ImU32 color = ImGui::GetColorU32(rgb_to_vec4(ct->color));
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+
+    at.x += ui_px(LANE_PADDING);
+    draw_swatch(at, line, color);
+    float name_x = at.x + line + gap;
+    ImVec4 room(name_x, at.y, value_x - 2.0f * gap, at.y + line + 2.0f);
+    draw->AddText(nullptr, 0.0f, ImVec2(name_x, at.y), ImGui::GetColorU32(ImGuiCol_Text), label,
+                  nullptr, 0.0f, &room);
+    draw->AddText(ImVec2(value_x, at.y), color, text);
+
+    ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, line));
+    if (name_x + ImGui::CalcTextSize(label).x > room.z)
+    {
+        ImGui::SetItemTooltip("%s", label); // the name did not fit
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  The plots. Re-queried every frame, on purpose, the same as the tag table.
+// ---------------------------------------------------------------------------
+
+static void clock_text(int64_t at_ms, char* text, int size)
+{
+    time_t seconds = (time_t)(at_ms / 1000);
+    struct tm local = {};
+    localtime_s(&local, &seconds);
+    snprintf(text, (size_t)size, "%02d:%02d:%02d.%03d", local.tm_hour, local.tm_min, local.tm_sec,
+             (int)(at_ms % 1000));
+}
+
+// Next to the mouse: the time, how long a stretch is selected, and with one plot for all of
+// them, every value.
+static void draw_cursor_tooltip(Project* project, const Ui* ui, const Chart* c, int64_t at_ms,
+                                int64_t newest_ms)
+{
+    char text[64];
     if (!ImGui::BeginTooltip())
     {
         return;
     }
-    time_t seconds = (time_t)(at_ms / 1000);
-    struct tm local = {};
-    localtime_s(&local, &seconds);
-    ImGui::Text("%02d:%02d:%02d.%03d", local.tm_hour, local.tm_min, local.tm_sec,
-                (int)(at_ms % 1000));
-    ImGui::Separator();
-
-    for (int s = 0; s < c->series_count; s++)
+    clock_text(at_ms, text, sizeof(text));
+    ImGui::TextUnformatted(text);
+    if (ui->chart_selecting)
     {
-        const ChartTag* ct = &project->chart_tags[c->first_series + s];
-        if (series_is_hidden(project, ui, ct->tag_index))
+        ImGui::Text("%.3f s selected", fabs(ui->chart_select_to - ui->chart_select_from));
+    }
+    if (ui->chart_together)
+    {
+        ImGui::Separator();
+        for (int s = 0; s < c->series_count; s++)
         {
-            continue;
+            const ChartTag* ct = &project->chart_tags[c->first_series + s];
+            if (series_is_hidden(project, ui, ct->tag_index))
+            {
+                continue;
+            }
+            char label[MAX_NAME * 2 + 8];
+            value_text(project, ct->tag_index, at_ms, newest_ms, text, sizeof(text));
+            ImGui::TextColored(rgb_to_vec4(ct->color), "%s", text);
+            ImGui::SameLine(ui_px(CURSOR_VALUE_WIDTH));
+            tag_label(project, ct->tag_index, label, sizeof(label));
+            ImGui::TextUnformatted(label);
         }
-        char text[64] = "no data";
-        Value v = {};
-        if (at_ms <= newest_ms && project_value_at(project, ct->tag_index, at_ms, &v) > 0 &&
-            v.good)
-        {
-            plc_value_text(v, text, sizeof(text));
-        }
-        ImGui::TextColored(rgb_to_vec4(ct->color), "%s", text);
-        ImGui::SameLine(ui_px(CURSOR_VALUE_WIDTH));
-        char label[MAX_NAME * 2 + 8];
-        tag_label(project, ct->tag_index, label, sizeof(label));
-        ImGui::TextUnformatted(label);
     }
     ImGui::EndTooltip();
 }
 
-static void draw_plot(Project* project, Ui* ui, int chart_index)
+// The time under the mouse and the stretch being selected, drawn on every plot.
+static void draw_marks(const Ui* ui)
 {
-    Chart* c = &project->charts[chart_index];
-    char label[MAX_NAME * 2 + 8];
-
-    // Live, the window slides with the clock. Paused or stopped it holds still, so
-    // the axes belong to whoever is looking and any part of the history can be
-    // reached by dragging and scrolling.
-    bool live = project->running && !ui->chart_paused;
-    if (ui->chart_view_id != c->id)
+    ImPlotRect view = ImPlot::GetPlotLimits();
+    ImDrawList* draw = ImPlot::GetPlotDrawList();
+    ImPlot::PushPlotClipRect();
+    if (ui->chart_selecting)
     {
-        ui->chart_view_id = c->id;
-        ui->chart_refit = 1;
+        ImVec4 band = ImGui::GetStyle().Colors[ImGuiCol_PlotHistogram];
+        band.w = 0.25f;
+        ImVec2 a = ImPlot::PlotToPixels(ui->chart_select_from, view.Y.Max);
+        ImVec2 b = ImPlot::PlotToPixels(ui->chart_select_to, view.Y.Min);
+        draw->AddRectFilled(ImVec2(a.x < b.x ? a.x : b.x, a.y), ImVec2(a.x < b.x ? b.x : a.x, b.y),
+                            ImGui::GetColorU32(band));
     }
+    if (ui->chart_cursor_ms)
+    {
+        double at = (double)ui->chart_cursor_ms / 1000.0;
+        draw->AddLine(ImPlot::PlotToPixels(at, view.Y.Min), ImPlot::PlotToPixels(at, view.Y.Max),
+                      ImGui::GetColorU32(ImGuiCol_TextDisabled));
+    }
+    ImPlot::PopPlotClipRect();
+}
 
-    if (!ImPlot::BeginPlot("##plot", ImVec2(-1.0f, -1.0f),
-                           ImPlotFlags_NoLegend | ImPlotFlags_NoMouseText))
+static void draw_series(Project* project, const Ui* ui, const Chart* c, const ChartTag* ct,
+                        int64_t newest_ms)
+{
+    // Nothing past the last tick: a held value drawn beyond it would claim data nobody read.
+    int64_t from_ms = (int64_t)(ui->chart_from * 1000.0);
+    int64_t to_ms = (int64_t)(ui->chart_to * 1000.0);
+    to_ms = to_ms > newest_ms ? newest_ms : to_ms;
+    int n = project_curve(project, ct->tag_index, from_ms, to_ms, c->interval_ms, plot_times,
+                          plot_values, MAX_PLOT_POINTS);
+    if (n <= 0)
     {
         return;
     }
 
-    int64_t newest_ms = project->recorded_to_ms ? project->recorded_to_ms : plc_wall_ms();
-    ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Time);
-    if (live || ui->chart_refit)
+    ImPlotSpec spec;
+    spec.LineColor = rgb_to_vec4(ct->color);
+    spec.LineWeight = ui_px(2.0f);
+    char id[32];
+    snprintf(id, sizeof(id), "##series%d", ct->tag_index);
+
+    // A bool is one or the other, so it steps. Numbers join up from poll to poll. A bad row
+    // came back NaN, which draws as a gap (section 7.5).
+    if (project->tags[ct->tag_index].type == TAG_BOOL)
     {
-        ImPlot::SetupAxisLimits(ImAxis_X1, (double)(newest_ms - c->window_ms) / 1000.0,
-                                (double)newest_ms / 1000.0, ImPlotCond_Always);
-        ui->chart_refit = 0;
+        ImPlot::PlotStairs(id, plot_times, plot_values, n, spec);
     }
-    if (c->y_auto)
+    else
+    {
+        ImPlot::PlotLine(id, plot_times, plot_values, n, spec);
+    }
+}
+
+static void setup_time_axis(Ui* ui, ImPlotAxisFlags flags)
+{
+    ImPlot::SetupAxis(ImAxis_X1, nullptr, flags);
+    ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Time);
+    ImPlot::SetupAxisLinks(ImAxis_X1, &ui->chart_from, &ui->chart_to);
+    ImPlot::SetupAxisZoomConstraints(ImAxis_X1, MIN_VIEW_SECONDS, MAX_VIEW_SECONDS);
+}
+
+// One plot of one series or of all of them. Its time labels are the shared axis below.
+static void draw_plot(Project* project, Ui* ui, const Chart* c, int first, int count, float height,
+                      int64_t newest_ms, PlotMouse* mouse)
+{
+    ImPlotFlags flags = ImPlotFlags_CanvasOnly;
+    if (ImGui::GetIO().KeyShift)
+    {
+        flags |= ImPlotFlags_NoInputs; // shift and the wheel scroll the lanes
+    }
+    if (!ImPlot::BeginPlot("##plot", ImVec2(-1.0f, height), flags))
+    {
+        return;
+    }
+    setup_time_axis(ui, ImPlotAxisFlags_NoTickLabels);
+
+    const ChartTag* series = &project->chart_tags[c->first_series + first];
+    if (count == 1 && project->tags[series->tag_index].type == TAG_BOOL)
+    {
+        const double ticks[] = { 0.0, 1.0 };
+        const char* const names[] = { "0", "1" };
+        ImPlot::SetupAxis(ImAxis_Y1, nullptr, ImPlotAxisFlags_Lock);
+        ImPlot::SetupAxisLimits(ImAxis_Y1, -0.2, 1.2, ImPlotCond_Always);
+        ImPlot::SetupAxisTicks(ImAxis_Y1, ticks, 2, names);
+    }
+    else if (c->y_auto)
     {
         ImPlot::SetupAxis(ImAxis_Y1, nullptr, ImPlotAxisFlags_AutoFit);
     }
@@ -443,55 +719,202 @@ static void draw_plot(Project* project, Ui* ui, int chart_index)
         ImPlot::SetupAxisLimits(ImAxis_Y1, c->y_min, c->y_max, ImPlotCond_Always);
     }
 
-    // Whatever part of the history is on screen, and nothing past the last tick:
-    // a held value drawn beyond it would claim data nobody read.
-    ImPlotRect view = ImPlot::GetPlotLimits();
-    int64_t from_ms = (int64_t)(view.X.Min * 1000.0);
-    int64_t to_ms = (int64_t)(view.X.Max * 1000.0);
-    if (to_ms > newest_ms)
+    ImPlot::SetupAxisFormat(ImAxis_Y1, "%.7g"); // 1000000, not 1e+06
+
+    for (int s = 0; s < count; s++)
     {
-        to_ms = newest_ms;
-    }
-
-    for (int s = 0; s < c->series_count; s++)
-    {
-        ChartTag* ct = &project->chart_tags[c->first_series + s];
-
-        if (series_is_hidden(project, ui, ct->tag_index))
+        if (count == 1 || !series_is_hidden(project, ui, series[s].tag_index))
         {
-            continue;
-        }
-
-        // A bool is one or the other, so it steps. Numbers join up from poll to
-        // poll. A bad row came back NaN, which draws as a gap (section 7.5).
-        bool steps = project->tags[ct->tag_index].type == TAG_BOOL;
-        int n = project_curve(project, ct->tag_index, from_ms, to_ms, c->interval_ms, plot_times,
-                              plot_values, MAX_PLOT_POINTS);
-        if (n <= 0)
-        {
-            continue;
-        }
-
-        ImPlotSpec spec;
-        spec.LineColor = rgb_to_vec4(ct->color);
-        spec.LineWeight = ui_px(2.0f);
-
-        tag_label(project, ct->tag_index, label, sizeof(label));
-        if (steps)
-        {
-            ImPlot::PlotStairs(label, plot_times, plot_values, n, spec);
-        }
-        else
-        {
-            ImPlot::PlotLine(label, plot_times, plot_values, n, spec);
+            draw_series(project, ui, c, &series[s], newest_ms);
         }
     }
+    draw_marks(ui);
 
+    mouse->plot_x = ImPlot::GetPlotPos().x;
+    mouse->plot_width = ImPlot::GetPlotSize().x;
     if (ImPlot::IsPlotHovered())
     {
-        draw_cursor(project, ui, c, newest_ms);
+        mouse->hovered = true;
+        mouse->time = ImPlot::GetPlotMousePos().x;
     }
     ImPlot::EndPlot();
+}
+
+// The one time axis for every plot. It stays put while the lanes scroll.
+static void draw_time_axis(Ui* ui, const PlotMouse* mouse)
+{
+    float pad = ImPlot::GetStyle().PlotPadding.x;
+    ImGui::SetCursorScreenPos(ImVec2(mouse->plot_x - pad, ImGui::GetCursorScreenPos().y));
+    ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(pad, 0.0f));
+    ImPlot::PushStyleVar(ImPlotStyleVar_PlotMinSize, ImVec2(1.0f, 1.0f));
+    if (ImPlot::BeginPlot("##time", ImVec2(mouse->plot_width + 2.0f * pad, -1.0f),
+                          ImPlotFlags_CanvasOnly))
+    {
+        setup_time_axis(ui, ImPlotAxisFlags_None);
+        ImPlot::SetupAxis(ImAxis_Y1, nullptr,
+                          ImPlotAxisFlags_NoDecorations | ImPlotAxisFlags_Lock);
+        ImPlot::EndPlot();
+    }
+    ImPlot::PopStyleVar(2);
+}
+
+// Heights that fill the page; with too many lanes for that, the smallest useful ones, and the
+// page scrolls. A number gets more room than an on/off tag.
+static void draw_lanes(Project* project, Ui* ui, const Chart* c, int64_t newest_ms,
+                       PlotMouse* mouse)
+{
+    float spacing = ImGui::GetStyle().ItemSpacing.y;
+    float header = ImGui::GetTextLineHeight() + 2.0f * spacing;
+    float shares = 0.0f;
+    for (int s = 0; s < c->series_count; s++)
+    {
+        int tag_index = project->chart_tags[c->first_series + s].tag_index;
+        shares += project->tags[tag_index].type == TAG_BOOL ? 1.0f : NUMBER_LANE_SHARE;
+    }
+    float room = ImGui::GetContentRegionAvail().y - header * (float)c->series_count;
+    float share = room / shares;
+    share = share < ui_px(MIN_LANE_HEIGHT) ? ui_px(MIN_LANE_HEIGHT) : share;
+
+    // An on/off tag gains nothing from being tall.
+    float bool_height = share > ui_px(MAX_BOOL_HEIGHT) ? ui_px(MAX_BOOL_HEIGHT) : share;
+
+    if (!ImPlot::BeginAlignedPlots("lanes"))
+    {
+        return;
+    }
+    for (int s = 0; s < c->series_count; s++)
+    {
+        const ChartTag* ct = &project->chart_tags[c->first_series + s];
+        bool is_bool = project->tags[ct->tag_index].type == TAG_BOOL;
+        float height = is_bool ? bool_height : share * NUMBER_LANE_SHARE;
+
+        ImGui::PushID(ct->tag_index);
+        if (ImGui::IsRectVisible(ImVec2(1.0f, header + height)))
+        {
+            draw_lane_header(project, ui, ct, newest_ms);
+            draw_plot(project, ui, c, s, 1, height, newest_ms, mouse);
+        }
+        else // scrolled away: nothing to read from the file
+        {
+            ImGui::Dummy(ImVec2(1.0f, ImGui::GetTextLineHeight()));
+            ImGui::Dummy(ImVec2(1.0f, height));
+        }
+        ImGui::PopID();
+    }
+    ImPlot::EndAlignedPlots();
+
+    float wheel = ImGui::GetIO().MouseWheel;
+    if (ImGui::GetIO().KeyShift && wheel != 0.0f && ImGui::IsWindowHovered())
+    {
+        ImGui::SetScrollY(ImGui::GetScrollY() - wheel * ui_px(SCROLL_STEP));
+    }
+}
+
+// What the mouse did on the plots: point at a moment, move, select a stretch, open the menu.
+static void use_mouse(Project* project, Ui* ui, const Chart* c, const PlotMouse* mouse,
+                      int64_t newest_ms)
+{
+    ui->chart_cursor_ms = mouse->hovered ? (int64_t)(mouse->time * 1000.0) : 0;
+    if (mouse->hovered)
+    {
+        draw_cursor_tooltip(project, ui, c, ui->chart_cursor_ms, newest_ms);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+        {
+            open_popup(ui, "chartmenu", ImGui::GetMousePos());
+        }
+        if (ui->chart_select && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            ui->chart_selecting = 1;
+            ui->chart_select_from = mouse->time;
+            ui->chart_select_to = mouse->time;
+        }
+
+        // Taking hold of a live chart stops it sliding away.
+        if (project->running &&
+            (ui->chart_selecting || ImGui::IsMouseDragging(ImGuiMouseButton_Left)))
+        {
+            ui->chart_paused = 1;
+        }
+    }
+    if (!ui->chart_selecting)
+    {
+        return;
+    }
+
+    if (mouse->plot_width > 0.0f)
+    {
+        double part = (ImGui::GetMousePos().x - mouse->plot_x) / mouse->plot_width;
+        part = part < 0.0 ? 0.0 : part > 1.0 ? 1.0 : part;
+        ui->chart_select_to = ui->chart_from + part * (ui->chart_to - ui->chart_from);
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        ui->chart_selecting = 0;
+    }
+    else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    {
+        ui->chart_selecting = 0;
+        double from = fmin(ui->chart_select_from, ui->chart_select_to);
+        double to = fmax(ui->chart_select_from, ui->chart_select_to);
+        if (to - from >= MIN_VIEW_SECONDS)
+        {
+            remember_view(ui);
+            ui->chart_from = from;
+            ui->chart_to = to;
+        }
+    }
+}
+
+static void draw_chart(Project* project, Ui* ui, int chart_index)
+{
+    const Chart* c = &project->charts[chart_index];
+    if (c->series_count == 0)
+    {
+        ImGui::TextUnformatted("No tags on this chart yet.");
+        ImGui::BeginDisabled(project->running != 0);
+        if (ImGui::Button(ICON_CHOOSE "  Choose tags"))
+        {
+            open_popup(ui, "charttags",
+                       ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y));
+        }
+        ImGui::EndDisabled();
+        return;
+    }
+
+    int64_t newest_ms = project->recorded_to_ms ? project->recorded_to_ms : plc_wall_ms();
+    follow_time(project, ui, c, newest_ms);
+    ImPlot::GetInputMap().Pan = ui->chart_select ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left;
+
+    if (ui->chart_together)
+    {
+        // Many long names scroll rather than squeeze the plot out of the window.
+        float most = ImGui::GetContentRegionAvail().y * LEGEND_MAX_SHARE;
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, most));
+        ImGui::BeginChild("legend", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_HorizontalScrollbar);
+        draw_legend(project, ui, c);
+        ImGui::EndChild();
+    }
+
+    PlotMouse mouse = {};
+    float axis_height = 2.0f * ImGui::GetTextLineHeight() + ui_px(TIME_AXIS_EXTRA);
+    ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(ui_px(LANE_PADDING), ui_px(2.0f)));
+    ImGui::BeginChild("lanes", ImVec2(0.0f, -axis_height));
+    if (ui->chart_together)
+    {
+        draw_plot(project, ui, c, 0, c->series_count, -1.0f, newest_ms, &mouse);
+    }
+    else
+    {
+        draw_lanes(project, ui, c, newest_ms, &mouse);
+    }
+    ImGui::EndChild();
+    if (mouse.plot_width > 0.0f)
+    {
+        draw_time_axis(ui, &mouse);
+    }
+    ImPlot::PopStyleVar();
+    use_mouse(project, ui, c, &mouse, newest_ms);
 }
 
 // ---------------------------------------------------------------------------
@@ -594,47 +1017,42 @@ static void apply(Project* project, Ui* ui, int chart_index, ChartAction* act)
 
 void ui_charts(Project* project, Ui* ui)
 {
-    ChartAction act;
-    int chart_index = -1;
+    action = {};
+    action.del_chart = action.apply_chart = -1;
+    action.add_series = action.del_series = action.color_series = -1;
 
-    if (!project->db)
+    int chart_index = current_chart(project, ui);
+    if (ui->chart_popup != nullptr)
     {
-        ImGui::TextUnformatted("No project open. File > New or File > Open.");
-        return;
+        ImGui::OpenPopup(ui->chart_popup);
+        ImGui::SetNextWindowPos(ImVec2(ui->chart_popup_x, ui->chart_popup_y));
+        ui->chart_popup = nullptr;
+    }
+    draw_new_popup(ui, &action);
+    if (chart_index >= 0)
+    {
+        draw_menu_popup(project, ui);
+        draw_tags_popup(project, chart_index, &action);
+        draw_settings_popup(project, ui, chart_index, &action);
     }
 
-    // Held by name, re-found every frame, cleared when it stops resolving.
-    if (ui->sel_chart[0])
+    ImGui::BeginChild("chart", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+    if (chart_index >= 0)
     {
-        chart_index = project_find_chart(project, ui->sel_chart);
-        if (chart_index < 0)
-        {
-            ui->sel_chart[0] = 0;
-        }
-    }
-
-    if (chart_index < 0 && project->chart_count > 0)
-    {
-        chart_index = 0;
-        snprintf(ui->sel_chart, sizeof(ui->sel_chart), "%s", project->charts[0].name);
-    }
-
-    memset(&act, 0, sizeof(act));
-    act.del_chart = act.apply_chart = -1;
-    act.add_series = act.del_series = act.color_series = -1;
-
-    draw_toolbar(project, ui, chart_index, &act);
-    if (chart_index < 0)
-    {
-        ImGui::TextColored(theme_colors().dim, "No chart yet. Press New chart.");
+        draw_chart(project, ui, chart_index);
     }
     else
     {
-        draw_legend(project, ui, chart_index);
-        ImGui::BeginChild("plot");
-        draw_plot(project, ui, chart_index);
-        ImGui::EndChild();
+        ImGui::TextUnformatted("No chart yet.");
+        ImGui::BeginDisabled(project->running != 0);
+        if (ImGui::Button(ICON_NEW "  New chart"))
+        {
+            open_popup(ui, "newchart",
+                       ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y));
+        }
+        ImGui::EndDisabled();
     }
+    ImGui::EndChild();
 
-    apply(project, ui, chart_index, &act);
+    apply(project, ui, chart_index, &action);
 }

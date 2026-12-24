@@ -3,7 +3,11 @@
 
 #include <windows.h>
 
+#include "resource.h"
 #include "version.hpp"
+
+IDI_ICON1 ICON "assets\\plc-toolbox.ico"
+RESOURCE_ICON_FONT RCDATA "third-party\\fontawesome\\fa-solid-900.ttf"
 
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "src\\app.manifest"
 

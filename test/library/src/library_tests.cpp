@@ -23,6 +23,12 @@ constexpr int64_t BASE_MS = 1700000000000;
 constexpr int MANY_ROWS = 200000;
 constexpr int SMOOTH_TICK_MS = 60; // a frame or three; longer is a visible stutter
 
+// The same tag as LONG_TAG in tools/fake_logix.py.
+constexpr const char* LONG_TAG =
+    "Program:Structure_Member_With_A_Long_Name_000000.Structure_Member_With_A_Long_Name_000001."
+    "Structure_Member_With_A_Long_Name_000002.Structure_Member_With_A_Long_Name_000003."
+    "Structure_Member_With_A_Long_Name_000004";
+
 static int failures = 0;
 static int checks = 0;
 static Project project;
@@ -219,6 +225,18 @@ static void run_engine(int ms)
     }
 }
 
+static void test_name_limit()
+{
+    char name[MAX_NAME + 1];
+    memset(name, 'a', sizeof(name));
+    name[MAX_NAME] = 0;
+    check(make_project(PROTO_SIM, "", 20, "T", TAG_DINT), "make a project");
+    check(project_add_tag(&project, 0, name, TAG_DINT) < 0, "a name too long is refused, not cut");
+    name[MAX_NAME - 1] = 0;
+    check(project_add_tag(&project, 0, name, TAG_DINT) == 1, "the longest name fits");
+    check(strcmp(project.tags[1].name, name) == 0, "the longest name is kept whole");
+}
+
 static void test_engine()
 {
     check(make_project(PROTO_SIM, "", 20, "T", TAG_DINT), "make a project");
@@ -307,10 +325,21 @@ static void test_fake_healthy(const char* address)
     check(project_add_tag(&project, 0, "Locked", TAG_DINT) == 2, "add a locked tag");
     check(project_add_tag(&project, 0, "Missing", TAG_DINT) == 3, "add a tag that is not there");
 
+    // Nearly the longest name there can be. A small connection cannot carry it, and it must
+    // not cost the tags after it their values.
+    char longest[MAX_NAME] = "";
+    for (int i = 0; i < 12; i++)
+    {
+        strcat(longest, i ? ".Structure_Member_With_A_Long_Name_00000" : "Structure_Member");
+    }
+    check(project_add_tag(&project, 0, longest, TAG_DINT) == 4, "add a very long name");
+    check(project_add_tag(&project, 0, LONG_TAG, TAG_DINT) == 5, "add a long name");
+    check(strcmp(project.tags[5].name, LONG_TAG) == 0, "a long name is kept whole");
+
     int count = plc_browse(&project, 0, names, types, 1024);
     check(count == 605, "browse finds every tag, across full-size replies");
     check(strcmp(names[0], "Counter") == 0 && types[1] == TAG_REAL, "browse names and types");
-    check(plc_health_check(&project) == 1, "health finds the missing tag and only that");
+    check(plc_health_check(&project) == 2, "health finds the two missing tags and only those");
 
     check(engine_start(&project) == 0, "start");
     run_engine(1500);
@@ -318,6 +347,7 @@ static void test_fake_healthy(const char* address)
     check(project.tags[0].last.good && project.tags[1].last.good, "values are good");
     check(project.value_rows > 20, "changes are logged");
     check(!project.tags[3].last.good, "the missing tag is bad");
+    check(project.tags[5].last.good && project.tags[5].last.i == 1234, "a long name is read");
 
     engine_write_tag(&project, 0, dint(1234));
     run_engine(300);
@@ -390,6 +420,7 @@ int main(int argc, char** argv)
         test_series();
         test_curve();
         test_long_history();
+        test_name_limit();
         test_engine();
         test_gap();
     }

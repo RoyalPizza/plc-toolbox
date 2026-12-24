@@ -25,6 +25,7 @@
 #define AB_MAX_PACKET 4200
 #define AB_MAX_ROUTE 32
 #define AB_MAX_PATH (2 * MAX_NAME + 8)
+#define AB_MAX_PATH_SENT 510 // its size is one byte, counted in words
 
 #define AB_CONNECT_MS 3000
 #define AB_REQUEST_MS 2000 // the same number section 5.8 already uses
@@ -786,6 +787,11 @@ int abcip_build_tag_path(const char* name, unsigned char* out, int max)
         return -1;
     }
 
+    if (n > AB_MAX_PATH_SENT)
+    {
+        plc_set_error("tag name \"%s\" is too long for the protocol", name);
+        return -1;
+    }
     return n; // always even: every segment above pads itself
 }
 
@@ -1413,6 +1419,15 @@ static int send_batch(Plc* plc, AbcipState* state, Tag* tags, int count)
 
         int one_req = 2 + 1 + 1 + path_len + 2; // offset, service, size, path, count
         int one_rep = 2 + 4 + 2 + 8;            // offset, reply header, type, value
+
+        // Too long to send even alone: skip it, or it would stop every tag after it.
+        if (n == 0 && req_budget + one_req > state->max_packet)
+        {
+            plc_set_error("tag '%s': the name is too long for this connection",
+                          tags[tag_index].name);
+            state->sent_upto++;
+            continue;
+        }
 
         if (n > 0 &&
             (req_budget + one_req > state->max_packet || rep_budget + one_rep > state->max_packet))

@@ -13,6 +13,13 @@ enum
     TAB_HEALTH
 };
 
+#define CHART_BACK_MAX 16
+
+struct TimeSpan
+{
+    double from, to; // unix seconds
+};
+
 struct Ui
 {
     // Selection is held by name, never by index. Array indices are a load-time
@@ -20,19 +27,29 @@ struct Ui
     // selection has to survive exactly those events, so every frame re-finds
     // these with project_find_* and a name that no longer resolves clears
     // itself. This is the same rule the CLI settled on.
-    char sel_plc[MAX_NAME], sel_group[MAX_NAME], sel_tag[MAX_NAME];
+    char sel_plc[MAX_NAME], sel_group[MAX_NAME];
     char sel_chart[MAX_NAME];
 
     int tab; // which page is up
 
-    int chart_paused;  // play/pause freezes the window end
-    int chart_refit;   // put the view back on the newest data at the next draw
-    int chart_view_id; // the chart the view was last fitted to
+    int chart_paused;            // play/pause freezes the window end
+    int chart_refit;             // put the view back on the newest data at the next draw
+    int chart_view_id;           // the chart the view was last fitted to
+    int chart_together;          // every series on one plot, instead of a lane each
+    double chart_from, chart_to; // the time on screen, unix seconds
+    int64_t chart_cursor_ms;     // the moment under the mouse, 0 for none
+    int chart_select;            // dragging selects a stretch to zoom into, not moves
+    int chart_selecting;         // the button is down, and from and to are what it covers
+    double chart_select_from, chart_select_to;
+    TimeSpan chart_back[CHART_BACK_MAX]; // views to go back to
+    int chart_back_count;
+    const char* chart_popup; // to open at the next draw, at this place
+    float chart_popup_x, chart_popup_y;
 
     int64_t health_checked_ms; // 0 until Check has been pressed
     int health_problems;
 
-    char status[256]; // the last error, or the last thing that happened
+    char status[MAX_NAME + 512]; // the last error, or the last thing that happened
 
     // In-progress edit fields, flat and fixed like everything else. Adds are
     // typed here and committed by a button; nothing here is stored until it is.
@@ -80,3 +97,9 @@ float ui_px(float pixels);
 void ui_tags(Project* project, Ui* ui);
 void ui_charts(Project* project, Ui* ui);
 void ui_health(Project* project, Ui* ui);
+
+// The Charts page's part of the toolbar. Call before ui_charts, in the same frame.
+void ui_charts_toolbar(Project* project, Ui* ui);
+
+// The project's file name without folder or extension.
+const char* ui_project_name(const Project* project);

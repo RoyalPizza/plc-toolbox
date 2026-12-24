@@ -6,6 +6,7 @@ Requirements and rules: `docs/overview.md`. Design: one doc per product,
 The docs are the source of truth. This file is the short version of the rules.
 
 **If `docs/handoff.md` exists, read it first.** It holds open items from the last session.
+Update it when a session ends, and delete it when nothing in it is open.
 
 ---
 
@@ -21,6 +22,10 @@ Linux (`.sh`) later. Do not introduce CMake, Meson, Make, Ninja, vcpkg, Conan, o
 other build system or package manager.
 
 **No libplctag.** Protocols are implemented directly in this repo.
+
+**Public repo: no site information.** No plant, customer, tag, rack or device names, no real IPs
+or MACs, no logs, projects or screenshots from a site. The owner's photos and projects show real
+ones: never copy them into code, tests, docs, screenshots or release notes. Make names up.
 
 **Do not commit or push unless asked.**
 
@@ -91,6 +96,8 @@ gui/                     Dear ImGui executable.
   build.bat  src/  obj/  bin/
   third-party/imgui/     Dear ImGui submodule (master, not docking).
   third-party/implot/    ImPlot submodule, charts only. Compiled like ImGui.
+  third-party/fontawesome/  Icon font, a resource in the exe (src/icons.hpp names the icons).
+  assets/                App icon.
 scada/                   SCADA HMI. Own build scripts (build_config.bat, not setup_msvc).
 enet-tool/               EtherNet/IP commissioning tool. Own build script and CLAUDE.md.
 enip-scan/               EtherNet/IP diagnostics scanner. Own build script and CLAUDE.md.
@@ -129,7 +136,27 @@ through a `switch` in `protocol.cpp`. Connecting never waits: each tick moves it
 
 ---
 
+## The GUI
+
+- The look is dev-standards `themes/matsuri.md` and `themes/visual-taste.md`; Hanko
+  (`D:\royal-git\hanko`) is the reference app. Differences are in `docs/gui-design.md` §7.3.
+- The chart is what the app is for: it gets the room. No side panels on the Charts page, no
+  settings always on show (they are on the right-click menu), no folder paths on screen.
+- Real tag names run past 100 characters. Try every screen with long ones.
+- Look at the real window after any change to it: `--screenshot` and `--click`, §7.9.
+
+## Releases
+
+- One version for library, CLI and GUI, in `library/src/version.hpp`: all four macros.
+- Release build, tests, then a zip `plc-toolbox-<version>.zip` holding a folder of that name with
+  `plcgui.exe`, `plc.exe` and `README.md`. Tag `plc-toolbox-v<version>`. `enip-scan` has its own
+  versions and `enip-scan-v*` tags.
+- Release notes are short and say what changed for the person using it. Download the zip and run
+  it before calling it done.
+
 ## Working agreements
+
+- The owner wants short, plain answers: what changed, what to do, what is not proven.
 
 - Follow `docs/tasks.md` in order. Where a task says STOP for human review, stop.
 - When the design and the code disagree, raise it — do not silently pick one.

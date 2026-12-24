@@ -1,7 +1,6 @@
 // The Dear ImGui executable. The shell: one window, the frame loop that is
-// also the engine loop, the menu bar, the run control, the tab bar, the status
-// bar, and the two native file dialogs. The three pages live in their own
-// files. See docs/gui-design.md section 7.
+// also the engine loop, the title row, the toolbar, the status bar, and the two native file
+// dialogs. The three pages live in their own files. See docs/gui-design.md section 7.
 //
 // There is one top-level window and one thread. No docking, no viewports, no
 // child windows of our own, and the only dialog in the product is the OS file
@@ -11,8 +10,11 @@
 #include "log.hpp"
 #include "plc.hpp"
 #include "project.hpp"
+#include "icons.hpp"
+#include "resource.h"
 #include "screenshot.hpp"
 #include "theme.hpp"
+#include "title_bar.hpp"
 #include "ui.hpp"
 #include "utf8.hpp"
 
@@ -30,11 +32,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <vector>
 
 #define WINDOW_TITLE L"PLC Toolbox"
 #define WINDOW_CLASS L"PlcToolboxWindow"
 #define LOG_FILE_NAME "plcgui.log"
 #define FONT_FILE "C:\\Windows\\Fonts\\segoeui.ttf"
+#define JAPANESE_FONT_FILE "C:\\Windows\\Fonts\\YuGothR.ttc" // for the title
 
 constexpr int INPUT_FRAME_MS = 16;  // while someone is using the mouse or keyboard
 constexpr int LIVE_FRAME_MS = 50;   // while recording and nobody is
@@ -43,8 +47,19 @@ constexpr int FRAMES_PER_INPUT = 3; // Dear ImGui settles a click over a few fra
 constexpr UINT DRAG_TIMER_ID = 1;
 constexpr UINT DRAG_TIMER_MS = 10;
 constexpr float FONT_SIZE = 17.0f;
+constexpr float ICON_SIZE = 15.0f;
+constexpr float ICON_WIDTH = 18.0f; // the same for every icon, so buttons line up
+constexpr float CANVAS_MARGIN = 12.0f;
+constexpr int CLICK_FRAMES = 12; // from one --click to the next
 constexpr int WINDOW_WIDTH = 1280;
 constexpr int WINDOW_HEIGHT = 800;
+
+struct Click
+{
+    int x, y;
+    int button;     // 0 left, 1 right
+    int to_x, to_y; // where the button comes up
+};
 
 // What the command line asked for. Mostly for tests and README screenshots.
 struct Options
@@ -56,9 +71,10 @@ struct Options
     std::string screenshot_path; // saved after delay_ms, then the program exits
     int delay_ms = 1000;
     int64_t screenshot_at_ms = 0;
-    int page = TAB_TAGS;
+    int page = TAB_CHARTS;
     int mouse_x = -1; // where to pretend the mouse is, for a screenshot of hovering
     int mouse_y = -1;
+    std::vector<Click> clicks; // made one after another
     bool record = false;
 };
 
@@ -77,6 +93,8 @@ static int quit_requested;
 static int frames_owed = FRAMES_PER_INPUT;
 static int64_t last_frame_ms;
 static int seen_event_count;
+static int64_t recording_since_ms;
+static int click_frame;
 static Options options;
 
 static void run_frame(void);
@@ -92,8 +110,10 @@ void ui_reset(Ui* ui)
 {
     char keep[sizeof(ui->status)];
 
+    int tab = ui->tab;
     snprintf(keep, sizeof(keep), "%s", ui->status);
     memset(ui, 0, sizeof(*ui));
+    ui->tab = tab;
     snprintf(ui->status, sizeof(ui->status), "%s", keep);
 
     // The chart editor's fields are not here: they are staged from whichever
@@ -224,6 +244,11 @@ static LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
     {
         return 1;
     }
+    LRESULT result = 0;
+    if (title_bar_message(hwnd, msg, wparam, lparam, &result))
+    {
+        return result;
+    }
 
     switch (msg)
     {
@@ -341,7 +366,7 @@ static void do_new(void)
         ui_error(&app_ui);
         return;
     }
-    ui_status(&app_ui, "created %s", app_project.path);
+    ui_status(&app_ui, "created %s", ui_project_name(&app_project));
 }
 
 static void do_open(void)
@@ -361,7 +386,7 @@ static void do_open(void)
         ui_error(&app_ui);
         return;
     }
-    ui_status(&app_ui, "opened %s -- %d PLCs, %d groups, %d tags", app_project.path,
+    ui_status(&app_ui, "opened %s: %d PLCs, %d groups, %d tags", ui_project_name(&app_project),
               app_project.plc_count, app_project.group_count, app_project.tag_count);
 }
 
@@ -373,23 +398,42 @@ static void do_close(void)
 }
 
 // ---------------------------------------------------------------------------
-//  The shell: menu bar, run control, tab bar, status bar.
+//  The shell: title row, toolbar, canvas, status bar. Section 7.3.
 // ---------------------------------------------------------------------------
 
-static void menu_bar(void)
+const char* ui_project_name(const Project* project)
+{
+    static char name[MAX_PATH_CHARS];
+    const char* start = project->path;
+    for (const char* c = project->path; *c; c++)
+    {
+        if (*c == '\\' || *c == '/')
+        {
+            start = c + 1;
+        }
+    }
+    snprintf(name, sizeof(name), "%s", start);
+    char* dot = strrchr(name, '.');
+    if (dot != nullptr && dot != name)
+    {
+        *dot = 0;
+    }
+    return name;
+}
+
+static void title_row(void)
 {
     if (!ImGui::BeginMenuBar())
     {
         return;
     }
-
+    title_bar_begin();
     if (ImGui::BeginMenu("File"))
     {
         // All four are disabled while recording. A project cannot be swapped
         // out from under a running engine, and the alternative is stopping it
         // behind the user's back.
         ImGui::BeginDisabled(app_project.running != 0);
-
         if (ImGui::MenuItem("New..."))
         {
             do_new();
@@ -407,49 +451,103 @@ static void menu_bar(void)
         {
             quit_requested = 1;
         }
-
         ImGui::EndDisabled();
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("View"))
+    {
+        const char* pages[] = { "Tags", "Charts", "Health" }; // in TAB_ order
+        for (int i = 0; i < 3; i++)
+        {
+            if (ImGui::MenuItem(pages[i], nullptr, app_ui.tab == i))
+            {
+                app_ui.tab = i;
+            }
+        }
+        ImGui::Separator();
+        bool lanes = !app_ui.chart_together;
+        if (ImGui::MenuItem("A lane for each tag", nullptr, &lanes))
+        {
+            app_ui.chart_together = !lanes;
+        }
+        ImGui::EndMenu();
+    }
+    title_bar_end(app_window);
     ImGui::EndMenuBar();
 }
 
-static void run_control(void)
+static void start_recording(void)
 {
-    int have_project = (app_project.db != 0);
-
-    ImGui::BeginDisabled(!have_project || app_project.tag_count == 0);
-    if (!app_project.running)
+    // The PLCs report in as they connect; the ticks do the waiting.
+    if (engine_start(&app_project) < 0)
     {
-        if (ImGui::Button("Record"))
-        {
-            // This button is what stops it again (section 7.2). The PLCs report in
-            // as they connect; the ticks do the waiting.
-            if (engine_start(&app_project) < 0)
-            {
-                ui_error(&app_ui);
-            }
-            else
-            {
-                app_ui.chart_paused = 0;
-                ui_status(&app_ui, "recording");
-            }
-        }
+        ui_error(&app_ui);
+        return;
     }
-    else
+    recording_since_ms = plc_monotonic_ms();
+    app_ui.chart_paused = 0;
+    ui_status(&app_ui, "recording started");
+}
+
+// One button for both, always in the same place and the same width.
+static void record_button(void)
+{
+    char label[64] = ICON_RECORD "  Record###record";
+    if (app_project.running)
     {
-        if (ImGui::Button("Stop"))
+        int seconds = (int)((plc_monotonic_ms() - recording_since_ms) / 1000);
+        snprintf(label, sizeof(label), ICON_STOP "  Stop  %d:%02d:%02d###record", seconds / 3600,
+                 seconds / 60 % 60, seconds % 60);
+    }
+    ImGui::BeginDisabled(app_project.db == 0 || app_project.tag_count == 0);
+    if (theme_tool_button(label, TOOL_VERMILION, app_project.running != 0,
+                          app_project.running          ? "Stop recording"
+                          : app_project.tag_count == 0 ? "Add a tag first"
+                                                       : "Record every tag in the project"))
+    {
+        if (app_project.running)
         {
             engine_stop(&app_project);
-            ui_status(&app_ui, "stopped");
+            ui_status(&app_ui, "recording stopped");
+        }
+        else
+        {
+            start_recording();
         }
     }
     ImGui::EndDisabled();
-
-    ImGui::SameLine();
-    ImGui::TextUnformatted(have_project ? app_project.path : "(no project)");
 }
 
+static void page_button(const char* label, int tool_color, int page, const char* tooltip)
+{
+    ImGui::SameLine();
+    if (theme_tool_button(label, tool_color, app_ui.tab == page, tooltip))
+    {
+        app_ui.tab = page;
+    }
+}
+
+static void toolbar(void)
+{
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float top = ImGui::GetCursorPosY();
+    ImGui::SetCursorPos(ImVec2(ui_px(CANVAS_MARGIN), top + style.ItemSpacing.y));
+    record_button();
+    theme_tool_gap();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() - style.ItemSpacing.x); // page_button adds it
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    page_button(ICON_CHART "  Charts", TOOL_MARIGOLD, TAB_CHARTS, "Live and recorded trends");
+    page_button(ICON_TAGS "  Tags", TOOL_MINT, TAB_TAGS, "PLCs, tags and their values");
+    page_button(ICON_HEALTH "  Health", TOOL_TEAL, TAB_HEALTH, "Check every PLC and tag");
+    if (app_ui.tab == TAB_CHARTS && app_project.db != 0)
+    {
+        theme_tool_gap();
+        ui_charts_toolbar(&app_project, &app_ui);
+    }
+    ImGui::SetCursorPosY(top + ImGui::GetFrameHeight() + 2.0f * style.ItemSpacing.y);
+}
+
+// Left: what the engine is doing, and the last thing that happened. Right: which project.
 static void status_bar(void)
 {
     // What the engine has to say: a PLC lost or back, a write done or refused.
@@ -459,71 +557,177 @@ static void status_bar(void)
         ui_status(&app_ui, "%s", app_project.event_text);
     }
 
-    ImGui::Separator();
-    ImGui::Text("%s  |  %d/%d connected  |  %d rows  |  %s",
-                app_project.running ? "recording" : "stopped",
-                engine_connected_count(&app_project), app_project.plc_count,
-                app_project.value_rows, app_ui.status);
+    const ThemeColors& colors = theme_colors();
+    float gap = ui_px(20.0f);
+    char name[MAX_PATH_CHARS + 64];
+    snprintf(name, sizeof(name), "%s%sPLC Toolbox %s",
+             app_project.db != 0 ? ui_project_name(&app_project) : "",
+             app_project.db != 0 ? "   |   " : "", plc_version());
+    float name_x = ImGui::GetWindowWidth() - ImGui::CalcTextSize(name).x - ui_px(CANVAS_MARGIN);
+
+    ImGui::SetCursorPosX(ui_px(CANVAS_MARGIN));
+    if (app_project.running)
+    {
+        int connected = engine_connected_count(&app_project);
+        bool all = connected == app_project.plc_count;
+        ImGui::TextColored(colors.fault, ICON_RECORD "  Recording");
+        ImGui::SameLine(0.0f, gap);
+        ImGui::TextColored(all ? colors.ok : colors.fault, "%d of %d PLC%s connected", connected,
+                           app_project.plc_count, app_project.plc_count == 1 ? "" : "s");
+        ImGui::SameLine(0.0f, gap);
+    }
+    if (app_project.db != 0)
+    {
+        ImGui::Text("%d values recorded", app_project.value_rows);
+        ImGui::SameLine(0.0f, gap);
+    }
+
+    // A long message stops short of the project's name; hovering shows all of it.
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    float room = ImGui::GetWindowPos().x + name_x - gap - at.x;
+    ImGui::PushClipRect(at, ImVec2(at.x + room, at.y + ImGui::GetTextLineHeight() + 4.0f), true);
+    ImGui::TextColored(colors.dim, "%s", app_ui.status);
+    bool cut = ImGui::GetItemRectSize().x > room;
+    if (cut && ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("%s", app_ui.status);
+    }
+    ImGui::PopClipRect();
+
+    ImGui::SameLine(name_x);
+    ImGui::TextUnformatted(name);
+    if (app_project.db != 0)
+    {
+        ImGui::SetItemTooltip("%s", app_project.path);
+    }
 }
 
-// Opens the page the command line named, on the first frame only.
-static ImGuiTabItemFlags tab_flags(int page)
+static void welcome(void)
 {
-    return last_frame_ms == 0 && page == options.page ? ImGuiTabItemFlags_SetSelected : 0;
+    ImVec2 room = ImGui::GetContentRegionAvail();
+    ImVec2 size(ui_px(360.0f), ui_px(150.0f));
+    ImGui::SetCursorPos(ImVec2((room.x - size.x) / 2.0f, (room.y - size.y) / 2.0f));
+    ImGui::BeginChild("welcome", size, ImGuiChildFlags_Borders);
+    ImGui::TextUnformatted("Record PLC tags and see them on a chart.");
+    ImGui::TextColored(theme_colors().dim, "A project is one file: the tags and what they did.");
+    ImGui::Spacing();
+    if (ImGui::Button(ICON_NEW "  New project...", ImVec2(-1.0f, 0.0f)))
+    {
+        do_new();
+    }
+    if (ImGui::Button(ICON_OPEN "  Open project...", ImVec2(-1.0f, 0.0f)))
+    {
+        do_open();
+    }
+    ImGui::EndChild();
+}
+
+// The panels float on the canvas, so the page itself has no background.
+static void canvas(float height)
+{
+    float margin = ui_px(CANVAS_MARGIN);
+    ImVec2 low = ImGui::GetCursorScreenPos();
+    ImVec2 high(low.x + ImGui::GetWindowWidth(), low.y + height);
+    theme_draw_canvas(ImGui::GetWindowDrawList(), low, high, ui_px(1.0f));
+
+    ImGui::SetCursorScreenPos(ImVec2(low.x + margin, low.y + margin));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::BeginChild("page", ImVec2(high.x - low.x - 2.0f * margin, height - 2.0f * margin));
+    ImGui::PopStyleColor();
+    if (app_project.db == 0)
+    {
+        welcome();
+    }
+    else if (app_ui.tab == TAB_TAGS)
+    {
+        ui_tags(&app_project, &app_ui);
+    }
+    else if (app_ui.tab == TAB_CHARTS)
+    {
+        ui_charts(&app_project, &app_ui);
+    }
+    else
+    {
+        ui_health(&app_project, &app_ui);
+    }
+    ImGui::EndChild();
+    ImGui::SetCursorScreenPos(ImVec2(low.x, high.y));
+}
+
+// The mouse the command line asked for, instead of the real one.
+static void pretend_mouse(void)
+{
+    if (options.mouse_x < 0 && options.clicks.empty())
+    {
+        return;
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    int step = click_frame / CLICK_FRAMES;
+    int phase = click_frame % CLICK_FRAMES;
+    if (step < (int)options.clicks.size())
+    {
+        const Click& click = options.clicks[step];
+        bool moved = phase > CLICK_FRAMES / 3;
+        options.mouse_x = moved ? click.to_x : click.x;
+        options.mouse_y = moved ? click.to_y : click.y;
+        io.AddMousePosEvent((float)options.mouse_x, (float)options.mouse_y);
+        if (phase == CLICK_FRAMES / 3 || phase == CLICK_FRAMES * 2 / 3)
+        {
+            io.AddMouseButtonEvent(click.button, phase == CLICK_FRAMES / 3);
+        }
+        click_frame++;
+        return;
+    }
+    io.AddMousePosEvent((float)options.mouse_x, (float)options.mouse_y);
+}
+
+// Shown on the taskbar.
+static void name_window(void)
+{
+    static std::string shown;
+    std::string wanted = "PLC Toolbox";
+    if (app_project.db != 0)
+    {
+        wanted = std::string(ui_project_name(&app_project)) + " - PLC Toolbox";
+    }
+    if (wanted != shown)
+    {
+        shown = wanted;
+        SetWindowTextW(app_window, utf8_to_wide(wanted.c_str()).c_str());
+    }
 }
 
 static void draw_frame(void)
 {
+    name_window();
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
-    if (options.mouse_x >= 0)
-    {
-        ImGui::GetIO().AddMousePosEvent((float)options.mouse_x, (float)options.mouse_y);
-    }
+    pretend_mouse();
     ImGui::NewFrame();
 
-    // One ImGui window sized to the viewport, so the OS window frame is the
-    // only frame on screen (section 7.3).
+    // One ImGui window sized to the viewport. The rows run edge to edge, so it has no
+    // padding of its own.
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::Begin("main", nullptr,
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                      ImGuiWindowFlags_MenuBar);
+    ImGui::PopStyleVar(2);
 
-    menu_bar();
-    run_control();
+    title_row();
+    ImGui::SetCursorPosY(ImGui::GetFrameHeight());
+    toolbar();
 
-    // The body is everything between the run control and the status bar, so
-    // the status bar's separator and line come out of the height first.
-    ImGui::BeginChild("body", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing()));
-
-    if (ImGui::BeginTabBar("pages"))
-    {
-        if (ImGui::BeginTabItem("Tags", nullptr, tab_flags(TAB_TAGS)))
-        {
-            app_ui.tab = TAB_TAGS;
-            ui_tags(&app_project, &app_ui);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Charts", nullptr, tab_flags(TAB_CHARTS)))
-        {
-            app_ui.tab = TAB_CHARTS;
-            ui_charts(&app_project, &app_ui);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Health", nullptr, tab_flags(TAB_HEALTH)))
-        {
-            app_ui.tab = TAB_HEALTH;
-            ui_health(&app_project, &app_ui);
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
-    }
-    ImGui::EndChild();
-
+    float space = ui_px(5.0f);
+    float status_height = ImGui::GetTextLineHeight() + 2.0f * space;
+    canvas(ImGui::GetWindowHeight() - ImGui::GetCursorPosY() - status_height);
+    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - status_height + space);
     status_bar();
     ImGui::End();
 
@@ -649,9 +853,9 @@ static bool read_options(void)
         std::string value = i + 1 < __argc ? utf8_from_wide(__wargv[++i]) : "";
         if (name == "--page")
         {
-            options.page = value == "charts"   ? TAB_CHARTS
+            options.page = value == "tags"     ? TAB_TAGS
                            : value == "health" ? TAB_HEALTH
-                                               : TAB_TAGS;
+                                               : TAB_CHARTS;
         }
         else if (name == "--chart")
         {
@@ -673,6 +877,19 @@ static bool read_options(void)
         {
             sscanf_s(value.c_str(), "%d,%d", &options.mouse_x, &options.mouse_y);
         }
+        else if (name == "--click") // x,y or x,y,to_x,to_y; with r in front, the right button
+        {
+            Click click = {};
+            click.button = value.rfind("r", 0) == 0 ? 1 : 0;
+            int numbers = sscanf_s(value.c_str() + click.button, "%d,%d,%d,%d", &click.x, &click.y,
+                                   &click.to_x, &click.to_y);
+            if (numbers < 4)
+            {
+                click.to_x = click.x;
+                click.to_y = click.y;
+            }
+            options.clicks.push_back(click);
+        }
         else if (name == "--delay")
         {
             options.delay_ms = atoi(value.c_str());
@@ -689,9 +906,10 @@ static bool read_options(void)
 static void open_from_options(void)
 {
     ui_reset(&app_ui);
+    app_ui.tab = options.page;
     if (options.project_path.empty())
     {
-        ui_status(&app_ui, "no project open -- File > New or File > Open");
+        ui_status(&app_ui, "ready");
         return;
     }
     if (project_open(&app_project, options.project_path.c_str()) < 0)
@@ -700,13 +918,13 @@ static void open_from_options(void)
         return;
     }
 
-    ui_status(&app_ui, "opened %s", app_project.path);
+    ui_status(&app_ui, "opened %s", ui_project_name(&app_project));
     snprintf(app_ui.sel_chart, sizeof(app_ui.sel_chart), "%s", options.chart.c_str());
     snprintf(app_ui.sel_plc, sizeof(app_ui.sel_plc), "%s", options.plc.c_str());
     snprintf(app_ui.sel_group, sizeof(app_ui.sel_group), "%s", options.group.c_str());
-    if (options.record && engine_start(&app_project) < 0)
+    if (options.record)
     {
-        ui_error(&app_ui);
+        start_recording();
     }
 }
 
@@ -721,6 +939,38 @@ static void open_log(void)
     log_info("plcgui %s starting", plc_version());
 }
 
+static void load_fonts(void)
+{
+    ImFontAtlas* fonts = ImGui::GetIO().Fonts;
+    if (GetFileAttributesA(FONT_FILE) != INVALID_FILE_ATTRIBUTES)
+    {
+        fonts->AddFontFromFileTTF(FONT_FILE, FONT_SIZE);
+    }
+    else
+    {
+        fonts->AddFontDefault();
+    }
+
+    // Both only fill in what the first one lacks.
+    ImFontConfig merged;
+    merged.MergeMode = true;
+    if (GetFileAttributesA(JAPANESE_FONT_FILE) != INVALID_FILE_ATTRIBUTES)
+    {
+        fonts->AddFontFromFileTTF(JAPANESE_FONT_FILE, FONT_SIZE, &merged);
+    }
+    HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(RESOURCE_ICON_FONT), RT_RCDATA);
+    HGLOBAL loaded = resource != nullptr ? LoadResource(nullptr, resource) : nullptr;
+    void* data = loaded != nullptr ? LockResource(loaded) : nullptr;
+    if (data == nullptr)
+    {
+        log_error("the icon font is missing from the exe");
+        return;
+    }
+    merged.FontDataOwnedByAtlas = false; // resource memory, never freed
+    merged.GlyphMinAdvanceX = ICON_WIDTH;
+    fonts->AddFontFromMemoryTTF(data, (int)SizeofResource(nullptr, resource), ICON_SIZE, &merged);
+}
+
 static void start_imgui(float scale)
 {
     IMGUI_CHECKVERSION();
@@ -730,10 +980,7 @@ static void start_imgui(float scale)
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr; // we ship no layout and we save none
-    if (GetFileAttributesA(FONT_FILE) != INVALID_FILE_ATTRIBUTES)
-    {
-        io.Fonts->AddFontFromFileTTF(FONT_FILE, FONT_SIZE);
-    }
+    load_fonts();
     theme_apply(scale);
 
     // Rows are stamped in UTC; a trend has to line up with the clock on the wall.
@@ -742,6 +989,11 @@ static void start_imgui(float scale)
 
     // Without a margin the highest and lowest values sit on the edge and vanish.
     ImPlot::GetStyle().FitPadding = ImVec2(0.0f, 0.05f);
+
+    // Plots sit straight on their panel, and may get small when there are many lanes.
+    ImPlot::PushStyleColor(ImPlotCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImPlot::PushStyleColor(ImPlotCol_PlotBg, ImGui::GetStyle().Colors[ImGuiCol_WindowBg]);
+    ImPlot::GetStyle().PlotMinSize = ImVec2(50.0f, 20.0f);
 
     ImGui_ImplWin32_Init(app_window);
     ImGui_ImplDX11_Init(graphics_device, graphics_context);
@@ -765,6 +1017,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     window_class.lpfnWndProc = wnd_proc;
     window_class.hInstance = instance;
     window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_ICON1));
     window_class.lpszClassName = WINDOW_CLASS;
     RegisterClassExW(&window_class);
 
@@ -781,6 +1034,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     }
 
     start_imgui(scale);
+    // Apply title_bar's frame (WM_NCCALCSIZE) before the window shows.
+    SetWindowPos(app_window, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     open_from_options();
     ShowWindow(app_window, SW_SHOWDEFAULT);
     UpdateWindow(app_window);

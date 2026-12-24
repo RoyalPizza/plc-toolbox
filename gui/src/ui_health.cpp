@@ -89,7 +89,7 @@ static void draw_table(Project* project)
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::Indent();
-                ImGui::Text("%s / %s", g->name, t->name);
+                ImGui::TextWrapped("%s / %s", g->name, t->name);
                 ImGui::Unindent();
                 ImGui::TableNextColumn();
                 ImGui::TextColored(health_color(t->health), "%s", plc_health_name(t->health));
@@ -112,6 +112,7 @@ void ui_health(Project* project, Ui* ui)
         return;
     }
 
+    ImGui::BeginChild("health", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
     ImGui::BeginDisabled(project->running != 0 || project->plc_count == 0);
     if (ImGui::Button("Check"))
     {
@@ -166,6 +167,6 @@ void ui_health(Project* project, Ui* ui)
                            ui->health_problems == 1 ? "" : "s", when);
     }
 
-    ImGui::Separator();
     draw_table(project);
+    ImGui::EndChild();
 }

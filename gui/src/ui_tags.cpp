@@ -8,6 +8,7 @@
 // open (section 3.6).
 
 #include "engine.hpp"
+#include "icons.hpp"
 #include "plc.hpp"
 #include "project.hpp"
 #include "protocol.hpp"
@@ -20,6 +21,7 @@
 #include <string.h>
 
 #define TREE_WIDTH 260.0f
+#define TABLE_MIN_WIDTH 860.0f // narrower than this and the tag table scrolls sideways
 
 // The live values for the whole tag table, refilled once per frame by one
 // query (section 7.4). Scratch, not state: nothing here survives the frame.
@@ -42,9 +44,9 @@ struct TagAction
 //  resolves clears itself (section 7.3).
 // ---------------------------------------------------------------------------
 
-static void resolve(Project* project, Ui* ui, int* plc, int* group, int* tag)
+static void resolve(Project* project, Ui* ui, int* plc, int* group)
 {
-    *plc = *group = *tag = -1;
+    *plc = *group = -1;
 
     if (!ui->sel_plc[0])
     {
@@ -54,7 +56,7 @@ static void resolve(Project* project, Ui* ui, int* plc, int* group, int* tag)
     *plc = project_find_plc(project, ui->sel_plc);
     if (*plc < 0)
     {
-        ui->sel_plc[0] = ui->sel_group[0] = ui->sel_tag[0] = 0;
+        ui->sel_plc[0] = ui->sel_group[0] = 0;
         return;
     }
     if (!ui->sel_group[0])
@@ -65,72 +67,53 @@ static void resolve(Project* project, Ui* ui, int* plc, int* group, int* tag)
     *group = project_find_group(project, *plc, ui->sel_group);
     if (*group < 0)
     {
-        ui->sel_group[0] = ui->sel_tag[0] = 0;
-        return;
-    }
-    if (!ui->sel_tag[0])
-    {
-        return;
-    }
-
-    *tag = project_find_tag(project, *group, ui->sel_tag);
-    if (*tag < 0)
-    {
-        ui->sel_tag[0] = 0;
+        ui->sel_group[0] = 0;
     }
 }
 
 static void select_none(Ui* ui)
 {
-    ui->sel_plc[0] = ui->sel_group[0] = ui->sel_tag[0] = 0;
+    ui->sel_plc[0] = ui->sel_group[0] = 0;
 }
 
 static void select_plc(Ui* ui, const char* name)
 {
     snprintf(ui->sel_plc, sizeof(ui->sel_plc), "%s", name);
-    ui->sel_group[0] = ui->sel_tag[0] = 0;
+    ui->sel_group[0] = 0;
 }
 
 static void select_group(Ui* ui, const char* plc, const char* group)
 {
     snprintf(ui->sel_plc, sizeof(ui->sel_plc), "%s", plc);
     snprintf(ui->sel_group, sizeof(ui->sel_group), "%s", group);
-    ui->sel_tag[0] = 0;
-}
-
-// The project name is the filename (section 3.4), so the tree's root is the
-// file without its directory.
-static const char* project_name(Project* project)
-{
-    const char* slash = strrchr(project->path, '\\');
-    const char* fwd = strrchr(project->path, '/');
-
-    if (fwd > slash)
-    {
-        slash = fwd;
-    }
-    return slash ? slash + 1 : project->path;
 }
 
 // ---------------------------------------------------------------------------
-//  The tree. Navigation only: everything is always expanded, because two or
-//  three PLCs and tens of tags fit on screen and an expand state is one more
-//  thing to keep straight.
+//  The tree: PLCs and their groups. Navigation only, always expanded. Tags are
+//  not in it: the table next to it has them, with room for their long names.
 // ---------------------------------------------------------------------------
 
-static void draw_tree(Project* project, Ui* ui, int sel_plc, int sel_group, int sel_tag)
+static void draw_tree(Project* project, Ui* ui, int sel_plc, int sel_group)
 {
-    if (ImGui::Selectable(project_name(project), sel_plc < 0))
+    if (ImGui::Selectable(ui_project_name(project), sel_plc < 0))
     {
         select_none(ui);
     }
 
+    char label[MAX_NAME + 32];
     ImGui::Indent();
     for (int i = 0; i < project->plc_count; i++)
     {
         Plc* plc = &project->plcs[i];
 
         ImGui::PushID(i);
+        ImVec4 color = theme_colors().dim;
+        if (project->running)
+        {
+            color = plc->connected ? theme_colors().ok : theme_colors().fault;
+        }
+        ImGui::TextColored(color, ICON_PLC);
+        ImGui::SameLine();
         if (ImGui::Selectable(plc->name, i == sel_plc && sel_group < 0))
         {
             select_plc(ui, plc->name);
@@ -144,28 +127,12 @@ static void draw_tree(Project* project, Ui* ui, int sel_plc, int sel_group, int 
             {
                 continue;
             }
-
-            ImGui::PushID(group_index);
-            if (ImGui::Selectable(g->name, group_index == sel_group && sel_tag < 0))
+            snprintf(label, sizeof(label), "%s  (%d)###group%d", g->name, g->tag_count,
+                     group_index);
+            if (ImGui::Selectable(label, group_index == sel_group))
             {
                 select_group(ui, plc->name, g->name);
             }
-
-            ImGui::Indent();
-            for (int k = 0; k < g->tag_count; k++)
-            {
-                Tag* t = &project->tags[g->first_tag + k];
-
-                ImGui::PushID(k);
-                if (ImGui::Selectable(t->name, g->first_tag + k == sel_tag))
-                {
-                    select_group(ui, plc->name, g->name);
-                    snprintf(ui->sel_tag, sizeof(ui->sel_tag), "%s", t->name);
-                }
-                ImGui::PopID();
-            }
-            ImGui::Unindent();
-            ImGui::PopID();
         }
         ImGui::Unindent();
         ImGui::PopID();
@@ -182,7 +149,7 @@ static void draw_tree(Project* project, Ui* ui, int sel_plc, int sel_group, int 
 
 static void draw_project_detail(Project* project, Ui* ui, TagAction* act)
 {
-    ImGui::TextUnformatted(project_name(project));
+    ImGui::TextUnformatted(ui_project_name(project));
     ImGui::Text("%d PLCs, %d groups, %d tags", project->plc_count, project->group_count,
                 project->tag_count);
     ImGui::Separator();
@@ -264,7 +231,7 @@ static void draw_tag_row(Project* project, Ui* ui, int tag_index, TagAction* act
     ImGui::TableNextRow();
 
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(t->name);
+    ImGui::TextWrapped("%s", t->name);
 
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(plc_type_name(t->type));
@@ -324,9 +291,12 @@ static void draw_group_detail(Project* project, Ui* ui, int group_index, TagActi
 {
     Group* g = &project->groups[group_index];
 
-    ImGui::Text("Group      %s", g->name);
-    ImGui::Text("Poll rate  %d ms", g->period_ms);
-    ImGui::Text("Tags       %d", g->tag_count);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(g->name);
+    ImGui::SameLine();
+    ImGui::TextColored(theme_colors().dim, "%d tag%s, read every %d ms", g->tag_count,
+                       g->tag_count == 1 ? "" : "s", g->period_ms);
+    ImGui::SameLine(0.0f, ui_px(24.0f));
 
     ImGui::BeginDisabled(project->running != 0); // configuration is frozen (3.6)
     if (ImGui::Button("Delete this group"))
@@ -339,21 +309,23 @@ static void draw_group_detail(Project* project, Ui* ui, int group_index, TagActi
 
     ImGui::Separator();
 
-    const ImGuiTableFlags flags =
-        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
-    float height = ImGui::GetContentRegionAvail().y - 2.0f * ImGui::GetFrameHeightWithSpacing();
+    const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY;
+    float height = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing();
     if (height < 120.0f)
     {
         height = 120.0f;
     }
 
-    if (ImGui::BeginTable("tags", 6, flags, ImVec2(0.0f, height)))
+    float room = ImGui::GetContentRegionAvail().x;
+    float least = ui_px(TABLE_MIN_WIDTH);
+    if (ImGui::BeginTable("tags", 6, flags, ImVec2(0.0f, height), room < least ? least : 0.0f))
     {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, ui_px(60.0f));
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, ui_px(110.0f));
-        ImGui::TableSetupColumn("Quality", ImGuiTableColumnFlags_WidthFixed, ui_px(100.0f));
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, ui_px(100.0f));
+        ImGui::TableSetupColumn("Quality", ImGuiTableColumnFlags_WidthFixed, ui_px(80.0f));
         ImGui::TableSetupColumn("Write", ImGuiTableColumnFlags_WidthFixed, ui_px(160.0f));
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ui_px(70.0f));
         ImGui::TableHeadersRow();
@@ -368,12 +340,12 @@ static void draw_group_detail(Project* project, Ui* ui, int group_index, TagActi
     }
 
     ImGui::BeginDisabled(project->running != 0); // configuration is frozen (3.6)
-    ImGui::TextUnformatted("Add a tag");
-    ImGui::SetNextItemWidth(ui_px(200.0f));
-    ImGui::InputText("Name##tag", ui->new_tag_name, sizeof(ui->new_tag_name));
+    ImGui::SetNextItemWidth(-ui_px(200.0f));     // leaves room for the type and the button
+    ImGui::InputTextWithHint("##tag", "new tag, like Speed or Program:Main.Drive.Speed",
+                             ui->new_tag_name, sizeof(ui->new_tag_name));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ui_px(100.0f));
-    if (ImGui::BeginCombo("Type", plc_type_name(ui->new_tag_type)))
+    if (ImGui::BeginCombo("##type", plc_type_name(ui->new_tag_type)))
     {
         for (int i = 0; i < TAG_TYPE_COUNT; i++)
         {
@@ -480,7 +452,6 @@ static void apply(Project* project, Ui* ui, int plc_index, int group_index, TagA
             ui_error(ui);
             return;
         }
-        snprintf(ui->sel_tag, sizeof(ui->sel_tag), "%s", ui->new_tag_name);
         ui_status(ui, "added tag %s", ui->new_tag_name);
         ui->new_tag_name[0] = 0;
         return;
@@ -498,7 +469,6 @@ static void apply(Project* project, Ui* ui, int plc_index, int group_index, TagA
         {
             ui_status(ui, "deleted tag %s", name);
         }
-        ui->sel_tag[0] = 0;
         return;
     }
 
@@ -514,7 +484,7 @@ static void apply(Project* project, Ui* ui, int plc_index, int group_index, TagA
         {
             ui_status(ui, "deleted group %s and its history", name);
         }
-        ui->sel_group[0] = ui->sel_tag[0] = 0;
+        ui->sel_group[0] = 0;
         return;
     }
 
@@ -539,7 +509,7 @@ static void apply(Project* project, Ui* ui, int plc_index, int group_index, TagA
 void ui_tags(Project* project, Ui* ui)
 {
     TagAction act;
-    int plc_index, group_index, tag_index;
+    int plc_index, group_index;
 
     if (!project->db)
     {
@@ -554,13 +524,14 @@ void ui_tags(Project* project, Ui* ui)
         ui_error(ui);
     }
 
-    resolve(project, ui, &plc_index, &group_index, &tag_index);
+    resolve(project, ui, &plc_index, &group_index);
 
     memset(&act, 0, sizeof(act));
     act.del_plc = act.del_group = act.del_tag = act.write_tag = -1;
 
-    ImGui::BeginChild("tree", ImVec2(ui_px(TREE_WIDTH), 0.0f), ImGuiChildFlags_Borders);
-    draw_tree(project, ui, plc_index, group_index, tag_index);
+    ImGui::BeginChild("tree", ImVec2(ui_px(TREE_WIDTH), 0.0f), ImGuiChildFlags_Borders,
+                      ImGuiWindowFlags_HorizontalScrollbar);
+    draw_tree(project, ui, plc_index, group_index);
     ImGui::EndChild();
 
     ImGui::SameLine();

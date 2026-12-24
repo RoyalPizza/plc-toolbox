@@ -59,7 +59,7 @@ enum { HEALTH_UNKNOWN, HEALTH_GOOD, HEALTH_BAD };
 #define MAX_PLCS        8
 #define MAX_GROUPS      64
 #define MAX_TAGS        512
-#define MAX_NAME        128
+#define MAX_NAME        512
 #define MAX_ADDRESS     128
 #define MAX_WRITE_QUEUE 32
 
@@ -128,9 +128,10 @@ Tags are stored sorted by group, so a group's tags are a contiguous slice:
 `&p->tags[g->first_tag]`, `g->tag_count`, both filled in at load. The tick loop never
 searches and never allocates.
 
-`MAX_NAME` is 128 rather than 64 because Allen-Bradley symbolic paths
-(`Program:MainProgram.MyUDT.Member[3]`) get long, and widening it once project files exist
-in the wild is not free.
+`MAX_NAME` is 512 because Allen-Bradley symbolic paths
+(`Program:MainProgram.MyUDT.Member[3]`) get long: 40 characters a level, several levels deep.
+CIP itself stops at 510 bytes of path. A longer name is refused, never cut. The file stores
+names as plain text, so the limit can change without touching project files.
 
 ### 5.4 Protocol surface
 
@@ -627,7 +628,7 @@ is declined for milestone 4 on three grounds:
    symbolic addressing simply does not have.
 
 A tag name is also the durable identity this project already assumes: §5.3 sizes `MAX_NAME`
-at 128 precisely so a symbolic path fits, and §7.4 states that a tag under a new name is a
+at 512 precisely so a symbolic path fits, and §7.4 states that a tag under a new name is a
 new tag. Symbolic addressing agrees with that; instance IDs would sit underneath it as a
 second, weaker identity. Recorded in §10 as deferred, with the note that the reason to
 revisit is tag count, not correctness.
@@ -696,8 +697,8 @@ whose text contains a colon, so the generic component encoder already handles it
 member segment; `Program:Main.Line[2].Speed` becomes symbolic, symbolic, member, symbolic.
 
 The path is built into `tx` directly while composing the request — there is no separate path
-object and no cache. A 128-byte name is at most 130 bytes of path, the request path size
-field holds 255 words `[proto §15.1]`, so nothing here can overflow.
+object and no cache. The request path size field holds 255 words `[proto §15.1]`, so a path past
+510 bytes is refused, and so is one that will not fit the connection even alone.
 
 A name the builder cannot parse — unbalanced brackets, an empty component, a non-numeric
 index — fails **that tag**, not the group: its `Value` comes back `good = 0` and it is

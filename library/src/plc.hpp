@@ -16,7 +16,7 @@ struct sqlite3;
 #define MAX_PLCS 8
 #define MAX_GROUPS 64
 #define MAX_TAGS 512
-#define MAX_NAME 128
+#define MAX_NAME 512 // a Logix path runs to a few hundred characters
 #define MAX_ADDRESS 128
 #define MAX_WRITE_QUEUE 32
 #define MAX_EVENT 512
@@ -26,7 +26,7 @@ struct sqlite3;
 // window_ms / interval_ms points and gets no more than this however wide the
 // window is opened.
 #define MAX_CHARTS 32
-#define MAX_CHART_TAGS 64 // chart_tags rows across the whole project
+#define MAX_CHART_TAGS 512 // chart_tags rows across the whole project
 #define MAX_PLOT_POINTS 4096
 #define PALETTE_COUNT 8
 

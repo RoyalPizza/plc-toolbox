@@ -21,8 +21,7 @@ series, and chart-CRUD additions in §7.10.
 ### 7.1 One window, one thread, one loop
 
 One top-level window, Win32 + Direct3D 11, the backends that already compile in `gui/`.
-No child windows, no docking, no viewports, no multi-window. Tabs across the top, a tree and
-a table under them, a status bar at the bottom.
+No docking, no viewports, no multi-window. A title row, a toolbar, one page, a status bar.
 
 **Charts are drawn by ImPlot**, vendored as a second submodule at `gui/third-party/implot`.
 It is a header and three `.cpp` files with no build system of its own — the same deal as Dear
@@ -79,60 +78,60 @@ window runs Windows' own message loop, so a timer keeps ticking the engine and d
 
 ### 7.3 Layout and navigation
 
-One ImGui window sized to the viewport, `NoTitleBar | NoResize | NoMove | NoCollapse |
-MenuBar`, so the OS window frame is the only frame on screen.
+Redrawn 2026-12-24 at the owner's request, after Hanko and dev-standards `themes/matsuri.md`.
 
 ```
 +--------------------------------------------------------------+
-| File                                                          |  menu bar
+| [icon] File View            (name in Japanese)       _  []  X |  title row
 +--------------------------------------------------------------+
-| [ Record ]  project.plcproj                                   |  run control
+| Record | Charts Tags Health | <the Charts page's own tools>   |  toolbar
 +--------------------------------------------------------------+
-| Tags | Charts | Health                                        |  tabs
+|   the page, as panels floating on the patterned canvas        |  canvas
 +--------------------------------------------------------------+
-|  tree        |  table / editor / plot                         |  page body
-+--------------------------------------------------------------+
-| running - 2/2 connected - 41,982 rows - <last error>          |  status bar
+| Recording  1 of 1 PLC connected  N values  <last message>     |
+|                                     project | PLC Toolbox 0.3 |  status bar
 +--------------------------------------------------------------+
 ```
+
+- **Title row** (`title_bar.cpp`, taken from Hanko): drawn by us, dragged and snapped by Windows.
+- **Record** comes first and never moves: it is the one button that matters. While recording it
+  is filled, says Stop, and counts the time.
+- **The project's name**, not its path, is in the status bar next to the app's name and version.
+  Hovering shows the path. The window title is `<project> - PLC Toolbox`.
+- **Tools** are flat icons, each its own colour, filled while active, each with a tooltip.
+- **The font is Segoe UI**, not Matsuri's textbook font, which makes `1`, `l` and `I` hard to tell
+  apart in tag names. The canvas pattern and the Japanese name are Matsuri's.
+- With no project open the canvas offers New and Open.
 
 **File menu:** New, Open, Close, Exit. New and Open go through the platform's native dialog
 (§7.8). All four are disabled while recording — a project cannot be swapped out from under a
 running engine, and the alternative is stopping it behind the user's back.
 
+**View menu:** the three pages, and a lane for each tag.
+
 **Selection is held by name, never by index.** Array indices are a load-time artifact that
 shifts on every add and delete (§5.9), and the GUI holds its selection across exactly those
-events. `Ui` stores the selected PLC, group, and tag as names and re-finds them each frame
+events. `Ui` stores the selected PLC, group, and chart as names and re-finds them each frame
 with `project_find_*`; a name that no longer resolves clears the selection. This is the same
 rule the CLI settled on (§6.1), for the same reason, and it is the single most important
 thing to get right in the GUI's state.
 
-```c
-struct Ui {
-    char sel_plc[MAX_NAME], sel_group[MAX_NAME], sel_tag[MAX_NAME];
-    char sel_chart[MAX_NAME];
-    int  tab;                       // which page is up
-    int  chart_paused;              // pause hands the axes to the user
-    int  chart_refit;               // go back to the newest data at the next draw
-    int  chart_view_id;             // the chart the view was last fitted to
-    char status[256];               // last error, or the last thing that happened
-    // in-progress edit fields for whatever is selected
-};
-
-static Ui app_ui;
-```
+The fields are in `ui.hpp`.
 
 One global, plain struct, no allocation. The GUI's entire state is that plus the `Project`.
 
 ### 7.4 Tags page — configuration and live values in one table
 
-Left, the tree: PLC → indented groups → indented tags, always expanded. Right, whatever is
-selected: a PLC's name / protocol / address, a group's name / period, or the tag table for
-the selected group. The tree is **navigation only** (settled while building 9b-3). Deleting
-a thing is a button on that thing's own detail pane, and adding one is a form on the level
-above it — the project pane adds a PLC, the PLC pane adds a group, the group pane adds a
-tag. Right-aligned icon buttons on the rows of a 260 px tree is layout arithmetic for its
-own sake, and the delete for a thing belongs where the thing is described.
+Left, the tree: PLCs and their groups, always expanded, with a tag count. While recording, each
+PLC's icon says whether it is connected. Tags are not in the tree: the table beside it has them,
+with room for their names. Right, whatever is selected: a PLC's name / protocol / address, or a
+group's rate and its tag table. The tree is **navigation only** (settled while building 9b-3).
+Deleting a thing is a button on that thing's own detail pane, and adding one is a form on the
+level above it — the project pane adds a PLC, the PLC pane adds a group, the group pane adds a tag.
+
+**Tag names are long.** A program-scope path through nested structures runs past 100 characters.
+The tables wrap them, the box to type one in takes the width that is left, and a chart lane gives
+the name the whole width.
 
 The tag table is the page's point. One row per tag, columns:
 
@@ -203,13 +202,28 @@ one write path in the library and milestone 2 already exercised it.
 
 ### 7.5 Charts page — the saved chart configuration, replayed
 
-One toolbar, then the names of the series, then the plot in all the room that is left (owner,
-2026-12-24: the list on the left and the editor above the plot took too much of it).
+**A lane for each tag** is the default (owner, 2026-12-24: isolated graphs, each its own row, all
+panning and zooming together, in a scroll bar). A lane is the tag's full name, its value, and a
+plot with its own scale. That is what makes a position in the thousands, a state from 0 to 4 and
+an on/off tag readable on one chart. The heights fill the page; when there are too many for that,
+lanes stop shrinking and the page scrolls. The **time axis is shared and stays at the bottom**. Lanes
+scrolled out of sight are not queried. `ui->chart_together` puts everything on one plot instead,
+with a legend above it; clicking a name there hides its line. Neither choice is saved in the project.
 
-The toolbar holds the chart picker, **New chart**, **Choose tags** (a popup with every tag,
-ticked if it is on the chart), **Settings** (a popup: name, seconds shown, scale, delete), and
-Pause / Go to newest. `interval_ms` is not offered: it only matters when a window holds too many
-rows to draw. Clicking a series name hides its line until it is clicked again; that is not saved.
+**Toolbar:** the chart picker (New chart is in its list), choose tags, lanes on or off, move or
+select, zoom out, zoom in, back, pause, newest. **Right-clicking a plot** opens Chart settings
+(name, seconds shown, scale, delete), Choose tags, and lanes. `interval_ms` is not offered: it
+only matters when a window holds too many rows to draw.
+
+**Moving through time.** Every plot is linked to `chart_from` and `chart_to`.
+
+| | |
+| --- | --- |
+| Move tool | Dragging moves. Taking hold of a live chart pauses it; recording carries on. |
+| Select tool | Dragging marks a stretch on every lane, shows its length, and zooms to it. Escape cancels. |
+| Mouse wheel | Zooms. Live, the right edge stays at now. |
+| Shift and the wheel | Scrolls the lanes, as does the wheel over a lane's name. |
+| Back | Undoes the last select or zoom button, up to 16. |
 
 **Series color is a preset palette.** Eight distinguishable colors in `plc.hpp`; adding a tag
 takes the next unused one, and clicking the swatch cycles through the table.
@@ -263,8 +277,9 @@ spline would draw peaks the PLC never had. A window with more rows than `MAX_PLO
 back to `project_series`, which is the only place `interval_ms` matters. Bools use the same rows
 with `PlotStairs`, so a pulse one poll long is drawn.
 
-**Hovering** draws a line under the mouse and lists what every series was at that moment, from
-`project_value_at`: recorded values, not ones read off the drawn line.
+**Hovering** draws a line at that moment on every lane, and each lane's value changes from the
+newest to the one at the line. They come from `project_value_at`: recorded values, not ones read
+off the drawn line. With one plot for everything, the tooltip lists them.
 
 `project_series` hands back `double` times in Unix **seconds** so ImPlot's time
 axis takes them directly, and `double` values pulled from whichever column the row filled. A
@@ -272,13 +287,12 @@ axis takes them directly, and `double` values pulled from whichever column the r
 visible hole rather than a flat line across the outage, which is why §5.10 bothers to write
 that one bad row per transition.
 
-**Y axis** is `ImPlotAxisFlags_AutoFit` when `y_auto` is set, `SetupAxisLimits` with the
-stored min/max otherwise.
+**Y axis** fits the values when `y_auto` is set, and is the stored min/max otherwise. An on/off lane
+is always 0 to 1.
 
-**Live, paused, stopped.** Live, the window slides: the X axis is driven every frame to end at
-the newest tick. Paused or stopped, the axes belong to the user, and the series is queried for
-whatever range is on screen (`ImPlot::GetPlotLimits`), so dragging and scrolling reach the whole
-history. **Go to newest** brings it back. Nothing is drawn past the last tick.
+**Live, paused, stopped.** Live, the view slides to end at the newest tick and keeps the width it was
+zoomed to. Paused or stopped it holds still, and the whole history can be reached. **Newest** goes
+back to the end at the chart's own width. Nothing is drawn past the last tick.
 
 The plot re-queries every frame, the same as the tag page and for the same reason, and
 carries the same note: if it costs too much, the fix is a refresh timer on the query while
@@ -302,8 +316,8 @@ that looks checked and is not is worse than an empty one.
 
 ### 7.7 Status bar and errors
 
-The bottom strip, and it is where **every** failure goes. `running` or `stopped`, connected
-count out of configured, `Project.value_rows` rows, and the last message.
+The bottom strip, and it is where **every** failure goes: the last message, after the connected
+count and `Project.value_rows`. A message too long for its space shows whole on hover.
 
 There are **no message boxes and no modal dialogs of our own** — the only dialog in the
 product is the OS file dialog. Any library call returning negative copies `plc_last_error()`
@@ -328,20 +342,26 @@ equivalent comes with the Linux build; the call sites are two functions,
 
 ### 7.9 Shape of the code
 
+**Checking the look without a person:** `plcgui.exe <project> --page charts|tags|health --chart <name>
+--plc <name> --group <name> --record --mouse x,y --click x,y --screenshot out.bmp --delay <ms>`.
+`--click` can repeat, and takes `x,y,to_x,to_y` for a drag and a leading `r` for the right button.
+
 Under `gui/src/`. The CLI is one file because it is one dispatch table; the GUI is
 three pages plus a shell, and one file per page is the split that stops it sprawling.
 
 | File | Contents |
 | --- | --- |
-| `main.cpp` | Win32 window, D3D11 device, the loop of §7.2, menu bar, run control, tab bar, status bar, the two file dialogs. |
-| `theme.hpp` / `.cpp` | The Matsuri colours from dev-standards, shared look with enip-scan. |
+| `main.cpp` | Win32 window, D3D11 device, the loop of §7.2, menus, toolbar, canvas, status bar, the two file dialogs, the command line. |
+| `title_bar.hpp` / `.cpp` | The title row and its window messages. |
+| `theme.hpp` / `.cpp` | Matsuri's colours and pattern from dev-standards, and the flat toolbar button. |
+| `icons.hpp` | The Font Awesome icons in use. The font is a resource in the exe. |
 | `screenshot.hpp` / `.cpp` | `--screenshot`: saves the window as a BMP, for tests and the README. |
 | `ui.hpp` | The `Ui` struct, the three page functions, and the two status-line helpers every page reports through. Nothing else. |
 | `ui_tags.cpp` | Tree, config editors, tag table, write. |
-| `ui_charts.cpp` | Chart list, chart editor, ImPlot plotting. |
+| `ui_charts.cpp` | The Charts page and its part of the toolbar: lanes, time axis, mouse, popups. |
 | `ui_health.cpp` | Check button and the results table. |
 
-Roughly 1,200–1,500 lines all in. Each page function is `void ui_tags(Project *p, Ui *ui)`,
+Each page function is `void ui_tags(Project *p, Ui *ui)`,
 called from `draw_frame`, with no state of its own beyond `ui`.
 
 ### 7.10 Library additions milestone 3 needs
@@ -383,7 +403,7 @@ New types and limits in `plc.hpp`, loaded into `Project` alongside everything el
 
 ```c
 #define MAX_CHARTS       32
-#define MAX_CHART_TAGS   64      // chart_tags rows across the whole project
+#define MAX_CHART_TAGS   512     // chart_tags rows across the whole project
 #define MAX_PLOT_POINTS  4096    // per series, per draw
 #define PALETTE_COUNT    8
 

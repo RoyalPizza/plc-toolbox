@@ -4,7 +4,7 @@ Tools for people who work on PLCs. The main one, `plcgui`, records PLC tags and 
 chart: a technician's tool for testing tags and watching a handful of signals, not a SCADA
 package.
 
-![Charts page: two tags trended live](docs/screenshots/charts.png)
+![Charts page: each tag in a lane of its own, on one time axis](docs/screenshots/charts.png)
 
 ![Tags page: live values, with a box to write each one](docs/screenshots/tags.png)
 
@@ -16,8 +16,9 @@ package.
   down does not slow the others, and it reconnects by itself.
 - Records only changes, into one SQLite file per project. Time that was not recorded shows as a
   gap.
-- Charts live, or any part of the history: pause, drag and zoom. Hover to read every value at that
-  moment.
+- Charts each tag in a lane of its own, with its own scale, as many as you like. They pan and zoom
+  together, live or over any part of the history. Drag over a stretch of time to zoom into it.
+- Hover to read every value at that moment.
 - Writes tags, and says so when the PLC refuses.
 - Checks that every PLC answers and every tag exists.
 - `plc.exe` does the same from the command line, and lists a PLC's tags with `plc browse`.
@@ -32,7 +33,7 @@ The repo also holds:
 
 ## Status
 
-Version 0.2, a test version. The Allen-Bradley driver has connected to one real Logix processor
+Version 0.3, a test version. The Allen-Bradley driver has connected to one real Logix processor
 and read its tags; long recordings and writes have only been tried on a fake one. Writing a tag
 changes the running PLC, with no confirmation.
 
@@ -66,7 +67,7 @@ build.bat release
    `/1/<slot>` for another slot, as in `192.168.1.10/1/3`. Select it and add a group with a poll
    rate, then select the group and add tags by name: `Speed`, `Line.Speed`, `Temps[3]`,
    `Program:Main.Count`.
-3. On **Charts**, press **New chart**, then **Choose tags**.
+3. On **Charts**, press **New chart**, then **Choose tags**. Right-click the chart for its settings.
 4. Press **Record**. Tags and charts can only be changed while stopped.
 
 Messages are also written to `plcgui.log` beside the exe.
@@ -102,9 +103,11 @@ processor.
 | SQLite | Amalgamation, vendored at `library/third-party/sqlite/`. Compiled straight into the static library. |
 | Dear ImGui | Git submodule at `gui/third-party/imgui`, `master` branch — **not** the docking branch. Compiled straight into the GUI executable. |
 | ImPlot | Git submodule at `gui/third-party/implot`. Charts only. Compiled the same way. |
+| Font Awesome 6 Free | The Solid font, vendored at `gui/third-party/fontawesome/` with its license. Built into the GUI executable. |
 | Dear ImGui (enet-tool) | Git submodule at `enet-tool/third-party/imgui`, `master` branch. |
 | Dear ImGui (enip-scan) | Git submodule at `enip-scan/third-party/imgui`, v1.93.1. |
 | Dear ImGui (scada) | Git submodule at `scada/hmi-editor/third-party/imgui`, **docking** branch. |
 | tomlc17 | Git submodule at `scada/hmi-library/third-party/tomlc17`. Project files for the SCADA HMI. |
 
-SQLite is public domain; Dear ImGui, ImPlot and tomlc17 are MIT licensed.
+SQLite is public domain; Dear ImGui, ImPlot and tomlc17 are MIT licensed; the Font Awesome font is
+SIL OFL 1.1.

@@ -21,6 +21,14 @@ constexpr float ROUNDING = 8.0f;
 constexpr uint32_t OK_COLOR = 0x6BD68A;    // mint green
 constexpr uint32_t FAULT_COLOR = 0xFF5A3C; // vermilion
 
+constexpr uint32_t CANVAS = 0x2A2F4A;
+constexpr uint32_t PATTERN = 0x353B5C;     // the rings
+constexpr uint32_t PATTERN_DOT = 0xFFB627; // the dots between them
+constexpr float PATTERN_STEP = 30.0f;
+constexpr uint32_t TOOL_COLORS[TOOL_COLOR_COUNT] = { 0xFF5A3C, 0xFFB627, 0xFFE14D, 0x6BD68A,
+                                                     0x35C9C9, 0x5B8DEF, 0xB57BFF };
+constexpr float TOOL_GAP = 24.0f;
+
 constexpr float FRAME_PADDING_X = 8.0f;
 constexpr float FRAME_PADDING_Y = 5.0f;
 constexpr float ITEM_SPACING_X = 8.0f;
@@ -122,6 +130,7 @@ void theme_apply(float dpi_scale)
     colors.dim = rgb(TEXT_DISABLED);
     colors.ok = rgb(OK_COLOR);
     colors.fault = rgb(FAULT_COLOR);
+    colors.accent = ImGui::ColorConvertFloat4ToU32(accent);
 
     style.ScaleAllSizes(dpi_scale);
     style.FontScaleDpi = dpi_scale;
@@ -130,6 +139,62 @@ void theme_apply(float dpi_scale)
 const ThemeColors& theme_colors()
 {
     return colors;
+}
+
+void theme_draw_canvas(ImDrawList* draw, ImVec2 min, ImVec2 max, float dpi_scale)
+{
+    ImU32 ring = ImGui::ColorConvertFloat4ToU32(rgb(PATTERN));
+    ImU32 dot = ImGui::ColorConvertFloat4ToU32(rgb(PATTERN_DOT));
+    float step = PATTERN_STEP * dpi_scale;
+    int columns = (int)((max.x - min.x) / step) + 2;
+    int rows = (int)((max.y - min.y) / step) + 2;
+
+    draw->PushClipRect(min, max, true);
+    draw->AddRectFilled(min, max, ImGui::ColorConvertFloat4ToU32(rgb(CANVAS)));
+    for (int j = -1; j <= rows; j++)
+    {
+        for (int i = -1; i <= columns; i++)
+        {
+            ImVec2 center(min.x + (float)i * step, min.y + (float)j * step);
+            if ((i + j) % 2 == 0)
+            {
+                draw->AddCircle(center, step, ring, 0, 1.5f * dpi_scale);
+            }
+            else
+            {
+                draw->AddCircleFilled(center, 2.5f * dpi_scale, dot);
+            }
+        }
+    }
+    draw->PopClipRect();
+}
+
+bool theme_tool_button(const char* label, int tool_color, bool active, const char* tooltip)
+{
+    ImVec4 color = rgb(TOOL_COLORS[tool_color]);
+    ImGui::PushStyleColor(ImGuiCol_Button, active ? color : ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? color : rgb(FRAME_HOVER));
+    ImGui::PushStyleColor(ImGuiCol_Text, active ? rgb(WINDOW) : color);
+    bool pressed = ImGui::Button(label);
+    ImGui::PopStyleColor(3);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+    {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+    return pressed;
+}
+
+void theme_tool_gap(void)
+{
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float gap = TOOL_GAP * style.FontScaleDpi;
+    ImGui::SameLine(0.0f, gap);
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    float x = (float)(int)(at.x - gap / 2.0f) + 0.5f;
+    ImGui::GetWindowDrawList()->AddLine(
+        ImVec2(x, at.y + style.FramePadding.y),
+        ImVec2(x, at.y + ImGui::GetFrameHeight() - style.FramePadding.y),
+        ImGui::GetColorU32(ImGuiCol_Separator));
 }
 
 static ImVec4 rgb(uint32_t value)

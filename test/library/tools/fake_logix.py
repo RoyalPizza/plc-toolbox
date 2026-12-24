@@ -27,6 +27,9 @@ QUIET_AFTER = 20
 BOOL, INT, DINT, REAL = 0xC1, 0xC3, 0xC4, 0xCA
 FORMATS = {BOOL: "<B", INT: "<h", DINT: "<i", REAL: "<f"}
 
+# 212 characters: a program-scope path through nested structures.
+LONG_TAG = "Program:" + ".".join(f"Structure_Member_With_A_Long_Name_{i:06d}" for i in range(5))
+
 lock = threading.Lock()
 written = {}
 held = {}  # address -> set of (connection serial, vendor, originator serial)
@@ -42,6 +45,7 @@ def tag_value(name):
         "Speed": (INT, int(1000 + 500 * math.sin(now / 3))),
         "Running": (BOOL, int(now) % 2),
         "Locked": (DINT, 7),
+        LONG_TAG: (DINT, 1234),
     }
     if name in live:
         return live[name]
@@ -58,7 +62,13 @@ ALL_TAGS = ["Counter", "Temperature", "Speed", "Running", "Locked"] + [
 def symbol_name(path):
     if len(path) < 2 or path[0] != 0x91:
         return None
-    return path[2 : 2 + path[1]].decode("ascii")
+    names = []
+    at = 0
+    while at + 2 <= len(path) and path[at] == 0x91:
+        size = path[at + 1]
+        names.append(path[at + 2 : at + 2 + size].decode("ascii"))
+        at += 2 + size + size % 2
+    return ".".join(names)
 
 
 def reply(service, status=0, data=b"", extended=None):

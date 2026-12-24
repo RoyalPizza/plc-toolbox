@@ -103,6 +103,8 @@ the GUI may surface it later. Treated as an important feature, not an afterthoug
 - Charts are saved in the project and can be reopened.
 - Multiple tags per chart, one color per tag.
 - Time window / length, and sample interval.
+- Each tag in a lane of its own by default, or all of them on one plot.
+- Pan, zoom and select a stretch of time; every lane moves together.
 - Y-axis either auto (data range plus padding) or manual min/max.
 - Play/pause freezes the view.
 
@@ -137,6 +139,8 @@ gui/
   src/
   third-party/imgui/     Dear ImGui (git submodule).
   third-party/implot/    ImPlot (git submodule), for the charts page.
+  third-party/fontawesome/  The icon font, built into the exe.
+  assets/                The app icon.
   obj/  bin/
 scada/                   SCADA HMI, its own build scripts (§13).
 enet-tool/               EtherNet/IP commissioning tool, its own build script (§13).
