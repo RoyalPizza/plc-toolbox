@@ -192,6 +192,7 @@ submodules of our own code, one `build.bat`.
 | `scada/`     | The SCADA HMI: library, editor, runtimes, cli.        | `scada-toolbox` repo   |
 | `enet-tool/` | EtherNet/IP device finder and commissioning tool.     | `plc-enet-tool` repo   |
 | `enip-scan/` | EtherNet/IP diagnostics scanner, saves CSV.           | `controls-tools` repo  |
+| `abb-plc/`   | ABB AC500 SD card reader and PLC finder.              | here                   |
 
 `scada/` and `enet-tool/` were copied in as they were, without their git history. They keep
 their own build scripts for now; the top-level `build.bat` calls them. Their `CLAUDE.md`

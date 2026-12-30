@@ -45,7 +45,7 @@ ones: never copy them into code, tests, docs, screenshots or release notes. Make
 - `library/`, `cli/`, `gui/` and `test/` follow `D:\royal-git\dev-standards` (C++20, `.hpp`,
   `#pragma once`, no `g_`, `/W4 /WX`, static runtime, clang-format). Known differences: `int`
   status returns where 0 is success and -1 is failure, plain enums, fixed `char[]` names, and
-  `.pdb` in `obj/`. `enip-scan/` follows it too. `scada/` and `enet-tool/` predate it.
+  `.pdb` in `obj/`. `enip-scan/` and `abb-plc/` follow it too. `scada/` and `enet-tool/` predate it.
 - `test/library/build.bat` builds and runs the library tests, with a fake Logix processor.
   Run it after any change to `library/`.
 
@@ -101,6 +101,7 @@ gui/                     Dear ImGui executable.
 scada/                   SCADA HMI. Own build scripts (build_config.bat, not setup_msvc).
 enet-tool/               EtherNet/IP commissioning tool. Own build script and CLAUDE.md.
 enip-scan/               EtherNet/IP diagnostics scanner. Own build script and CLAUDE.md.
+abb-plc/                 ABB AC500 SD card reader and PLC finder. Own build script and CLAUDE.md.
 test/                    Test tools, one folder each, each with its own build.bat.
   abprobe/               Read-only probe of a real AB processor (task 10d).
   library/               Library tests and a fake Logix processor to run them against.
@@ -153,8 +154,8 @@ through a `switch` in `protocol.cpp`. Connecting never waits: each tick moves it
   tools. Releases up to 0.4.0 were called PLC Toolbox and tagged `plc-toolbox-v*`.
 - One version for library, CLI and GUI, in `library/src/version.hpp`: all four macros.
 - Release build, tests, then a zip `suii-<version>.zip` holding a folder of that name with
-  `suii.exe`, `plc.exe` and `README.md`. Tag `suii-v<version>`. `enip-scan` has its own
-  versions and `enip-scan-v*` tags.
+  `suii.exe`, `plc.exe` and `README.md`. Tag `suii-v<version>`. `enip-scan` and `abb-plc` have
+  their own versions, tagged `enip-scan-v*` and `ac500-card-v*`.
 - Release notes are short and say what changed for the person using it. Download the zip and run
   it before calling it done.
 

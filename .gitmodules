@@ -17,3 +17,6 @@
 [submodule "enip-scan/third-party/imgui"]
 	path = enip-scan/third-party/imgui
 	url = https://github.com/ocornut/imgui.git
+[submodule "abb-plc/third-party/imgui"]
+	path = abb-plc/third-party/imgui
+	url = https://github.com/ocornut/imgui.git

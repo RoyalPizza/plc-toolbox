@@ -1,0 +1,4 @@
+;Result of system firmware update
+CPUFW=13;Internal Error (1)
+;Result of display firmware
+DisplayFW=0;No update

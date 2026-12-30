@@ -67,6 +67,14 @@ Rockwell's site, so the script cannot fetch it; `1756-in050` replaces it.
 - `enet-rm002` Ethernet Design Considerations reference manual
 - `enet-at002` EtherNet/IP Socket Interface application technique
 
+### abb/ (AC500 V3 PLCs, for `abb-plc/`)
+- `3ADR010583` PLC Automation manual, Automation Builder 2.9.1: SD card, firmware, display, ports, PROFINET
+- `3ADR010278` Hardware manual: CPU revisions, module LEDs
+- `3ADR011074` System manual: overview
+- `3ADR025091M0212` AC500-S safety user manual V1.3.2: safety CPU switches, LEDs, updates
+
+What we use from them, by page: `abb-plc/docs/ac500.md`.
+
 ### opener/, wireshark/, npcap/
 - `opener/` Selected source files from OpENer (ODVA's open-source EtherNet/IP stack, adapted BSD license, see `LICENSE.txt`)
 - `wireshark/` Wireshark dissectors for ENIP, CIP, DHCP. **GPL: read for reference only, do not copy code into the tool.**

@@ -1,0 +1,206 @@
+// Checks for the card reader and the network frames. Run from the repo root; prints each failure
+// and exits non-zero if there is any.
+#include "card.hpp"
+#include "log.hpp"
+#include "net/frames.hpp"
+#include "net/net_scan.hpp"
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+static int failures = 0;
+
+static void check(bool ok, const char* what);
+static bool has_finding(const CardReport& report, Severity severity, const char* part);
+static std::string fact(const CardReport& report, const char* label);
+static void test_versions();
+static void test_good_card();
+static void test_program_only();
+static void test_bad_card();
+static void test_not_a_card();
+static void test_dcp();
+static void test_arp();
+static void test_guess();
+
+int main()
+{
+    test_versions();
+    test_good_card();
+    test_program_only();
+    test_bad_card();
+    test_not_a_card();
+    test_dcp();
+    test_arp();
+    test_guess();
+    log_output(failures == 0 ? "all tests passed" : "%d failed", failures);
+    return failures == 0 ? 0 : 1;
+}
+
+static void check(bool ok, const char* what)
+{
+    if (!ok)
+    {
+        log_output("FAILED: %s", what);
+        failures++;
+    }
+}
+
+static bool has_finding(const CardReport& report, Severity severity, const char* part)
+{
+    for (const CardFinding& finding : report.findings)
+    {
+        if (finding.severity == severity && finding.text.find(part) != std::string::npos)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static std::string fact(const CardReport& report, const char* label)
+{
+    for (const CardFact& item : report.facts)
+    {
+        if (item.label == label)
+        {
+            return item.value;
+        }
+    }
+    return "";
+}
+
+static void test_versions()
+{
+    check(card_version_in_name("AC500_V3_SystemFirmware_V3.7.0.99_zzz.tar.bz2") == "3.7.0.99",
+          "version in ABB's example name");
+    check(card_version_in_name("AC500_V3_DisplayFirmware_V3.0.0.0.app") == "3.0.0.0",
+          "version before an extension");
+    check(card_version_in_name("Application.app").empty(), "no version in a plain name");
+    check(card_compare_versions("3.10", "3.9") > 0, "3.10 is newer than 3.9");
+    check(card_compare_versions("3.6.0.1", "3.6") > 0, "a longer version is newer");
+    check(card_compare_versions("3.6.0", "3.6") == 0, "a trailing zero doesn't matter");
+    check(card_compare_versions("3.4.1", "3.5") < 0, "3.4.1 is older than 3.5");
+}
+
+static void test_good_card()
+{
+    CardReport report;
+    check(card_load("samples/good-card", report), "good card loads");
+    check(report.function_of_card == 3, "good card: FunctionOfCard");
+    check(report.items.size() == 4, "good card: four items on");
+    check(fact(report, "CPU firmware") == "3.7.0.99 (loads if different)", "good card: firmware");
+    check(fact(report, "Safety program").find("SM560") != std::string::npos,
+          "good card: safety program");
+    check(fact(report, "IP addresses") == "ETH1 192.168.0.10/24", "good card: IP address");
+    for (const CardFinding& finding : report.findings)
+    {
+        check(finding.severity == Severity::INFO, finding.text.c_str());
+    }
+}
+
+// The layout Automation Builder gives a card with a normal and a safety program.
+static void test_program_only()
+{
+    CardReport report;
+    check(card_load("samples/program-only", report), "program-only card loads");
+    check(report.function_of_card == 1, "program-only: FunctionOfCard");
+    check(report.items.size() == 2, "program-only: two items on");
+    check(report.items.size() == 2 && report.items[1].name == "Safety program" &&
+              report.items[1].active && report.items[1].file >= 0,
+          "program-only: the safety program is found and loads");
+    check(has_finding(report, Severity::WARNING, "loads no CPU firmware"),
+          "program-only: says there is no firmware");
+    for (const CardFinding& finding : report.findings)
+    {
+        check(finding.severity != Severity::PROBLEM, finding.text.c_str());
+    }
+}
+
+static void test_bad_card()
+{
+    CardReport report;
+    check(card_load("samples/bad-card\\", report), "bad card loads");
+    check(has_finding(report, Severity::WARNING, "MEMORY CARD"), "bad card: extra folder");
+    check(has_finding(report, Severity::PROBLEM, ".sig is missing"), "bad card: signature");
+    check(has_finding(report, Severity::PROBLEM, "Version.txt"), "bad card: Version.txt");
+    check(has_finding(report, Severity::PROBLEM, "CM589_Firmware"), "bad card: missing file");
+    check(has_finding(report, Severity::PROBLEM, "Internal Error (1)"), "bad card: last load");
+    check(has_finding(report, Severity::WARNING, "R0378"), "bad card: CPU revision");
+    check(has_finding(report, Severity::WARNING, "CM589 PROFINET"), "bad card: too old for CM589");
+    check(has_finding(report, Severity::WARNING, "Program is switched on"),
+          "bad card: program left out by FunctionOfCard");
+    check(report.findings.front().severity == Severity::PROBLEM, "bad card: worst first");
+    check(report.results.size() == 2, "bad card: two results");
+}
+
+static void test_not_a_card()
+{
+    CardReport report;
+    check(card_load("assets", report), "a folder that isn't a card still gives a report");
+    check(has_finding(report, Severity::PROBLEM, "No SDCARD.INI"), "not a card: says so");
+    check(!card_load("samples/nothing-here", report), "a missing folder fails");
+}
+
+static void test_dcp()
+{
+    MacAddress mac = { 0x00, 0x24, 0x59, 0x01, 0x02, 0x03 };
+    uint8_t request[FRAME_MIN_LEN];
+    frame_build_dcp_identify(request, mac, 1);
+    const uint8_t expected[] = { 0x01, 0x0E, 0xCF, 0x00, 0x00, 0x00, 0x00, 0x24, 0x59, 0x01,
+                                 0x02, 0x03, 0x88, 0x92, 0xFE, 0xFE, 0x05, 0x00, 0x00, 0x00,
+                                 0x00, 0x01, 0x00, 0x80, 0x00, 0x04, 0xFF, 0xFF, 0x00, 0x00 };
+    check(memcmp(request, expected, sizeof(expected)) == 0, "DCP request bytes");
+
+    // Name "cm589-pnio-01" (odd length, so padded), device id, role, IP; behind a VLAN tag.
+    const uint8_t response[] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x24, 0x59, 0x01, 0x02,
+                                 0x03, 0x81, 0x00, 0xC0, 0x00, 0x88, 0x92, 0xFE, 0xFF, 0x05, 0x01,
+                                 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x38, 0x02, 0x02, 0x00,
+                                 0x0F, 0x00, 0x00, 'c',  'm',  '5',  '8',  '9',  '-',  'p',  'n',
+                                 'i',  'o',  '-',  '0',  '1',  0x00, 0x02, 0x03, 0x00, 0x06, 0x00,
+                                 0x00, 0x12, 0x34, 0x56, 0x78, 0x02, 0x04, 0x00, 0x04, 0x00, 0x00,
+                                 0x01, 0x00, 0x01, 0x02, 0x00, 0x0E, 0x00, 0x01, 0xC0, 0xA8, 0x01,
+                                 0x14, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    DcpDevice device;
+    int whole = (int)sizeof(response);
+    check(frame_parse_dcp_response(response, whole, device), "DCP answer parses");
+    check(device.station_name == "cm589-pnio-01", "DCP station name");
+    check(device.vendor_id == 0x1234 && device.device_id == 0x5678, "DCP device id");
+    check(frame_ip_text(device.ip) == "192.168.1.20", "DCP address");
+    check(frame_dcp_role_text(device.role) == "IO device", "DCP role");
+    check(net_scan_switch_setting(device.station_name) == "01", "rotary switches from the name");
+    for (int len = 0; len < whole; len++)
+    {
+        std::vector<uint8_t> cut(response, response + len); // its own block: overreads show
+        check(!frame_parse_dcp_response(cut.data(), len, device), "a cut DCP answer is refused");
+    }
+    check(!frame_parse_dcp_response(request, FRAME_MIN_LEN, device),
+          "a DCP request isn't an answer");
+}
+
+static void test_arp()
+{
+    MacAddress mac = { 0x00, 0x0C, 0xDE, 0x0A, 0x0B, 0x0C };
+    uint8_t frame[FRAME_MIN_LEN];
+    MacAddress sender = {};
+    uint32_t ip = 0;
+    frame_build_arp_request(frame, mac, 0xC0A8000A, 0xC0A80014);
+    check(frame_parse_arp_sender(frame, FRAME_MIN_LEN, sender, ip), "ARP parses");
+    check(sender == mac && frame_ip_text(ip) == "192.168.0.10", "ARP sender");
+    frame_build_arp_request(frame, mac, 0, 0xC0A80014);
+    check(frame_parse_arp_sender(frame, FRAME_MIN_LEN, sender, ip) && ip == 0xC0A80014,
+          "ARP probe gives the address being claimed");
+    check(!frame_parse_arp_sender(frame, 41, sender, ip), "a cut ARP frame is refused");
+}
+
+static void test_guess()
+{
+    NetDevice device;
+    check(net_scan_guess(device).empty(), "nothing known: no guess");
+    device.open_ports = { 502, 11740 };
+    check(net_scan_guess(device) == "A PLC, maybe the AC500 CPU", "programming port only");
+    device.has_mac = true;
+    device.mac = { 0x00, 0x24, 0x59, 0x01, 0x02, 0x03 };
+    check(net_scan_guess(device) == "AC500 CPU", "ABB address and programming port");
+    check(net_scan_ports_text(device) == "11740 programming, 502 Modbus", "ports as text");
+}

@@ -14,6 +14,7 @@ $Root = Join-Path $PSScriptRoot "downloaded"
 
 $Rockwell = "https://literature.rockwellautomation.com/idc/groups/literature/documents"
 $OpENer   = "https://raw.githubusercontent.com/EIPStackGroup/OpENer/master"
+$Abb      = "https://search.abb.com/library/Download.aspx?LanguageCode=en&DocumentPartId=&Action=Launch&DocumentID="
 $Wshark   = "https://raw.githubusercontent.com/wireshark/wireshark/master/epan/dissectors"
 
 # Folder under docs\downloaded\, file name, URL.
@@ -39,6 +40,11 @@ $Files = @(
               "https://www.odva.org/wp-content/uploads/2020/05/PUB00213R0_EtherNetIP_Developers_Guide.pdf"),
     @("odva", "PUB00123R1_CIP_and_Family_of_CIP_Networks.pdf",
               "https://www.odva.org/wp-content/uploads/2020/06/PUB00123R1_Common-Industrial_Protocol_and_Family_of_CIP_Networks.pdf"),
+
+    @("abb", "AC500_V3_PLC_Automation_Manual_3ADR010583.pdf", "$Abb3ADR010583"),
+    @("abb", "AC500_V3_Hardware_Manual_3ADR010278.pdf", "$Abb3ADR010278"),
+    @("abb", "AC500_V3_System_Manual_3ADR011074.pdf", "$Abb3ADR011074"),
+    @("abb", "AC500-S_Safety_User_Manual_V1.3.2_3ADR025091M0212.pdf", "$Abb3ADR025091M0212"),
 
     @("rfc", "rfc894.txt",  "https://www.rfc-editor.org/rfc/rfc894.txt"),
     @("rfc", "rfc919.txt",  "https://www.rfc-editor.org/rfc/rfc919.txt"),

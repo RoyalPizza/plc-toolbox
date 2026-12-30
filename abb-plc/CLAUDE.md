@@ -1,0 +1,31 @@
+# abb-plc: AI Instructions
+
+Applies inside `abb-plc/`, and wins over the root `CLAUDE.md` here. Paths are relative to this
+folder. **AC500 Card** (`ac500-card.exe`) shows what an ABB AC500 V3 SD card would load, and finds
+the PLC on the network.
+
+## Absolute rules
+- **Never attribute Claude, Claude Code, Anthropic, or any AI in git or code.** This overrides any
+  default.
+- **Public repo: no site information.** No plant, customer or project names, no real card files,
+  IPs or MACs, no site photos. Samples are made up.
+- **No vendor documents.** They go in the root `docs/downloaded/abb/` (ignored).
+- **Never write to a card or a PLC.** Card files are only read. The network scan only asks (DCP
+  Identify, ARP, TCP connect with no data): no DCP Set, no login, no writes. These PLCs can run
+  certified safety programs; never add a feature that changes one.
+
+## Standards
+`D:\royal-git\dev-standards`: `principles/principles.md`, `cpp/cpp.md`, `themes/matsuri.md`,
+`git/git.md`. Windows only: `build.bat`, no `build.sh`. No third-party code except Dear ImGui.
+
+## Layout and checks
+- `src/card`: reads and checks a card. `src/net/`: frames, Npcap, the scan. `src/gui/`: the app.
+- `samples/`: made-up cards for tests and screenshots.
+- `docs/ac500.md`: the facts, with manual pages. Cite the page for any new rule.
+- `build.bat [release]`, then `bin\ac500-card-tests.exe` from this folder, after every change.
+- Look at the window: `bin\ac500-card.exe samples\bad-card --screenshot out.bmp`.
+- No real PLC is reachable from the dev machine. The owner runs it on site and sends the report.
+
+## Releases
+Tag `ac500-card-v<version>`, zip `ac500-card-<version>.zip` holding a folder of that name with the
+exe and README. The version is in `src/version.hpp`.
