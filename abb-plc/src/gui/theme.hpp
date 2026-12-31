@@ -25,6 +25,7 @@ struct ThemeColors
     ImU32 tool_reload = 0;
     ImU32 tool_copy = 0;
     ImU32 tool_scan = 0;
+    ImU32 tool_guide = 0;
 };
 
 // Sets Dear ImGui's style for Matsuri at this monitor scale.

@@ -6,12 +6,16 @@ Not made by ABB.
 
 ![A card with problems](docs/screenshots/card.png)
 
+![The guide, searched for "dials"](docs/screenshots/guide.png)
+
 ## Features
 
 - **SD card**: what it loads (program, safety program, firmware, IP addresses), firmware
   versions, missing files, and the PLC's own record of the last load (`SDCARD.RDY`).
 - **Network**: finds PROFINET devices by name and the CPU by its address and open ports. With
   Npcap it finds them even when the PC is on another subnet.
+- **Guide**: what every dial, light, button and screen message on the panel means, with a search
+  box. The same text is in [docs/guide.md](docs/guide.md).
 - **Copy Report**: everything as text, to paste into a message.
 
 ## Status
@@ -40,7 +44,7 @@ build.bat release
 ## Usage
 
 ```
-bin\ac500-card.exe [card folder] [--page card|network] [--scan]
+bin\ac500-card.exe [card folder] [--page card|network|guide] [--scan]
 ```
 
 A card in a reader opens by itself. The log is in `%LOCALAPPDATA%\ac500-card`.
@@ -51,7 +55,7 @@ A card in a reader opens by itself. The log is in `%LOCALAPPDATA%\ac500-card`.
 
 ## Docs
 
-[AC500 notes](docs/ac500.md): display, SD card, safety CPU, ports, and the manual page for each.
+[Panel guide](docs/guide.md): dials, lights, display, SD card, with the manual page for each.
 
 ## Third-party
 

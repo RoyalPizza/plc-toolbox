@@ -29,6 +29,7 @@ constexpr uint32_t WARNING_COLOR = 0xFFB627; // marigold
 constexpr uint32_t TOOL_CARD = 0x35C9C9;     // teal
 constexpr uint32_t TOOL_COPY = 0x5B8DEF;     // cornflower
 constexpr uint32_t TOOL_SCAN = 0xB57BFF;     // lavender
+constexpr uint32_t TOOL_GUIDE = 0xFFE14D;    // lemon
 constexpr uint32_t CLOSE_HOVER = 0xC42B1C;   // Windows' own red
 
 constexpr float FRAME_PADDING_X = 8.0f;
@@ -154,6 +155,7 @@ void theme_apply(float dpi_scale)
     colors.tool_reload = rgb_u32(OK_COLOR);
     colors.tool_copy = rgb_u32(TOOL_COPY);
     colors.tool_scan = rgb_u32(TOOL_SCAN);
+    colors.tool_guide = rgb_u32(TOOL_GUIDE);
 
     style.ScaleAllSizes(dpi_scale);
     style.FontScaleDpi = dpi_scale;

@@ -1,6 +1,8 @@
 // Checks for the card reader and the network frames. Run from the repo root; prints each failure
 // and exits non-zero if there is any.
 #include "card.hpp"
+#include "file.hpp"
+#include "guide.hpp"
 #include "log.hpp"
 #include "net/frames.hpp"
 #include "net/net_scan.hpp"
@@ -22,6 +24,7 @@ static void test_not_a_card();
 static void test_dcp();
 static void test_arp();
 static void test_guess();
+static void test_guide();
 
 int main()
 {
@@ -33,6 +36,7 @@ int main()
     test_dcp();
     test_arp();
     test_guess();
+    test_guide();
     log_output(failures == 0 ? "all tests passed" : "%d failed", failures);
     return failures == 0 ? 0 : 1;
 }
@@ -203,4 +207,40 @@ static void test_guess()
     device.mac = { 0x00, 0x24, 0x59, 0x01, 0x02, 0x03 };
     check(net_scan_guess(device) == "AC500 CPU", "ABB address and programming port");
     check(net_scan_ports_text(device) == "11740 programming, 502 Modbus", "ports as text");
+}
+
+static void test_guide()
+{
+    std::string text;
+    check(file_read_all("docs/guide.md", text), "the guide is there");
+    Guide guide;
+    guide_parse(text, guide);
+    check(guide.sections.size() > 10, "guide: sections");
+    for (const GuideSection& section : guide.sections)
+    {
+        check(!section.blocks.empty(), section.title.c_str());
+        for (const GuideBlock& block : section.blocks)
+        {
+            for (const std::vector<std::string>& row : block.rows)
+            {
+                check(row.size() == block.rows.front().size(),
+                      "guide: rows as wide as the header");
+            }
+        }
+    }
+
+    Guide found;
+    guide_filter(guide, "deletes PASSWORD", found);
+    check(found.sections.size() == 1 && found.sections[0].blocks.size() == 1,
+          "guide search: one table");
+    check(found.sections.size() == 1 && found.sections[0].blocks[0].rows.size() == 2 &&
+              found.sections[0].blocks[0].rows[1][1] == "C",
+          "guide search: header and the FC row");
+    guide_filter(guide, "lights cd522", found);
+    check(found.sections.size() == 1 && found.sections[0].blocks[0].rows.size() > 3,
+          "guide search: a matching title keeps its whole section");
+    guide_filter(guide, "", found);
+    check(found.sections.size() == guide.sections.size(), "guide search: empty shows all");
+    guide_filter(guide, "zzz", found);
+    check(found.sections.empty(), "guide search: nothing found");
 }

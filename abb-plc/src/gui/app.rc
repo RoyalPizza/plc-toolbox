@@ -8,6 +8,9 @@
 // The logo. Explorer and the taskbar show it; the window loads it too (gui_main.cpp).
 1 ICON "assets\\ac500-card.ico"
 
+// The Guide page's text (gui_main.cpp).
+2 RCDATA "docs\\guide.md"
+
 // Per-monitor DPI, no admin, modern common controls (app.manifest).
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "src\\gui\\app.manifest"
 

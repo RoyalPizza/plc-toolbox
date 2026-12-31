@@ -2,13 +2,15 @@
 // with it, and finds the PLC on the network. Never writes to the card or the PLC.
 //
 //   ac500-card.exe [<card folder>]
-//   --page card|network   the page to show first
+//   --page card|network|guide   the page to show first
+//   --search <text>       what to look for in the guide
 //   --scan                start a network scan straight away
 //   --screenshot <out.bmp> [--delay <ms>]
 //                         save the window after the delay and quit (for checking the UI)
 #include "card.hpp"
 #include "file.hpp"
 #include "gui/card_view.hpp"
+#include "gui/guide_view.hpp"
 #include "gui/network_view.hpp"
 #include "gui/theme.hpp"
 #include "log.hpp"
@@ -48,6 +50,7 @@ constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 50;
 constexpr int DEFAULT_SCREENSHOT_DELAY_MS = 500;
 constexpr int RESOURCE_APP_ICON = 1; // app.rc
+constexpr int RESOURCE_GUIDE = 2;
 
 // Fonts (themes/matsuri.md): the textbook font is face 1 of its file, and draws \ and ~ as
 // other signs, so those two come from Segoe UI.
@@ -88,6 +91,7 @@ enum class Page
 {
     CARD,
     NETWORK,
+    GUIDE,
 };
 
 enum class ToolIcon
@@ -97,6 +101,7 @@ enum class ToolIcon
     RELOAD,
     COPY,
     SCAN,
+    GUIDE,
 };
 
 // The window, the GPU, the open card and the UI state. One window per process.
@@ -135,6 +140,7 @@ struct Gui
     CardReport card;
     NetworkView network;
     bool network_changed = false;
+    GuideView guide;
     std::string status;
 
     bool scan_at_start = false;
@@ -155,6 +161,7 @@ static void create_render_target();
 static void destroy_render_target();
 static void setup_imgui();
 static ImFont* add_font_file(const char* name, int face, bool merge, const ImWchar* excluded);
+static void load_guide();
 static void find_card_drives();
 static void open_card(const std::string& folder);
 static void pick_card_folder();
@@ -231,6 +238,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     gui.dpi_scale = (float)GetDpiForWindow(gui.hwnd) / (float)USER_DEFAULT_SCREEN_DPI;
     setup_imgui();
     network_view_init(gui.network, gui.hwnd, SCAN_MESSAGE);
+    load_guide();
     find_card_drives();
     if (!folder.empty())
     {
@@ -476,7 +484,14 @@ static bool read_command_line(std::string& folder)
         bool has_next = i + 1 < count && utf8_from_wide(arguments[i + 1], next);
         if (argument == "--page" && has_next)
         {
-            gui.page = next == "network" ? Page::NETWORK : Page::CARD;
+            gui.page = next == "network" ? Page::NETWORK
+                       : next == "guide" ? Page::GUIDE
+                                         : Page::CARD;
+            i++;
+        }
+        else if (argument == "--search" && has_next)
+        {
+            guide_view_search(gui.guide, next);
             i++;
         }
         else if (argument == "--scan")
@@ -624,6 +639,19 @@ static ImFont* add_font_file(const char* name, int face, bool merge, const ImWch
     return ImGui::GetIO().Fonts->AddFontFromFileTTF(path.c_str(), UI_FONT_SIZE, &config);
 }
 
+static void load_guide()
+{
+    HRSRC found = FindResourceW(nullptr, MAKEINTRESOURCEW(RESOURCE_GUIDE), (LPCWSTR)RT_RCDATA);
+    HGLOBAL loaded = found != nullptr ? LoadResource(nullptr, found) : nullptr;
+    const char* text = loaded != nullptr ? (const char*)LockResource(loaded) : nullptr;
+    if (text == nullptr)
+    {
+        log_error("the guide is missing from the exe");
+        return;
+    }
+    guide_parse(std::string(text, SizeofResource(nullptr, found)), gui.guide.guide);
+}
+
 static void find_card_drives()
 {
     gui.card_drives.clear();
@@ -720,6 +748,11 @@ static void run_frame()
     {
         open_card(gui.card.folder);
     }
+    if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
+    {
+        gui.page = Page::GUIDE;
+        gui.select_page = true;
+    }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O))
     {
         pick_card_folder();
@@ -786,6 +819,11 @@ static void draw_menu()
     }
     if (ImGui::BeginMenu("Help"))
     {
+        if (ImGui::MenuItem("Panel Guide", "F1"))
+        {
+            gui.page = Page::GUIDE;
+            gui.select_page = true;
+        }
         if (ImGui::MenuItem("About AC500 Card"))
         {
             gui.show_about = true;
@@ -968,6 +1006,12 @@ static void draw_toolbar()
     {
         copy_report();
     }
+    ImGui::SameLine();
+    if (tool_button(ToolIcon::GUIDE, colors.tool_guide, "Guide"))
+    {
+        gui.page = Page::GUIDE;
+        gui.select_page = true;
+    }
     if (!open_drive.empty())
     {
         open_card(open_drive);
@@ -1046,6 +1090,13 @@ static void draw_tool_icon(ToolIcon icon, ImDrawList* draw, ImVec2 center, float
                                 ImVec2(x + half * 0.9f, y + half), color, line);
             break;
 
+        case ToolIcon::GUIDE: // an open book
+            draw->AddRectFilled(ImVec2(x - half, y - half * 0.75f),
+                                ImVec2(x - line * 0.5f, y + half * 0.75f), color, line);
+            draw->AddRectFilled(ImVec2(x + line * 0.5f, y - half * 0.75f),
+                                ImVec2(x + half, y + half * 0.75f), color, line);
+            break;
+
         case ToolIcon::SCAN:
             draw->AddCircle(ImVec2(x - half * 0.2f, y - half * 0.2f), half * 0.7f, color, 0, line);
             draw->AddLine(ImVec2(x + half * 0.35f, y + half * 0.35f), ImVec2(x + half, y + half),
@@ -1080,6 +1131,9 @@ static void draw_pages()
     ImGuiTabItemFlags network = gui.select_page && gui.page == Page::NETWORK
                                     ? ImGuiTabItemFlags_SetSelected
                                     : ImGuiTabItemFlags_None;
+    ImGuiTabItemFlags guide = gui.select_page && gui.page == Page::GUIDE
+                                  ? ImGuiTabItemFlags_SetSelected
+                                  : ImGuiTabItemFlags_None;
     gui.select_page = false;
     if (ImGui::BeginTabItem("SD Card", nullptr, card))
     {
@@ -1099,6 +1153,13 @@ static void draw_pages()
     {
         ImGui::BeginChild("network page", ImVec2(0.0f, height));
         network_view_draw(gui.network, gui.dpi_scale);
+        ImGui::EndChild();
+        ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Guide", nullptr, guide))
+    {
+        ImGui::BeginChild("guide page", ImVec2(0.0f, height));
+        guide_view_draw(gui.guide, gui.dpi_scale);
         ImGui::EndChild();
         ImGui::EndTabItem();
     }

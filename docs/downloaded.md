@@ -73,7 +73,7 @@ Rockwell's site, so the script cannot fetch it; `1756-in050` replaces it.
 - `3ADR011074` System manual: overview
 - `3ADR025091M0212` AC500-S safety user manual V1.3.2: safety CPU switches, LEDs, updates
 
-What we use from them, by page: `abb-plc/docs/ac500.md`.
+What we use from them, by page: `abb-plc/docs/guide.md`.
 
 ### opener/, wireshark/, npcap/
 - `opener/` Selected source files from OpENer (ODVA's open-source EtherNet/IP stack, adapted BSD license, see `LICENSE.txt`)

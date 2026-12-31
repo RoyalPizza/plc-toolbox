@@ -21,7 +21,9 @@ the PLC on the network.
 ## Layout and checks
 - `src/card`: reads and checks a card. `src/net/`: frames, Npcap, the scan. `src/gui/`: the app.
 - `samples/`: made-up cards for tests and screenshots.
-- `docs/ac500.md`: the facts, with manual pages. Cite the page for any new rule.
+- `docs/guide.md`: the facts, with manual pages, for people at the panel. Built into the exe as the
+  Guide page (`src/guide`), which reads only headings, paragraphs, lists and tables. Cite the page
+  for any new fact.
 - `build.bat [release]`, then `bin\ac500-card-tests.exe` from this folder, after every change.
 - Look at the window: `bin\ac500-card.exe samples\bad-card --screenshot out.bmp`.
 - No real PLC is reachable from the dev machine. The owner runs it on site and sends the report.
