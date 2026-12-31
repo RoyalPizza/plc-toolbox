@@ -12,6 +12,8 @@ Not made by ABB.
 
 - **SD card**: what it loads (program, safety program, firmware, IP addresses), firmware
   versions, missing files, and the PLC's own record of the last load (`SDCARD.RDY`).
+- **Files**: every file and folder on the card with what it is for, as far as that is known.
+- **Versions**: searches inside the files for version numbers.
 - **Network**: finds PROFINET devices by name and the CPU by its address and open ports. With
   Npcap it finds them even when the PC is on another subnet.
 - **Guide**: what every dial, light, button and screen message on the panel means, with a search

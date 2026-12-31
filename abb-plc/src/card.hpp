@@ -66,8 +66,10 @@ struct CardReport
     std::string folder; // UTF-8, with a trailing backslash
     std::string name;   // short name for the status bar
     std::vector<CardFile> files;
-    bool files_cut_off = false; // too many files to be a memory card
-    std::string base;           // folder of SDCARD.INI inside the card, "" or "x/"
+    std::vector<std::string> folders; // every folder, so empty ones show too
+    std::vector<std::string> cards;   // folders with an SDCARD.INI: "" or "x/", nearest first
+    bool files_cut_off = false;       // too many files to be a memory card
+    std::string base;                 // folder of SDCARD.INI inside the card, "" or "x/"
     int ini_file = -1;
     int result_file = -1;
     int function_of_card = -1; // -1: not given
@@ -80,8 +82,9 @@ struct CardReport
 };
 
 // Reads the card in folder (UTF-8). Returns false if the folder can't be read; a folder that
-// isn't a memory card still gives a report that says so.
-bool card_load(const std::string& folder, CardReport& out);
+// isn't a memory card still gives a report that says so. card picks one of CardReport::cards when
+// the folder holds several; "" takes the first.
+bool card_load(const std::string& folder, const std::string& card, CardReport& out);
 
 // True if an SDCARD.INI is at the top of folder.
 bool card_is_present(const std::string& folder);

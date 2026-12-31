@@ -3,6 +3,8 @@
 //
 //   ac500-card.exe [<card folder>]
 //   --page card|network|guide   the page to show first
+//   --tab <name>          the card tab to show first, such as Files
+//   --find-versions       search the card for versions straight away
 //   --search <text>       what to look for in the guide
 //   --scan                start a network scan straight away
 //   --screenshot <out.bmp> [--delay <ms>]
@@ -137,13 +139,14 @@ struct Gui
     bool select_page = true;
     std::vector<std::string> card_drives; // "E:\" for each removable drive with an SDCARD.INI
     bool has_card = false;
-    CardReport card;
+    CardView card;
     NetworkView network;
     bool network_changed = false;
     GuideView guide;
     std::string status;
 
     bool scan_at_start = false;
+    bool find_versions_at_start = false;
     std::string screenshot_path;
     ULONGLONG screenshot_at = 0;
 };
@@ -163,7 +166,7 @@ static void setup_imgui();
 static ImFont* add_font_file(const char* name, int face, bool merge, const ImWchar* excluded);
 static void load_guide();
 static void find_card_drives();
-static void open_card(const std::string& folder);
+static void open_card(const std::string& folder, const std::string& card);
 static void pick_card_folder();
 static void copy_report();
 static void run_frame();
@@ -242,11 +245,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     find_card_drives();
     if (!folder.empty())
     {
-        open_card(folder);
+        open_card(folder, "");
     }
     else if (!gui.card_drives.empty())
     {
-        open_card(gui.card_drives.front());
+        open_card(gui.card_drives.front(), "");
+    }
+    if (gui.find_versions_at_start)
+    {
+        card_view_search_versions(gui.card);
     }
     if (gui.scan_at_start)
     {
@@ -489,6 +496,15 @@ static bool read_command_line(std::string& folder)
                                          : Page::CARD;
             i++;
         }
+        else if (argument == "--tab" && has_next)
+        {
+            gui.card.open_tab = next;
+            i++;
+        }
+        else if (argument == "--find-versions")
+        {
+            gui.find_versions_at_start = true;
+        }
         else if (argument == "--search" && has_next)
         {
             guide_view_search(gui.guide, next);
@@ -671,15 +687,15 @@ static void find_card_drives()
     }
 }
 
-static void open_card(const std::string& folder)
+static void open_card(const std::string& folder, const std::string& card)
 {
     CardReport report;
-    if (!card_load(folder, report))
+    if (!card_load(folder, card, report))
     {
         gui.status = "Can't read that folder.";
         return;
     }
-    gui.card = report;
+    card_view_set(gui.card, report);
     gui.has_card = true;
     gui.status.clear();
 }
@@ -708,7 +724,7 @@ static void pick_card_folder()
         item->Release();
         if (!folder.empty())
         {
-            open_card(folder);
+            open_card(folder, "");
             gui.page = Page::CARD;
             gui.select_page = true;
         }
@@ -718,7 +734,7 @@ static void pick_card_folder()
 
 static void copy_report()
 {
-    std::string text = gui.has_card ? card_report_text(gui.card) : "";
+    std::string text = gui.has_card ? card_report_text(gui.card.report) : "";
     text += network_view_text(gui.network);
     ImGui::SetClipboardText(text.c_str());
     gui.status = "Report copied. Paste it into a message.";
@@ -746,7 +762,7 @@ static void run_frame()
     context->NextWindowData.MenuBarOffsetMinVal = ImVec2(0.0f, 0.0f);
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false) && gui.has_card)
     {
-        open_card(gui.card.folder);
+        open_card(gui.card.report.folder, gui.card.report.base);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
     {
@@ -804,7 +820,7 @@ static void draw_menu()
         }
         if (ImGui::MenuItem("Reload", "F5", false, gui.has_card))
         {
-            open_card(gui.card.folder);
+            open_card(gui.card.report.folder, gui.card.report.base);
         }
         if (ImGui::MenuItem("Copy Report"))
         {
@@ -983,7 +999,7 @@ static void draw_toolbar()
     ImGui::BeginDisabled(!gui.has_card);
     if (tool_button(ToolIcon::RELOAD, colors.tool_reload, "Reload"))
     {
-        open_card(gui.card.folder);
+        open_card(gui.card.report.folder, gui.card.report.base);
     }
     ImGui::EndDisabled();
     toolbar_divider();
@@ -1014,7 +1030,7 @@ static void draw_toolbar()
     }
     if (!open_drive.empty())
     {
-        open_card(open_drive);
+        open_card(open_drive, "");
         gui.page = Page::CARD;
         gui.select_page = true;
     }
@@ -1140,7 +1156,11 @@ static void draw_pages()
         ImGui::BeginChild("card page", ImVec2(0.0f, height));
         if (gui.has_card)
         {
-            card_view_draw(gui.card, gui.dpi_scale);
+            std::string picked;
+            if (card_view_draw(gui.card, gui.dpi_scale, picked))
+            {
+                open_card(gui.card.report.folder, picked);
+            }
         }
         else
         {
@@ -1188,9 +1208,9 @@ static void draw_status_bar()
     std::string left = gui.status;
     if (left.empty())
     {
-        left = gui.has_card
-                   ? gui.card.name + "  " + std::to_string(gui.card.files.size()) + " files"
-                   : "No card open";
+        left = gui.has_card ? gui.card.report.name + "  " +
+                                  std::to_string(gui.card.report.files.size()) + " files"
+                            : "No card open";
     }
     float gap = ImGui::GetStyle().ItemSpacing.x;
     ImGui::SetCursorPosX(gap);

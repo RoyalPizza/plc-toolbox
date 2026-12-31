@@ -73,7 +73,9 @@ constexpr std::array<KnownItem, 7> KNOWN_ITEMS = { {
 } };
 
 static void scan_files(CardReport& report);
-static void find_control_files(CardReport& report);
+static void find_control_files(CardReport& report, const std::string& card);
+static bool nearer_first(const std::string& a, const std::string& b);
+static bool in_card(const CardReport& report, const std::string& path);
 static void read_items(CardReport& report, const IniFile& ini);
 static void add_item(CardReport& report, const IniFile& ini, const IniEntry& entry,
                      const char* group, bool active);
@@ -100,7 +102,7 @@ static bool contains(const std::string& text, const char* part);
 static std::string clean_path(const std::string& value);
 static std::string ip_addresses(const IniFile& ini);
 
-bool card_load(const std::string& folder, CardReport& out)
+bool card_load(const std::string& folder, const std::string& card, CardReport& out)
 {
     out = CardReport{};
     out.folder = folder;
@@ -121,7 +123,7 @@ bool card_load(const std::string& folder, CardReport& out)
     }
 
     scan_files(out);
-    find_control_files(out);
+    find_control_files(out, card);
 
     IniFile ini;
     std::vector<int> bad_lines;
@@ -152,7 +154,13 @@ bool card_is_present(const std::string& folder)
 
 std::string card_report_text(const CardReport& report)
 {
-    std::string text = "AC500 card report: " + report.name + "\r\n\r\n";
+    std::string text = "AC500 card report: " + report.name + "\r\n";
+    if (report.cards.size() > 1)
+    {
+        text += "This folder holds " + std::to_string(report.cards.size()) +
+                " cards. This report is for: " + report.base + "\r\n";
+    }
+    text += "\r\n";
     for (const CardFact& fact : report.facts)
     {
         text += fact.label + ": " + fact.value + "\r\n";
@@ -313,6 +321,12 @@ static void scan_files(CardReport& report)
     while (!error && it != end)
     {
         std::error_code entry_error;
+        std::string folder;
+        if (it->is_directory(entry_error) &&
+            utf8_from_wide(it->path().generic_wstring().c_str(), folder))
+        {
+            report.folders.push_back(folder.substr(std::min(report.folder.size(), folder.size())));
+        }
         if (it->is_regular_file(entry_error))
         {
             if (report.files.size() >= MAX_FILES)
@@ -338,28 +352,27 @@ static void scan_files(CardReport& report)
     }
 }
 
-// SDCARD.INI nearest the top, and the SDCARD.RDY next to it.
-static void find_control_files(CardReport& report)
+// The wanted card's SDCARD.INI, else the one nearest the top, and the SDCARD.RDY next to it.
+static void find_control_files(CardReport& report, const std::string& card)
 {
-    size_t best_depth = 0;
-    for (size_t i = 0; i < report.files.size(); i++)
+    for (const CardFile& file : report.files)
     {
-        const std::string& path = report.files[i].path;
-        if (lower(file_name_of(path)) != INI_NAME)
+        if (lower(file_name_of(file.path)) == INI_NAME)
         {
-            continue;
+            report.cards.push_back(file.path.substr(0, file.path.size() - strlen(INI_NAME)));
         }
-        size_t depth = (size_t)std::count(path.begin(), path.end(), '/');
-        if (report.ini_file < 0 || depth < best_depth)
-        {
-            report.ini_file = (int)i;
-            best_depth = depth;
-        }
+    }
+    std::stable_sort(report.cards.begin(), report.cards.end(), nearer_first);
+    if (!report.cards.empty())
+    {
+        bool found =
+            std::find(report.cards.begin(), report.cards.end(), card) != report.cards.end();
+        report.base = found ? card : report.cards.front();
+        report.ini_file = find_file(report, INI_NAME);
     }
     if (report.ini_file >= 0)
     {
         const std::string& path = report.files[(size_t)report.ini_file].path;
-        report.base = path.substr(0, path.size() - strlen(INI_NAME));
         if (report.files[(size_t)report.ini_file].size <= MAX_TEXT_FILE)
         {
             file_read_all(report.folder + path, report.ini_text);
@@ -372,6 +385,17 @@ static void find_control_files(CardReport& report)
         file_read_all(report.folder + report.files[(size_t)report.result_file].path,
                       report.result_text);
     }
+}
+
+static bool nearer_first(const std::string& a, const std::string& b)
+{
+    return std::count(a.begin(), a.end(), '/') < std::count(b.begin(), b.end(), '/');
+}
+
+// A folder can hold several cards: only files under the chosen one count for it.
+static bool in_card(const CardReport& report, const std::string& path)
+{
+    return path.compare(0, report.base.size(), report.base) == 0;
 }
 
 static void read_items(CardReport& report, const IniFile& ini)
@@ -897,7 +921,8 @@ static int find_safety_file(const CardReport& report)
         std::string path = lower(report.files[i].path);
         bool firmware = contains(path, "firmware") || ends_with(path, ".sig");
         bool named = contains(path, "sm560") || contains(path, "safety");
-        if (ends_with(path, ".prg") || (named && !firmware))
+        if (in_card(report, report.files[i].path) &&
+            (ends_with(path, ".prg") || (named && !firmware)))
         {
             return (int)i;
         }
@@ -910,7 +935,8 @@ static int find_loose_firmware(const CardReport& report)
     for (size_t i = 0; i < report.files.size(); i++)
     {
         std::string name = lower(file_name_of(report.files[i].path));
-        if (contains(name, "systemfirmware") && !ends_with(name, ".sig"))
+        if (in_card(report, report.files[i].path) && contains(name, "systemfirmware") &&
+            !ends_with(name, ".sig"))
         {
             return (int)i;
         }

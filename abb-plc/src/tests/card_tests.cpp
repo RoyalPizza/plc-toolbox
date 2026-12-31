@@ -1,11 +1,13 @@
 // Checks for the card reader and the network frames. Run from the repo root; prints each failure
 // and exits non-zero if there is any.
 #include "card.hpp"
+#include "card_tree.hpp"
 #include "file.hpp"
 #include "guide.hpp"
 #include "log.hpp"
 #include "net/frames.hpp"
 #include "net/net_scan.hpp"
+#include "version_search.hpp"
 
 #include <cstring>
 #include <string>
@@ -25,6 +27,9 @@ static void test_dcp();
 static void test_arp();
 static void test_guess();
 static void test_guide();
+static void test_several_cards();
+static void test_tree();
+static void test_version_search();
 
 int main()
 {
@@ -37,6 +42,9 @@ int main()
     test_arp();
     test_guess();
     test_guide();
+    test_several_cards();
+    test_tree();
+    test_version_search();
     log_output(failures == 0 ? "all tests passed" : "%d failed", failures);
     return failures == 0 ? 0 : 1;
 }
@@ -90,7 +98,7 @@ static void test_versions()
 static void test_good_card()
 {
     CardReport report;
-    check(card_load("samples/good-card", report), "good card loads");
+    check(card_load("samples/good-card", "", report), "good card loads");
     check(report.function_of_card == 3, "good card: FunctionOfCard");
     check(report.items.size() == 4, "good card: four items on");
     check(fact(report, "CPU firmware") == "3.7.0.99 (loads if different)", "good card: firmware");
@@ -107,7 +115,7 @@ static void test_good_card()
 static void test_program_only()
 {
     CardReport report;
-    check(card_load("samples/program-only", report), "program-only card loads");
+    check(card_load("samples/program-only", "", report), "program-only card loads");
     check(report.function_of_card == 1, "program-only: FunctionOfCard");
     check(report.items.size() == 2, "program-only: two items on");
     check(report.items.size() == 2 && report.items[1].name == "Safety program" &&
@@ -124,7 +132,7 @@ static void test_program_only()
 static void test_bad_card()
 {
     CardReport report;
-    check(card_load("samples/bad-card\\", report), "bad card loads");
+    check(card_load("samples/bad-card\\", "", report), "bad card loads");
     check(has_finding(report, Severity::WARNING, "MEMORY CARD"), "bad card: extra folder");
     check(has_finding(report, Severity::PROBLEM, ".sig is missing"), "bad card: signature");
     check(has_finding(report, Severity::PROBLEM, "Version.txt"), "bad card: Version.txt");
@@ -141,9 +149,9 @@ static void test_bad_card()
 static void test_not_a_card()
 {
     CardReport report;
-    check(card_load("assets", report), "a folder that isn't a card still gives a report");
+    check(card_load("assets", "", report), "a folder that isn't a card still gives a report");
     check(has_finding(report, Severity::PROBLEM, "No SDCARD.INI"), "not a card: says so");
-    check(!card_load("samples/nothing-here", report), "a missing folder fails");
+    check(!card_load("samples/nothing-here", "", report), "a missing folder fails");
 }
 
 static void test_dcp()
@@ -243,4 +251,70 @@ static void test_guide()
     check(found.sections.size() == guide.sections.size(), "guide search: empty shows all");
     guide_filter(guide, "zzz", found);
     check(found.sections.empty(), "guide search: nothing found");
+}
+
+// The samples folder holds three cards, as a package with a firmware and a program card does.
+static void test_several_cards()
+{
+    CardReport report;
+    check(card_load("samples", "", report), "a folder of cards loads");
+    check(report.cards.size() == 3, "several cards: all found");
+    check(card_load("samples", "good-card/", report) && report.function_of_card == 3,
+          "several cards: the wanted one is read");
+    check(fact(report, "CPU firmware") == "3.7.0.99 (loads if different)",
+          "several cards: its firmware");
+    check(card_load("samples", "program-only/", report) && report.function_of_card == 1,
+          "several cards: another one");
+    check(fact(report, "CPU firmware").find("None on this card") == 0,
+          "several cards: firmware of the others doesn't count");
+}
+
+static void test_tree()
+{
+    CardReport report;
+    std::vector<CardNode> tree;
+    check(card_load("samples/program-only", "", report), "tree: card loads");
+    card_tree_build(report, tree);
+    // USERDATA, COUPLER, config, USERPRG, app, crc, SDCARD.INI
+    check(tree.size() == 7, "tree: every file and folder once");
+    check(tree.size() == 7 && tree[0].name == "USERDATA" && tree[0].next == 6 &&
+              tree[1].name == "COUPLER" && tree[1].next == 3 && tree[1].depth == 1 &&
+              tree[6].name == "SDCARD.INI" && tree[6].next == 7,
+          "tree: order and extent");
+    for (const CardNode& node : tree)
+    {
+        check(node.certainty != Certainty::UNKNOWN, node.name.c_str());
+    }
+    Certainty certainty = Certainty::LIKELY;
+    check(card_purpose("a/holiday.jpg", false, certainty).empty() &&
+              certainty == Certainty::UNKNOWN,
+          "purpose: says when it doesn't know");
+    check(card_purpose("FIRMWARE/CPUFW/3_8_1", true, certainty) == "Version 3.8.1.",
+          "purpose: version folder");
+    check(card_purpose("X/AC500_V3_SystemFirmware_V3.8.1.58.tar.bz2.sig", false, certainty)
+                  .rfind("Signature", 0) == 0,
+          "purpose: a signature, not the firmware");
+}
+
+static void test_version_search()
+{
+    std::vector<VersionHit> hits;
+    std::string bytes = std::string("\0\7target V3.8.1.58 ok\0", 22) +
+                        "1.2 and 12345678.1.2 and " + "1.2.3.4.5 and 3.8.1.58";
+    version_search_bytes(bytes, 0, hits);
+    check(hits.size() == 1 && hits[0].version == "3.8.1.58" && hits[0].count == 2,
+          "version search: finds and counts, ignores what isn't one");
+    check(hits.size() == 1 && hits[0].around == "target V3.8.1.58 ok", "version search: context");
+    hits.clear();
+    std::string wide = "x"; // so the text starts at an odd place
+    for (char c : std::string("v3.8.1!"))
+    {
+        wide += c;
+        wide += '\0';
+    }
+    version_search_bytes(wide, 0, hits);
+    check(hits.size() == 1 && hits[0].version == "3.8.1", "version search: two-byte text");
+    hits.clear();
+    version_search_bytes("", 0, hits);
+    check(hits.empty(), "version search: an empty file");
 }
