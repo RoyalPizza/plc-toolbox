@@ -27,6 +27,8 @@
 constexpr int STATUS_EVERY_MS = 60000;
 constexpr int SHORTEST_PERIOD_MS = 10;
 constexpr int DEFAULT_ROWS = 50;
+constexpr int MAX_KEEP_DAYS = 36500;
+constexpr int64_t DAY_MS = 86400000;
 constexpr int CLOSE_WAIT_MS = 4500; // Windows ends the program 5 s after its console closes
 constexpr long MAX_NAMES_FILE = 64 * 1024 * 1024;
 
@@ -44,6 +46,8 @@ static const char* USAGE =
     "       condition: true | false | above <limit> | below <limit> | outside <low> <high>\n"
     "       options:   --severity low|medium|high   --message <text>\n"
     "                  --deadband <amount>   --delay <ms>\n"
+    "  datalogger keep <file> <days>|forever [--yes]         how long values are kept; for ever\n"
+    "                                                        unless set here\n"
     "  datalogger remove <file> plc <plc> --with-history\n"
     "  datalogger remove <file> group <plc> <group>          what was logged stays\n"
     "  datalogger remove <file> tag <plc> <tag>\n"
@@ -71,6 +75,7 @@ static int command_add_tag(const std::vector<std::string>& args);
 static int command_add_tags(const std::vector<std::string>& args);
 static int command_set_deadband(const std::vector<std::string>& args);
 static int command_add_alarm(const std::vector<std::string>& args);
+static int command_keep(const std::vector<std::string>& args);
 static int command_remove(const std::vector<std::string>& args);
 static int command_list(const std::vector<std::string>& args);
 static int command_browse(const std::vector<std::string>& args);
@@ -94,6 +99,7 @@ static bool good_address(const std::string& address);
 static bool read_names(const std::string& path, std::vector<std::string>& names);
 static void stop_freezing();
 static std::string time_text(int64_t time_ms);
+static std::string keep_text(int days);
 static BOOL WINAPI on_console_event(DWORD event);
 
 int wmain(int argc, wchar_t** argv)
@@ -119,21 +125,14 @@ static int run_command(const std::vector<std::string>& args)
         int (*run)(const std::vector<std::string>& args);
     };
     static const Command COMMANDS[] = {
-        { "create", command_create },
-        { "add-plc", command_add_plc },
-        { "add-group", command_add_group },
-        { "add-tag", command_add_tag },
-        { "add-tags", command_add_tags },
-        { "set-deadband", command_set_deadband },
-        { "add-alarm", command_add_alarm },
-        { "remove", command_remove },
-        { "list", command_list },
-        { "browse", command_browse },
-        { "run", command_run },
-        { "status", command_status },
-        { "values", command_values },
-        { "history", command_history },
-        { "alarms", command_alarms },
+        { "create", command_create },       { "add-plc", command_add_plc },
+        { "add-group", command_add_group }, { "add-tag", command_add_tag },
+        { "add-tags", command_add_tags },   { "set-deadband", command_set_deadband },
+        { "add-alarm", command_add_alarm }, { "keep", command_keep },
+        { "remove", command_remove },       { "list", command_list },
+        { "browse", command_browse },       { "run", command_run },
+        { "status", command_status },       { "values", command_values },
+        { "history", command_history },     { "alarms", command_alarms },
     };
     for (const Command& command : COMMANDS)
     {
@@ -433,6 +432,57 @@ static int command_add_alarm(const std::vector<std::string>& args)
     return ok ? 0 : 1;
 }
 
+// Only sets how long. A running logger does the deleting.
+static int command_keep(const std::vector<std::string>& args)
+{
+    int days = 0;
+    bool yes = args.size() == 4 && args[3] == "--yes";
+    if (args.size() != 3 && !yes)
+    {
+        return usage();
+    }
+    if (args[2] != "forever" && (!read_whole(args[2], 1, days) || days > MAX_KEEP_DAYS))
+    {
+        log_error("keep for how long? A number of days from 1 to %d, or forever", MAX_KEEP_DAYS);
+        return 1;
+    }
+    Store store;
+    Config config;
+    if (!open_file(args[1], StoreUse::CONFIGURE, store, config))
+    {
+        return 1;
+    }
+
+    bool shorter = days > 0 && (config.keep_days == 0 || days < config.keep_days);
+    bool ok = true;
+    if (shorter && !yes)
+    {
+        StoreOld old;
+        int64_t before_ms = plc_wall_ms() - days * DAY_MS;
+        ok = store_count_old(store, before_ms, old) || say_store_error();
+        if (ok && old.values + old.alarms + old.states > 0)
+        {
+            log_error(
+                "nothing is changed yet. Keeping %d days deletes what is from before %s: %lld "
+                "of %lld values, %lld alarms and %lld PLC states, for good, when the logger "
+                "runs next. Add --yes to do it",
+                days, time_text(before_ms).c_str(), (long long)old.values,
+                (long long)old.all_values, (long long)old.alarms, (long long)old.states);
+            ok = false;
+        }
+    }
+    if (ok)
+    {
+        ok = store_set_keep(store, days) || say_store_error();
+    }
+    if (ok)
+    {
+        log_info("%s", keep_text(days).c_str());
+    }
+    store_close(store);
+    return ok ? 0 : 1;
+}
+
 static int command_remove(const std::vector<std::string>& args)
 {
     if (args.size() < 4)
@@ -525,6 +575,7 @@ static int command_list(const std::vector<std::string>& args)
     {
         return 1;
     }
+    log_output("%s", keep_text(config.keep_days).c_str());
     for (size_t p = 0; p < config.plcs.size(); p++)
     {
         log_output("plc %s at %s", config.plcs[p].name.c_str(), config.plcs[p].address.c_str());
@@ -700,6 +751,7 @@ static int command_status(const std::vector<std::string>& args)
     log_output("%s", running    ? "a logger is running"
                      : alive_ms ? ("not running, last ran until " + time_text(alive_ms)).c_str()
                                 : "never ran");
+    log_output("%s", keep_text(config.keep_days).c_str());
     for (size_t p = 0; p < config.plcs.size(); p++)
     {
         PlcNow now;
@@ -1090,6 +1142,13 @@ static void stop_freezing()
     {
         SetConsoleMode(input, (mode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS);
     }
+}
+
+static std::string keep_text(int days)
+{
+    return days == 0   ? "values are kept for ever"
+           : days == 1 ? "values are kept for 1 day"
+                       : "values are kept for " + std::to_string(days) + " days";
 }
 
 // Local time, to the millisecond.

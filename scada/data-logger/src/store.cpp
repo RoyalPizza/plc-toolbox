@@ -151,6 +151,8 @@ static void read_alarm(sqlite3_stmt* statement, int column, Alarm& alarm);
 static bool bind_row(sqlite3_stmt* statement, const Row& row, int64_t recent_id);
 static bool step_once(sqlite3_stmt* statement);
 static int64_t next_run_id(Store& store);
+static bool ask_number(sqlite3_stmt* statement, int64_t& number);
+static bool commit(Store& store, bool ok);
 static bool end_alarm(Store& store, int64_t alarm_id, int64_t now_ms);
 static void take_last(sqlite3_stmt* statement, int column, Point& point);
 static void* take_lock(const char* path);
@@ -222,7 +224,8 @@ void store_close(Store& store)
         sqlite3_finalize(statement);
     }
     store.statements.clear();
-    for (sqlite3_stmt** statement : { &store.alive, &store.move, &store.forget })
+    for (sqlite3_stmt** statement : { &store.alive, &store.move, &store.forget,
+                                      &store.purge_newest, &store.purge_cut, &store.purge })
     {
         sqlite3_finalize(*statement);
         *statement = nullptr;
@@ -282,6 +285,16 @@ bool store_load_config(Store& store, Config& config)
         tag.name = column_text(statement, 2);
         tag.error = column_text(statement, 3);
         config.tags.push_back(tag);
+    }
+    if (!finish(store, statement))
+    {
+        return false;
+    }
+
+    statement = prepare(store, "SELECT value FROM meta WHERE key = 'keep_days'");
+    if (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        config.keep_days = sqlite3_column_int(statement, 0);
     }
     if (!finish(store, statement))
     {
@@ -424,13 +437,18 @@ bool store_begin_run(Store& store, int64_t now_ms)
                                 "SELECT point_id, t, type, good, value FROM recent_values "
                                 "WHERE id = ?1");
     store.forget = prepare(store, "DELETE FROM recent_values WHERE id < ?1");
-    if (store.alive == nullptr || store.move == nullptr || store.forget == nullptr)
+    store.purge_newest =
+        prepare(store, "SELECT MAX(t) FROM point_values WHERE point_id = ?1 AND t <= ?2");
+    store.purge_cut = prepare(store, "SELECT t FROM point_values WHERE point_id = ?1 AND t < ?2 "
+                                     "ORDER BY t LIMIT 1 OFFSET ?3");
+    store.purge = prepare(store, "DELETE FROM point_values WHERE point_id = ?1 AND t < ?2");
+    if (store.alive == nullptr || store.move == nullptr || store.forget == nullptr ||
+        store.purge_newest == nullptr || store.purge_cut == nullptr || store.purge == nullptr)
     {
         return fail_db(store);
     }
     sqlite3_busy_timeout(store.db, 0); // from here on nothing may hold up the loop
-    return execute(store, "PRAGMA cache_size = -32000") &&
-           execute(store, "PRAGMA wal_autocheckpoint = 4000");
+    return execute(store, "PRAGMA cache_size = -32000");
 }
 
 bool store_write(Store& store, const Row* rows, size_t count, const std::vector<StoreMove>& moves,
@@ -476,13 +494,8 @@ bool store_write(Store& store, const Row* rows, size_t count, const std::vector<
         sqlite3_bind_int64(store.alive, 3, alive_ms);
         ok = step_once(store.alive);
     }
-    if (!ok)
+    if (!commit(store, ok))
     {
-        fail_db(store);
-    }
-    if (!ok || !execute(store, "COMMIT"))
-    {
-        sqlite3_exec(store.db, "ROLLBACK", nullptr, nullptr, nullptr);
         return false;
     }
     store.run_id = run_id;
@@ -495,6 +508,114 @@ bool store_write_busy(Store& store, int64_t plc_id, int busy_percent)
     sqlite3_stmt* statement = prepare(store, "UPDATE plcs SET busy_percent = ?2 WHERE id = ?1");
     sqlite3_bind_int64(statement, 1, plc_id);
     sqlite3_bind_int(statement, 2, busy_percent);
+    sqlite3_step(statement);
+    return finish(store, statement);
+}
+
+bool store_purge_values(Store& store, const std::vector<int64_t>& point_ids, int64_t before_ms,
+                        int max_rows, size_t& done, int64_t& deleted)
+{
+    done = 0;
+    deleted = 0;
+    if (!execute(store, "BEGIN IMMEDIATE"))
+    {
+        return false;
+    }
+    bool ok = true;
+    while (ok && done < point_ids.size() && deleted < max_rows)
+    {
+        int64_t newest = 0;
+        int64_t cut = 0;
+        sqlite3_bind_int64(store.purge_newest, 1, point_ids[done]);
+        sqlite3_bind_int64(store.purge_newest, 2, before_ms);
+        ok = ask_number(store.purge_newest, newest);
+        if (ok && newest != 0)
+        {
+            // All before the newest, or as many as there is room for.
+            sqlite3_bind_int64(store.purge_cut, 1, point_ids[done]);
+            sqlite3_bind_int64(store.purge_cut, 2, newest);
+            sqlite3_bind_int64(store.purge_cut, 3, max_rows - deleted);
+            ok = ask_number(store.purge_cut, cut);
+            sqlite3_bind_int64(store.purge, 1, point_ids[done]);
+            sqlite3_bind_int64(store.purge, 2, cut != 0 ? cut : newest);
+            ok = ok && step_once(store.purge);
+            deleted += ok ? sqlite3_changes(store.db) : 0;
+        }
+        done += cut == 0 ? 1 : 0;
+    }
+    return commit(store, ok);
+}
+
+bool store_purge_events(Store& store, const Config& config, int64_t before_ms, int max_rows,
+                        int64_t& deleted)
+{
+    deleted = 0;
+    if (!execute(store, "BEGIN IMMEDIATE"))
+    {
+        return false;
+    }
+    sqlite3_stmt* statement =
+        prepare(store, "DELETE FROM alarm_events WHERE (alarm_id, began) IN "
+                       "(SELECT alarm_id, began FROM alarm_events "
+                       " WHERE began < ?1 AND ended < ?1 ORDER BY began LIMIT ?2)");
+    sqlite3_bind_int64(statement, 1, before_ms);
+    sqlite3_bind_int(statement, 2, max_rows);
+    sqlite3_step(statement);
+    bool ok = finish(store, statement);
+    deleted += ok ? sqlite3_changes(store.db) : 0;
+
+    for (size_t i = 0; ok && i < config.plcs.size(); i++)
+    {
+        statement = prepare(store, "DELETE FROM plc_states WHERE rowid IN "
+                                   "(SELECT rowid FROM plc_states WHERE plc_id = ?3 AND t < ?1 "
+                                   " AND rowid < (SELECT rowid FROM plc_states WHERE plc_id = ?3 "
+                                   "  AND t <= ?1 ORDER BY rowid DESC LIMIT 1) LIMIT ?2)");
+        sqlite3_bind_int64(statement, 1, before_ms);
+        sqlite3_bind_int(statement, 2, max_rows);
+        sqlite3_bind_int64(statement, 3, config.plcs[i].id);
+        sqlite3_step(statement);
+        ok = finish(store, statement);
+        deleted += ok ? sqlite3_changes(store.db) : 0;
+    }
+    return commit(store, ok);
+}
+
+bool store_count_old(Store& store, int64_t before_ms, StoreOld& old)
+{
+    old = StoreOld();
+    sqlite3_stmt* statement = prepare(
+        store, "SELECT COUNT(*), COALESCE(SUM(old - (old > 0)), 0), COALESCE(SUM(n), 0) FROM "
+               "(SELECT COUNT(*) AS n, SUM(t <= ?1) AS old FROM history GROUP BY point_id)");
+    sqlite3_bind_int64(statement, 1, before_ms);
+    if (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        old.values = sqlite3_column_int64(statement, 1);
+        old.all_values = sqlite3_column_int64(statement, 2);
+    }
+    if (!finish(store, statement))
+    {
+        return false;
+    }
+
+    statement = prepare(
+        store,
+        "SELECT (SELECT COUNT(*) FROM alarm_events WHERE began < ?1 AND ended < ?1), "
+        "(SELECT COUNT(*) FROM plc_states s WHERE s.t < ?1 AND s.rowid < "
+        " (SELECT MAX(n.rowid) FROM plc_states n WHERE n.plc_id = s.plc_id AND n.t <= ?1))");
+    sqlite3_bind_int64(statement, 1, before_ms);
+    if (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        old.alarms = sqlite3_column_int64(statement, 0);
+        old.states = sqlite3_column_int64(statement, 1);
+    }
+    return finish(store, statement);
+}
+
+bool store_set_keep(Store& store, int days)
+{
+    sqlite3_stmt* statement =
+        prepare(store, "INSERT OR REPLACE INTO meta (key, value) VALUES ('keep_days', ?1)");
+    sqlite3_bind_int(statement, 1, days);
     sqlite3_step(statement);
     return finish(store, statement);
 }
@@ -904,6 +1025,28 @@ static bool step_once(sqlite3_stmt* statement)
 {
     bool done = sqlite3_step(statement) == SQLITE_DONE;
     return sqlite3_reset(statement) == SQLITE_OK && done;
+}
+
+// The one number a statement gives, 0 if it gives none.
+static bool ask_number(sqlite3_stmt* statement, int64_t& number)
+{
+    number = sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int64(statement, 0) : 0;
+    return sqlite3_reset(statement) == SQLITE_OK;
+}
+
+// Ends a transaction: everything in it, or nothing if something went wrong.
+static bool commit(Store& store, bool ok)
+{
+    if (!ok)
+    {
+        fail_db(store);
+    }
+    if (ok && execute(store, "COMMIT"))
+    {
+        return true;
+    }
+    sqlite3_exec(store.db, "ROLLBACK", nullptr, nullptr, nullptr);
+    return false;
 }
 
 static int64_t next_run_id(Store& store)

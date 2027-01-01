@@ -88,6 +88,19 @@ message instead of 142 (`protocol-ethernet-ip.md` §16.2).
   any five seconds in which the loop did not get to look: the computer slept, or the program was held up.
   **(our choice)**
 
+**How long values are kept** is a setting of the logger, kept in its file (the owner's decision,
+2027-01-01): a number of days for the whole file, or for ever, which is the default.
+
+- The running logger deletes what is older: once through everything every six hours, 5,000 rows at a time
+  after a write, so that no pass gets long.
+- Of every point the newest row before the limit stays, however old. Without it nobody could say what held
+  at the limit, and a tag that has not changed for a year would have no value at all.
+- Alarms that ended before the limit go, and the states of a PLC but for the one that held then. An alarm
+  that is on stays.
+- The command that sets it deletes nothing itself. When a shorter time would cost something, it says how
+  much and wants `--yes`.
+- The limit goes by the computer's clock. One that is set years ahead while the logger runs deletes too much.
+
 ## D7. Quality, and the state of a PLC
 
 - PLC not reachable: every tag on it goes bad, once, and the PLC keeps its error text.
@@ -127,7 +140,7 @@ Preferred: the PLC decides, and sets a bool.
 ## D9. Not in the first version
 
 - Acknowledging alarms. That is an operator's action, so it comes with the screens.
-- Deleting old data. **The file grows without end**; see the measured numbers in the README.
+- Keeping some tags longer than others, or a summary of what is deleted.
 - A Windows service, reports, counters, other databases, writing to PLCs.
 - More than one connection per PLC.
 
@@ -139,6 +152,7 @@ Preferred: the PLC decides, and sets a bool.
 | Has the PLC changed? | Rockwell's change markers, in every message | **Look everything up on a timer**: wrong values in between. **A version tag in the PLC**: needs PLC code. **Read by name**: never wrong, less than half as many tags in a message. |
 | Program mode | Good, with a warning on the PLC | Everything bad |
 | Off time | A gap | Carry the last value across |
+| Old values | Deleted by the logger after a set number of days, for ever by default | **A file for each month**: deleting is instant, but every query has to look in several. **A time for each tag or group**: more to set up; can come later. **Shrinking the file** after deleting: needs as much room again and holds everything up. |
 | Config and values | One file | Two files, so that values can be thrown away by themselves |
 | Connections | One per PLC | A number per PLC, or more opened by itself when it cannot keep up |
 | Table layout | Recent rows apart, moved in bulk | **One table in order of point and time**: simplest, but wears out the disk. **One in order of time with an index**: the same, in the index. **One in order of time without**: cheap, but a tag's history is all over the file. **Writing once a minute**: loses a minute when killed. |
@@ -150,7 +164,7 @@ SQLite in WAL mode, so that others can read it while the logger writes. Times ar
 
 | Table | Holds |
 | --- | --- |
-| `meta` | `kind` = `datalogger`, `schema_version` = 2. |
+| `meta` | `kind` = `datalogger`, `schema_version` = 2, `keep_days` (0 or missing: for ever). |
 | `plcs` | name, address, and how busy its connection is in percent. |
 | `groups` | PLC, name, `period_ms`. |
 | `tags` | group, the name as it was added, and why it can't be read (empty when it can). |

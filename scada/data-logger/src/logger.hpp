@@ -45,6 +45,7 @@ struct LoggerCounts
     int64_t reads = 0;
     int longest_pass_ms = 0;
     int longest_write_ms = 0;
+    int longest_purge_ms = 0;
 };
 
 struct Logger
@@ -66,6 +67,12 @@ struct Logger
     int64_t next_write_ms = 0; // monotonic
     int64_t next_busy_ms = 0;
     bool write_failed = false; // said so already
+
+    // Deleting what is older than is kept: every few hours, once through all the points.
+    int64_t next_purge_ms = 0;   // monotonic
+    int64_t purge_before_ms = 0; // wall clock; 0 when no round is under way
+    size_t purge_at = 0;         // the next point
+    int64_t purged = 0;          // rows, in this round
     LoggerCounts counts;
 
     // Changed by the tests only.

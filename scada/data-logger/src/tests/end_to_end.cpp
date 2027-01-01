@@ -115,6 +115,27 @@ static int run_test()
     TerminateProcess(sim.hProcess, 0);
     finish(sim, 1000);
 
+    // Shortening it must not take anything by surprise.
+    std::string db = DATABASE;
+    int64_t before = ask("SELECT COUNT(*) FROM history");
+    sqlite3* file = nullptr;
+    sqlite3_open(DATABASE, &file);
+    sqlite3_exec(file,
+                 "INSERT INTO point_values VALUES (1, 1000, 1, 1, 1), (1, 2000, 1, 1, 2), "
+                 "(1, 3000, 1, 1, 3)",
+                 nullptr, nullptr, nullptr);
+    sqlite3_close(file);
+    check(logger("keep " + db + " 5") != 0 &&
+              ask("SELECT value FROM meta WHERE key = 'keep_days'") == 7,
+          "a shorter time is refused when values would go");
+    check(logger("keep " + db + " 5 --yes") == 0 &&
+              ask("SELECT value FROM meta WHERE key = 'keep_days'") == 5,
+          "unless told --yes");
+    check(ask("SELECT COUNT(*) FROM history") == before + 3, "the command itself deletes nothing");
+    sqlite3_open(DATABASE, &file);
+    sqlite3_exec(file, "DELETE FROM point_values WHERE t < 5000", nullptr, nullptr, nullptr);
+    sqlite3_close(file);
+
     Changes journal;
     Changes logged;
     std::vector<Change> events[3]; // away/back, download, mode
@@ -249,6 +270,11 @@ static void check_commands()
     check(ask("SELECT COUNT(*) FROM tags t JOIN groups g ON g.id = t.group_id "
               "JOIN plcs p ON p.id = g.plc_id WHERE p.name = 'pumps'") == 3,
           "which were there already, by the same names");
+    check(logger("keep " + db + " 0") != 0 && logger("keep " + db + " soon") != 0 &&
+              logger("keep " + db + " 30") == 0 && logger("keep " + db + " forever") == 0 &&
+              logger("keep " + db + " 7") == 0,
+          "how long to keep, with nothing to lose yet");
+    check(ask("SELECT value FROM meta WHERE key = 'keep_days'") == 7, "is in the file");
     check(logger("values " + db + " nobody") != 0, "values of a PLC that is not there");
 
     std::vector<PROCESS_INFORMATION> looking;

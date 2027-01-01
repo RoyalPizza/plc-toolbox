@@ -52,6 +52,7 @@ struct Config
     std::vector<ConfigTag> tags;
     std::vector<ConfigDeadband> deadbands;
     std::vector<Alarm> alarms;
+    int keep_days = 0; // 0 for ever
 };
 
 // One thing that is logged: a plain tag, or a member of a UDT. Known by its PLC and name, so that
@@ -127,6 +128,9 @@ struct Store
     sqlite3_stmt* alive = nullptr;
     sqlite3_stmt* move = nullptr;
     sqlite3_stmt* forget = nullptr;
+    sqlite3_stmt* purge_newest = nullptr;
+    sqlite3_stmt* purge_cut = nullptr;
+    sqlite3_stmt* purge = nullptr;
 };
 
 struct OpenAlarm
@@ -156,6 +160,26 @@ bool store_begin_run(Store& store, int64_t now_ms);
 bool store_write(Store& store, const Row* rows, size_t count, const std::vector<StoreMove>& moves,
                  int64_t keep_from, int64_t alive_ms);
 bool store_write_busy(Store& store, int64_t plc_id, int busy_percent);
+
+// Deleting what is older than a time. Of every point, and of every PLC's states, the newest row
+// before it stays: it says what held at that time. Alarms still on stay as well.
+// In one transaction, until about max_rows are gone: done says how many of the points are
+// finished.
+bool store_purge_values(Store& store, const std::vector<int64_t>& point_ids, int64_t before_ms,
+                        int max_rows, size_t& done, int64_t& deleted);
+bool store_purge_events(Store& store, const Config& config, int64_t before_ms, int max_rows,
+                        int64_t& deleted);
+
+// How much of it there is.
+struct StoreOld
+{
+    int64_t values = 0;
+    int64_t all_values = 0;
+    int64_t alarms = 0;
+    int64_t states = 0;
+};
+bool store_count_old(Store& store, int64_t before_ms, StoreOld& old);
+bool store_set_keep(Store& store, int days);
 
 // Configuration.
 bool store_add_plc(Store& store, const std::string& name, const std::string& address);

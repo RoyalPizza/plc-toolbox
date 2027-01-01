@@ -2,6 +2,7 @@
 // times, then the whole loop and its file against fake_bulk. Exit code 1 if anything failed.
 //
 //     data-logger-tests big <million rows>    what logging costs on a file with so many already
+//     data-logger-tests big <million rows> delete     and while all of them are deleted
 // The program itself is tested against data-logger-sim by end_to_end.cpp.
 
 #include "decide.hpp"
@@ -48,13 +49,19 @@ static void test_moving();
 static void test_giving_up();
 static void test_alarm_without_tag();
 static void test_old_types();
-static int measure_big(int million_rows);
+static void test_keep();
+static int measure_big(int million_rows, bool delete_old);
+static void measure_deleting(Logger& logger, Bulk* bulk);
 
 int main(int argc, char** argv)
 {
     if (argc == 3 && strcmp(argv[1], "big") == 0)
     {
-        return measure_big(atoi(argv[2]));
+        return measure_big(atoi(argv[2]), false);
+    }
+    if (argc == 4 && strcmp(argv[1], "big") == 0 && strcmp(argv[3], "delete") == 0)
+    {
+        return measure_big(atoi(argv[2]), true);
     }
     test_changed();
     test_alarms();
@@ -73,6 +80,7 @@ int main(int argc, char** argv)
     test_giving_up();
     test_alarm_without_tag();
     test_old_types();
+    test_keep();
     log_output("%d checks, %d failed", checks, failures);
     return failures > 0 ? 1 : 0;
 }
@@ -854,10 +862,102 @@ static void test_old_types()
           "an old value keeps the type it had");
 }
 
+// What is older than is kept goes, but for what held at that time.
+static void test_keep()
+{
+    constexpr int64_t DAY = 86400000;
+    check(make_file({ "Busy", "Steady", "Young" }), "make a file");
+    int64_t alarm = add_alarm("Busy", AlarmKind::ON_TRUE, 0);
+    int64_t now = plc_wall_ms();
+    int64_t before = now - 10 * DAY;
+    std::string b = std::to_string(before);
+    std::string fill =
+        "INSERT INTO points VALUES (1, 1, 'Busy', 1), (2, 1, 'Steady', 1), (3, 1, 'Young', 1);"
+        // 20,000 rows a minute apart, the last of them 5 days old; one value from long ago; one
+        // new
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) "
+        "INSERT INTO point_values SELECT 1, " +
+        std::to_string(now - 5 * DAY) +
+        " - 60000 * (20000 - i), 1, 1, i FROM n;"
+        "INSERT INTO point_values VALUES (2, 1000, 1, 1, 77);"
+        "INSERT INTO point_values VALUES (3, " +
+        std::to_string(now - DAY) +
+        ", 1, 1, 5);"
+        "INSERT INTO alarm_events VALUES (1, 1000, 1, 1, 2000, 1), (1, 3000, 1, 1, " +
+        b +
+        " + 60000, 1),"
+        " (1, 5000, 1, 1, NULL, NULL);"
+        "INSERT INTO plc_states VALUES (1, 1000, 1, 1, ''), (1, 2000, 0, 0, 'x'), (1, 3000, 1, 1, "
+        "''),"
+        " (1, " +
+        b +
+        " + 60000, 0, 0, 'y');"
+        "INSERT INTO runs (started, alive) VALUES (1000, " +
+        std::to_string(now) + ")";
+    sqlite3* db = nullptr;
+    sqlite3_open(PATH, &db);
+    check(alarm == 1 && sqlite3_exec(db, fill.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK,
+          "fill it");
+    sqlite3_close(db);
+    int64_t old_rows =
+        ask(("SELECT COUNT(*) FROM history WHERE point_id = 1 AND t <= " + b).c_str());
+
+    Store store;
+    StoreOld old;
+    Config config;
+    check(store_open(store, PATH, StoreUse::CONFIGURE) && store_count_old(store, before, old),
+          "count what would go");
+    check(old.values == old_rows - 1 && old.all_values == 20002 && old.alarms == 1 &&
+              old.states == 2,
+          "it is counted right");
+    check(store_load_config(store, config) && config.keep_days == 0, "for ever by default");
+    store_close(store);
+    {
+        Logger logger;
+        logger_start(logger, PATH);
+        for (int i = 0; i < 10; i++)
+        {
+            flush(logger);
+        }
+        logger_stop(logger);
+    }
+    check(ask("SELECT COUNT(*) FROM history WHERE good = 1") == 20002, "then nothing goes");
+
+    check(store_open(store, PATH, StoreUse::CONFIGURE) && store_set_keep(store, 10), "10 days");
+    store_close(store);
+    Logger logger;
+    logger_start(logger, PATH);
+    logger.next_purge_ms = 0;
+    for (int i = 0; i < 20; i++)
+    {
+        flush(logger);
+    }
+    check(logger.purge_before_ms == 0 && logger.next_purge_ms > plc_monotonic_ms() + 3600000,
+          "one round, and the next hours later");
+    logger_stop(logger);
+    check(ask("SELECT COUNT(*) FROM history WHERE point_id = 1 AND good = 1") ==
+              20000 - old_rows + 1,
+          "old values are gone, but for the newest of them");
+    check(ask(("SELECT COUNT(*) FROM history WHERE point_id = 1 AND t <= " + b).c_str()) == 1 &&
+              ask(("SELECT value FROM history WHERE point_id = 1 AND t <= " + b).c_str()) ==
+                  old_rows,
+          "which says what held at that time");
+    check(ask("SELECT value FROM history WHERE point_id = 2 AND good = 1") == 77,
+          "a value that never changed since is kept, however old");
+    check(ask("SELECT COUNT(*) FROM history WHERE point_id = 3 AND good = 1") == 1,
+          "a young one too");
+    check(ask("SELECT COUNT(*) FROM alarm_events") == 2 &&
+              ask("SELECT COUNT(*) FROM alarm_events WHERE began = 1000") == 0,
+          "an alarm that ended before is gone, one that ended since or is on is not");
+    check(ask("SELECT COUNT(*) FROM plc_states") == 2 &&
+              ask("SELECT MIN(t) FROM plc_states") == 3000,
+          "of a PLC's states the one that held then is kept, and what came after");
+}
+
 // 30,000 values of which a tenth change every second, 20 minutes of it as fast as it goes, on a
 // file with years in it. The second ten minutes are measured: by then rows are moved as well as
 // written.
-static int measure_big(int million_rows)
+static int measure_big(int million_rows, bool delete_old)
 {
     constexpr int TAGS = 30000;
     constexpr int SECONDS = 600;
@@ -891,6 +991,12 @@ static int measure_big(int million_rows)
                (int)(plc_monotonic_ms() - start));
     Bulk* bulk = fake_bulk_find("P");
     fake_bulk_layout(bulk, leaves);
+    if (delete_old)
+    {
+        measure_deleting(logger, bulk);
+        logger_stop(logger);
+        return 0;
+    }
     IO_COUNTERS before = {};
     int64_t total_ms = 0;
     for (int second = 0; second < 2 * SECONDS; second++)
@@ -946,4 +1052,72 @@ static int measure_big(int million_rows)
     }
     logger_stop(again);
     return 0;
+}
+
+// The file holds millions of rows that are years old, and one day is to be kept: everything must
+// go while 3,000 values a second are logged. Then ten more minutes, to see that the room is used
+// again.
+static void measure_deleting(Logger& logger, Bulk* bulk)
+{
+    constexpr int WRITES_A_SECOND = 4;
+    constexpr int AFTER_S = 600;
+    logger.config.keep_days = 1;
+    logger.next_purge_ms = 0;
+    int slow_passes = 0;
+    int longest_pass_ms = 0;
+    int longest_purge_ms = 0;
+    int longest_write_ms = 0;
+    int64_t total_ms = 0;
+    int caught_up_s = 0;
+    int64_t pages = 0;
+    IO_COUNTERS before = {};
+    IO_COUNTERS after = {};
+    GetProcessIoCounters(GetCurrentProcess(), &before);
+    for (int second = 0; caught_up_s == 0 || second < caught_up_s + AFTER_S; second++)
+    {
+        int64_t from = plc_monotonic_ms();
+        for (int part = 0; part < WRITES_A_SECOND; part++)
+        {
+            for (int i = second % 10 + 10 * part; i < (int)logger.points.size();
+                 i += 10 * WRITES_A_SECOND)
+            {
+                fake_bulk_set_leaf(bulk, i, whole(second));
+            }
+            logger.counts = LoggerCounts();
+            flush(logger);
+            if (caught_up_s == 0)
+            {
+                const LoggerCounts& counts = logger.counts;
+                slow_passes += counts.longest_pass_ms > 50 ? 1 : 0;
+                longest_pass_ms = std::max(longest_pass_ms, counts.longest_pass_ms);
+                longest_purge_ms = std::max(longest_purge_ms, counts.longest_purge_ms);
+                longest_write_ms = std::max(longest_write_ms, counts.longest_write_ms);
+            }
+        }
+        int took_ms = (int)(plc_monotonic_ms() - from);
+        for (LoggerRecent& recent : logger.recent)
+        {
+            recent.since_ms -= std::max(0, 1000 - took_ms);
+        }
+        if (caught_up_s == 0)
+        {
+            total_ms += took_ms;
+        }
+        if (caught_up_s == 0 && second > 0 && logger.purge_before_ms == 0)
+        {
+            caught_up_s = second;
+            log_output("%d of %d passes over 50 ms. Longest step of deleting %d ms, longest write %d ms",
+                       slow_passes, second * WRITES_A_SECOND, longest_purge_ms, longest_write_ms);
+            pages = ask("PRAGMA page_count");
+            GetProcessIoCounters(GetCurrentProcess(), &after);
+            log_output("%lld rows deleted in %d min of logging, %.1f ms a pass, longest %d ms, "
+                       "%.1f GB written to disk",
+                       (long long)logger.purged, second / 60,
+                       (double)total_ms / second / WRITES_A_SECOND, longest_pass_ms,
+                       (double)(after.WriteTransferCount - before.WriteTransferCount) / 1e9);
+        }
+    }
+    log_output("the file: %lld pages, %lld of them free. After 10 min more: %lld",
+               (long long)pages, (long long)ask("PRAGMA freelist_count"),
+               (long long)ask("PRAGMA page_count"));
 }

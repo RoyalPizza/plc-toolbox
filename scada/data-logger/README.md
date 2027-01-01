@@ -44,7 +44,12 @@ datalogger alarms  line.datalog      add --on for those still on
   logger was off. It is a gap, not a zero.
 - Values reach the file within a quarter of a second. Killed or crashed, the logger loses at most that.
 - If the file can't be written, polling goes on and the values wait in memory, up to a million of them.
-- **It grows without end.** Nothing is deleted yet; the sizes are below.
+- **It grows without end, unless told otherwise.** `datalogger keep line.datalog 90` keeps 90 days and
+  `keep line.datalog forever` everything. If that would delete something, it says how much and wants `--yes`.
+  The logger does the deleting while it runs. The last value of a tag always stays, however old.
+- **The file does not get smaller**: the room is used again. It settles at about the days kept times the
+  growth a day in the table below: 10,000 tags like those there, for 90 days, come to some 170 GB. To get room
+  back after shortening the time, stop the logger and run SQLite's `VACUUM` on the file.
 - To read it with something else, use the view `history` and the table `points`: `docs/datalogger-design.md` D11.
 
 ## What it costs
@@ -66,7 +71,12 @@ through as fast as it goes; the last ten are measured.
 | Rows in the file | Size | Start | A write, usual / longest | Written to disk a day | Last 100 of one value |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 3 million | 0.1 GB | 0.1 s | 1.7 / 44 ms | 60 GB | 62 ms |
-| 30 million | 0.7 GB | 0.2 s | 2.3 / 75 ms | 140 GB | 63 ms |
+| 30 million | 0.7 GB | 0.2 s | 2.4 / 39 ms | 140 GB | 60 ms |
+
+**Deleting.** The same file of 30 million rows, all but the last of each value too old, with 3,000 new ones a
+second meanwhile: gone after 24 minutes of logging. A pass took 4 ms, one step of deleting 17 ms at the most,
+and one pass in 5,996 over 50 ms (0.18 s). The file stayed at 0.65 GB, and ten minutes of new values went
+into the room that was freed.
 
 - The longest pass is a write to disk. Nothing is read from a PLC meanwhile.
 - Memory grows for the first ten minutes at most, by some 8 bytes for every row logged in that time.
@@ -81,7 +91,7 @@ through as fast as it goes; the last ten are measured.
 | `bin\data-logger-tests.exe` | The logic and the file, without a PLC. Ten seconds. |
 | `bin\data-logger-e2e.exe` | The real program against six simulated PLCs, two and a half minutes. It is killed, stopped and restarted on the way, then every row is compared with the simulator's own journal. |
 | `bin\data-logger-e2e.exe measure 10000 45` | The first table above: so many tags, for so many seconds. |
-| `bin\data-logger-tests.exe big 30` | The second: a file with so many million rows. Needs 1 GB of disk in `obj\`. |
+| `bin\data-logger-tests.exe big 30` | The second: a file with so many million rows. Needs 1 GB of disk in `obj\`. With `delete` after it, the deleting. |
 
 Run them from this folder. `bin\data-logger-sim.exe` is the six PLCs by themselves, to try the logger on:
 127.0.8.1 to 127.0.8.6. What each does is at the top of `src/sim/sim_main.cpp`.

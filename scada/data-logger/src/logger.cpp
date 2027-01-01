@@ -20,6 +20,13 @@ constexpr int STOP_TRIES = 200;
 constexpr int STOP_MS = 4000; // Windows gives a closing console 5 s
 constexpr int MAX_TOLD = 10;  // messages of one kind at a time
 
+// Old rows are deleted a little after each write. A round every few hours and not all the time: a
+// point has then whole pages to give back, which costs the disk far less than row by row.
+constexpr int PURGE_EVERY_MS = 6 * 3600 * 1000;
+constexpr int PURGE_ROWS = 5000;
+constexpr size_t PURGE_POINTS = 500;
+constexpr int64_t DAY_MS = 86400000;
+
 // What is moved out of the recent table in one write.
 constexpr size_t MOVE_POINTS = 200;
 constexpr size_t MOVE_ROWS = 10000;
@@ -27,6 +34,7 @@ constexpr int64_t FORGET_ROWS = 20000;
 
 static bool is_older(const LoggerRecent& a, const LoggerRecent& b);
 static void look(Logger& logger);
+static void purge(Logger& logger);
 static void mark_gap(Logger& logger, int64_t alive_ms);
 static double deadband_for(Logger& logger, int plc, const std::string& folded,
                            std::vector<bool>* used);
@@ -178,6 +186,14 @@ void logger_tick(Logger& logger)
         logger.next_write_ms = plc_monotonic_ms() + (more      ? 0
                                                      : written ? WRITE_EVERY_MS
                                                                : WRITE_RETRY_MS);
+        if (written && !more && logger.config.keep_days > 0)
+        {
+            int64_t purge_ms = plc_monotonic_ms();
+            purge(logger);
+            purge_ms = plc_monotonic_ms() - purge_ms;
+            logger.counts.longest_purge_ms =
+                std::max(logger.counts.longest_purge_ms, (int)purge_ms);
+        }
     }
     look(logger);
     logger.counts.longest_pass_ms =
@@ -701,6 +717,57 @@ static void log_value(Logger& logger, int point_index, const BulkValue& value, i
     row.time_ms = point.last_ms;
     row.value = value;
     logger.pending.push_back(row);
+}
+
+// One step. A file that is locked just then is left for the next time.
+static void purge(Logger& logger)
+{
+    int64_t steady_ms = plc_monotonic_ms();
+    if (logger.purge_before_ms == 0)
+    {
+        if (steady_ms < logger.next_purge_ms)
+        {
+            return;
+        }
+        logger.next_purge_ms = steady_ms + PURGE_EVERY_MS;
+        logger.purge_before_ms = plc_wall_ms() - logger.config.keep_days * DAY_MS;
+        logger.purge_at = 0;
+        logger.purged = 0;
+    }
+
+    int64_t deleted = 0;
+    if (logger.purge_at < logger.points.size())
+    {
+        std::vector<int64_t> ids;
+        size_t end = std::min(logger.purge_at + PURGE_POINTS, logger.points.size());
+        for (size_t i = logger.purge_at; i < end; i++)
+        {
+            ids.push_back(logger.points[i].id);
+        }
+        size_t done = 0;
+        if (store_purge_values(logger.store, ids, logger.purge_before_ms, PURGE_ROWS, done,
+                               deleted))
+        {
+            logger.purge_at += done;
+            logger.purged += deleted;
+        }
+        return;
+    }
+    if (!store_purge_events(logger.store, logger.config, logger.purge_before_ms, PURGE_ROWS,
+                            deleted))
+    {
+        return;
+    }
+    logger.purged += deleted;
+    if (deleted == 0) // nothing left to do
+    {
+        logger.purge_before_ms = 0;
+        if (logger.purged > 0)
+        {
+            log_info("%lld rows older than %d days deleted", (long long)logger.purged,
+                     logger.config.keep_days);
+        }
+    }
 }
 
 static void check_busy(Logger& logger)
