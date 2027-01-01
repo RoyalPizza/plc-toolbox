@@ -96,6 +96,7 @@ enum BootpAction
     BOOTP_ACTION_OTHER_SERVER,    // DHCPREQUEST for another server's offer
     BOOTP_ACTION_DECLINED,        // device says the address is already in use
     BOOTP_ACTION_LOGGED,          // release / inform / other: nothing to do
+    BOOTP_ACTION_SEND_FAILED,     // the reply couldn't be sent; the device will ask again
 };
 
 struct BootpEvent
@@ -152,6 +153,7 @@ struct BootpProbeReply
 struct BootpProbe
 {
     NetSocket       sock;
+    uint32_t        broadcast_ip;
     uint8_t         mac[6];
     bool            send_bootp;
     bool            send_dhcp;

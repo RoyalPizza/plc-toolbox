@@ -167,15 +167,19 @@ It has every packet in hex, every decision and every Windows error code. Send it
 `bin\fake\release\plc_enet_fake_device.exe` pretends to be an Allen-Bradley device. Run it in one terminal, then point the tool at it:
 ```
 plc_enet_fake_device
-plc_enet_tool_cli discover --nic 1
+plc_enet_tool_cli discover --nic loopback
 plc_enet_tool_cli tcpip --ip 127.0.0.1
 ```
 To test the BOOTP/DHCP server, make it act like a device fresh out of the box:
 ```
-plc_enet_fake_device --request dhcp --server <this PC's IP>
-plc_enet_tool_cli bootp-server --nic 1 --assign 00-00-BC-12-34-56=<an unused IP>
+plc_enet_fake_device --request dhcp --server 127.0.0.1
+plc_enet_tool_cli bootp-server --nic loopback --assign 00-00-BC-12-34-56=127.0.0.2 --disable
 ```
-`plc_enet_fake_device help` lists its other options: starting method, protected mode, duplicate replies, and so on.
+`--nic loopback` keeps everything on this PC: nothing is sent to a real network. With `--listen 127.0.0.2`, `--listen 127.0.0.3`
+and so on, several fakes run side by side. It answers on 127.0.0.1 unless told otherwise; `--listen 0.0.0.0` puts it on
+the real network, where other people's tools will find it too. ARP can't be tried this way: it needs Npcap and a real adapter.
+
+`plc_enet_fake_device help` lists its other options: starting method, protected mode, duplicate replies, refusing an address, and so on.
 
 ## Repository layout
 

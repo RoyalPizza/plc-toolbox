@@ -7,6 +7,8 @@
 //                                Ethernet Link object (0xF6) attribute 3 (MAC)
 //          Set_Attribute_Single  TCP/IP object attribute 3 (Configuration Control)
 //        Anything else gets the CIP error a real device would send.
+//   TCP  ListIdentity too, as real devices do
+// With --listen it takes one address, so several can run side by side, e.g. on 127.0.0.2 and 127.0.0.3.
 // With --request it acts like a device fresh out of the box: no IP, asks for one with BOOTP or DHCP
 // (from UDP port 68, every 2 s) until the server answers.
 // Settings live in memory while it runs, so 'disable-bootp' followed by 'tcpip' shows the change.
@@ -62,6 +64,7 @@ struct Device
     bool     protected_mode;
     int      duplicates;
     uint32_t next_session;
+    uint32_t listen;               // the PC address it answers on, 0 = all
 
     // BOOTP/DHCP client (--request)
     int      request;              // 0 none, 1 bootp, 2 dhcp
@@ -71,6 +74,8 @@ struct Device
     uint32_t next_request_ms;
     uint32_t offer_ip;
     uint32_t offer_server_id;
+    bool     decline;              // refuse the first address, as if it were in use
+    uint32_t relay;                // giaddr in its requests
 };
 
 static Device g_dev;
@@ -123,18 +128,9 @@ struct Pending
 
 static Pending g_pending[MAX_PENDING];
 
-static void on_list_identity(const uint8_t *packet, int len, uint32_t from_ip, uint16_t from_port)
+// The ListIdentity reply, the same over UDP and TCP. Returns its length.
+static int build_identity(uint8_t *reply, int cap, const uint8_t context[8])
 {
-    if (len < ENIP_HEADER_SIZE || read_u16_le(packet) != ENIP_CMD_LIST_IDENTITY)
-        return;
-
-    int max_delay = read_u16_le(packet + 12);
-    if (max_delay == 0)
-        max_delay = 2000;
-    if (max_delay < 500)
-        max_delay = 500;
-    int delay = rand() % max_delay;
-
     EnipIdentity id;
     memset(&id, 0, sizeof(id));
     id.encap_version = 1;
@@ -149,9 +145,23 @@ static void on_list_identity(const uint8_t *packet, int len, uint32_t from_ip, u
     id.serial        = g_dev.serial;
     id.state         = 3;
     snprintf(id.product_name, sizeof(id.product_name), "%s", g_dev.name);
+    return enip_build_list_identity_reply(reply, cap, &id, context);
+}
+
+static void on_list_identity(const uint8_t *packet, int len, uint32_t from_ip, uint16_t from_port)
+{
+    if (len < ENIP_HEADER_SIZE || read_u16_le(packet) != ENIP_CMD_LIST_IDENTITY)
+        return;
+
+    int max_delay = read_u16_le(packet + 12);
+    if (max_delay == 0)
+        max_delay = 2000;
+    if (max_delay < 500)
+        max_delay = 500;
+    int delay = rand() % max_delay;
 
     uint8_t reply[128];
-    int     reply_len = enip_build_list_identity_reply(reply, sizeof(reply), &id, packet + 12);
+    int     reply_len = build_identity(reply, sizeof(reply), packet + 12);
 
     log_line("ListIdentity from %s:%u, replying in %.3f s", ip_str(from_ip), from_port, delay / 1000.0);
 
@@ -293,6 +303,12 @@ static int on_tcp_packet(const uint8_t *packet, int len, uint8_t *reply, int cap
         if (len < ENIP_HEADER_SIZE + 4)
             write_u16_le(reply + ENIP_HEADER_SIZE, 1);
         return ENIP_HEADER_SIZE + 4;
+    }
+
+    if (h.command == ENIP_CMD_LIST_IDENTITY)
+    {
+        log_line("  ListIdentity over TCP");
+        return build_identity(reply, cap, packet + 12);
     }
 
     if (h.command == ENIP_CMD_UNREGISTER_SESSION)
@@ -446,12 +462,26 @@ static void client_tick(NetSocket sock)
         kind = "REQUEST";
     }
 
+    write_u32_be(packet + 24, g_dev.relay);
     net_udp_send(sock, g_dev.server, BOOTP_SERVER_PORT, packet, len);
     log_line("sent %s to %s:%d", kind, ip_str(g_dev.server), BOOTP_SERVER_PORT);
     g_dev.next_request_ms = net_time_ms() + 2000;
 }
 
-static void client_reply(const uint8_t *packet, int len, uint32_t from_ip)
+// Says the address is taken, as a device does when its conflict check finds another one, then starts over.
+static void client_decline(NetSocket sock, const BootpPacket *ack)
+{
+    uint8_t packet[BOOTP_MAX_SIZE];
+    int     len = bootp_build_request(packet, sizeof(packet), g_dev.mac, g_dev.xid, DHCP_DECLINE, ack->yiaddr,
+                                      ack->server_id, "FAK");
+    net_udp_send(sock, g_dev.server, BOOTP_SERVER_PORT, packet, len);
+    log_line("sent DECLINE: %s is in use", ip_str(ack->yiaddr));
+    g_dev.decline         = false;
+    g_dev.client_state    = 0;
+    g_dev.next_request_ms = net_time_ms() + 2000;
+}
+
+static void client_reply(NetSocket sock, const uint8_t *packet, int len, uint32_t from_ip)
 {
     BootpPacket r;
     if (!bootp_parse(packet, len, &r) || r.op != BOOTP_OP_REPLY || r.xid != g_dev.xid ||
@@ -469,6 +499,10 @@ static void client_reply(const uint8_t *packet, int len, uint32_t from_ip)
         g_dev.offer_server_id = r.server_id;
         g_dev.client_state    = 1;
         g_dev.next_request_ms = net_time_ms();
+    }
+    else if (r.dhcp_type == DHCP_ACK && g_dev.decline)
+    {
+        client_decline(sock, &r);
     }
     else if (r.dhcp_type == BOOTP_PLAIN || r.dhcp_type == DHCP_ACK)
     {
@@ -509,13 +543,17 @@ static void print_usage(void)
     printf("  --duplicates <n>     replies per ListIdentity, to test de-duplication (default 1)\n");
     printf("  --request <m>        bootp or dhcp: start with no IP and ask for one\n");
     printf("  --server <ip>        with --request: server to ask (255.255.255.255 = broadcast; a home router may answer too)\n");
+    printf("  --decline            with --request dhcp: refuse the first address, as if it were in use\n");
+    printf("  --relay <ip>         with --request: requests say they came through this relay agent\n");
+    printf("  --listen <ip>        PC address to answer on (default 127.0.0.1); several can run on 127.0.0.2, ...\n");
+    printf("                       0.0.0.0: the real network too, where other people's tools will find it\n");
     printf("  help                 show this help\n");
     printf("\n");
-    printf("Then, from another terminal:\n");
-    printf("  plc_enet_tool_cli discover --nic <n>\n");
+    printf("Then, from another terminal (--nic loopback stays on this PC):\n");
+    printf("  plc_enet_tool_cli discover --nic loopback\n");
     printf("  plc_enet_tool_cli tcpip --ip 127.0.0.1\n");
     printf("  plc_enet_tool_cli disable-bootp --ip 127.0.0.1\n");
-    printf("  plc_enet_tool_cli bootp-server --nic <n> --assign 00-00-BC-12-34-56=<ip>\n");
+    printf("  plc_enet_tool_cli bootp-server --nic loopback --assign 00-00-BC-12-34-56=127.0.0.2   (with --request)\n");
 }
 
 static bool parse_number(const char *text, long min, long max, long *out)
@@ -549,6 +587,7 @@ static int parse_args(int argc, char **argv)
     snprintf(g_dev.name, sizeof(g_dev.name), "Fake 843ES Encoder");
     g_dev.device_type  = 0x22;
     g_dev.serial       = 0x0012AB34;
+    g_dev.listen       = 0x7F000001; // not on the real network unless asked
     g_dev.ip           = 0xC0A80132;
     g_dev.mask         = 0xFFFFFF00;
     g_dev.control      = CIP_CONTROL_BOOTP;
@@ -574,6 +613,11 @@ static int parse_args(int argc, char **argv)
         if (strcmp(arg, "--protected") == 0)
         {
             g_dev.protected_mode = true;
+            continue;
+        }
+        if (strcmp(arg, "--decline") == 0)
+        {
+            g_dev.decline = true;
             continue;
         }
 
@@ -608,6 +652,10 @@ static int parse_args(int argc, char **argv)
             g_dev.request = (value[0] == 'd') ? 2 : 1;
         else if (strcmp(arg, "--server") == 0 && net_parse_ip(value, &g_dev.server))
             have_server = true;
+        else if (strcmp(arg, "--relay") == 0 && net_parse_ip(value, &g_dev.relay))
+            ;
+        else if (strcmp(arg, "--listen") == 0 && net_parse_ip(value, &g_dev.listen))
+            ;
         else
         {
             printf("error: %s %s is not valid (see 'help')\n", arg, value);
@@ -653,8 +701,8 @@ int main(int argc, char **argv)
         g_clients[i].sock = NET_INVALID_SOCKET;
 
     // no address reuse: a second copy fails loudly instead of sharing the port
-    NetSocket udp = net_udp_open(0, ENIP_PORT, false);
-    NetSocket listener = (udp != NET_INVALID_SOCKET) ? net_tcp_listen(0, ENIP_PORT) : NET_INVALID_SOCKET;
+    NetSocket udp = net_udp_open(g_dev.listen, ENIP_PORT, false);
+    NetSocket listener = (udp != NET_INVALID_SOCKET) ? net_tcp_listen(g_dev.listen, ENIP_PORT) : NET_INVALID_SOCKET;
     if (udp == NET_INVALID_SOCKET || listener == NET_INVALID_SOCKET)
     {
         printf("error: can't use port %d: %s\n", ENIP_PORT, net_last_error());
@@ -668,7 +716,7 @@ int main(int argc, char **argv)
     NetSocket dhcp = NET_INVALID_SOCKET;
     if (g_dev.request)
     {
-        dhcp = net_udp_open(0, BOOTP_CLIENT_PORT, true);
+        dhcp = net_udp_open(g_dev.listen, BOOTP_CLIENT_PORT, true);
         if (dhcp == NET_INVALID_SOCKET)
         {
             printf("error: can't use port %d: %s\n", BOOTP_CLIENT_PORT, net_last_error());
@@ -708,7 +756,7 @@ int main(int argc, char **argv)
         {
             client_tick(dhcp);
             while ((got = net_udp_recv(dhcp, packet, sizeof(packet), &from_ip, &from_port)) > 0)
-                client_reply(packet, got, from_ip);
+                client_reply(dhcp, packet, got, from_ip);
         }
 
         net_sleep_ms(2);

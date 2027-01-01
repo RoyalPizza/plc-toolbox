@@ -365,6 +365,7 @@ static const JobStep read_steps[] = {
 };
 
 static const JobStep disable_steps[] = {
+    { CIP_SERVICE_GET_ATTRIBUTE_SINGLE, CIP_CLASS_ETHERNET_LINK, CIP_ELINK_MAC },      // is it the right device?
     { CIP_SERVICE_GET_ATTRIBUTE_SINGLE, CIP_CLASS_TCPIP, CIP_TCPIP_CONTROL },          // current method
     { CIP_SERVICE_GET_ATTRIBUTE_SINGLE, CIP_CLASS_TCPIP, CIP_TCPIP_INTERFACE_CONFIG }, // is there an IP to keep?
     { CIP_SERVICE_SET_ATTRIBUTE_SINGLE, CIP_CLASS_TCPIP, CIP_TCPIP_CONTROL },          // set static
@@ -399,7 +400,7 @@ static void job_finish(CipJob *j, int result)
     j->result = result;
 
     static const char *names[] = { "running", "ok", "already static", "no ip", "refused", "not static",
-                                   "unreadable", "unreachable", "error" };
+                                   "wrong device", "unreadable", "unreachable", "error" };
     trace("cip", "job finished: %s%s%s", (result >= 0 && result <= CIP_RESULT_ERROR) ? names[result] : "?",
           j->error[0] ? ", error: " : "", j->error);
 }
@@ -499,6 +500,15 @@ static bool job_handle_reply(CipJob *j)
     }
     else if (j->step == 0)
     {
+        if (store_read(j, s->class_id, s->attribute) == 0 && j->check_mac &&
+            memcmp(j->info.mac, j->expected_mac, 6) != 0)
+        {
+            job_finish(j, CIP_RESULT_WRONG_DEVICE);
+            return false;
+        }
+    }
+    else if (j->step == 1)
+    {
         if (store_read(j, s->class_id, s->attribute) != 0)
         {
             job_finish(j, CIP_RESULT_UNREADABLE);
@@ -511,7 +521,7 @@ static bool job_handle_reply(CipJob *j)
             return false;
         }
     }
-    else if (j->step == 1)
+    else if (j->step == 2)
     {
         if (store_read(j, s->class_id, s->attribute) == 0 && j->info.config.ip == 0)
         {
@@ -519,7 +529,7 @@ static bool job_handle_reply(CipJob *j)
             return false;
         }
     }
-    else if (j->step == 2)
+    else if (j->step == 3)
     {
         if (j->reply.status != 0)
         {
@@ -578,6 +588,12 @@ bool cip_job_start(CipJob *j, int kind, uint32_t ip, int timeout_ms)
     }
     j->step_start_ms = net_time_ms();
     return true;
+}
+
+void cip_job_expect_mac(CipJob *j, const uint8_t mac[6])
+{
+    j->check_mac = true;
+    memcpy(j->expected_mac, mac, 6);
 }
 
 bool cip_job_poll(CipJob *j)
@@ -749,6 +765,15 @@ void cip_job_summary(const CipJob *j, char *out, int cap)
     case CIP_RESULT_NOT_STATIC:
         snprintf(out, cap, "%s accepted the change but still doesn't read back as static.", ip);
         break;
+    case CIP_RESULT_WRONG_DEVICE:
+    {
+        char found[20], wanted[20];
+        net_mac_to_string(j->info.mac, 6, found, sizeof(found));
+        net_mac_to_string(j->expected_mac, 6, wanted, sizeof(wanted));
+        snprintf(out, cap, "Nothing was changed: %s answers as %s, not %s.\n"
+                           "Two devices may be using this IP. Give the new one another address.", ip, found, wanted);
+        break;
+    }
     case CIP_RESULT_UNREADABLE:
         snprintf(out, cap, "Couldn't read Configuration Control from %s: %s.", ip,
                  cip_status_text(j->info.control_status == CIP_NOT_READ ? 0x13 : j->info.control_status));

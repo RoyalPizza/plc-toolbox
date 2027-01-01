@@ -67,7 +67,7 @@ static void start_server(void)
         return;
 
     uint32_t mask = a->mask, gateway = 0;
-    if (g_mask[0] && !net_parse_ip(g_mask, &mask))
+    if (g_mask[0] && (!net_parse_ip(g_mask, &mask) || !net_is_mask(mask)))
     {
         log_msg("BOOTP/DHCP: '%s' isn't a valid mask.", g_mask);
         return;
@@ -146,6 +146,8 @@ void bootp_poll(void)
     for (int i = 0; i < g_comm.count; i++)
     {
         CommissionItem *item = &g_comm.items[i];
+        if (item->attempts_done < g_reported[i])
+            g_reported[i] = 0;                         // the device asked again: counting starts over
         if (item->attempts_done <= g_reported[i])
             continue;
         g_reported[i] = item->attempts_done;
@@ -213,7 +215,7 @@ static void assign_popup(void)
         g_assign_error[0] = 0;
         if (!net_parse_mac(g_assign_mac, mac))
             copy_text(g_assign_error, sizeof(g_assign_error), "That isn't a MAC address (e.g. 00-00-BC-12-34-56).");
-        else if (!net_parse_ip(g_assign_ip, &ip) || ip == 0 || ip == 0xFFFFFFFF)
+        else if (!net_parse_ip(g_assign_ip, &ip) || !net_is_host_ip(ip, g_comm.server.mask, g_nic_ip))
             copy_text(g_assign_error, sizeof(g_assign_error), "That isn't a usable IP address.");
         else if (ip == g_nic_ip)
             copy_text(g_assign_error, sizeof(g_assign_error), "That's this PC's own address.");

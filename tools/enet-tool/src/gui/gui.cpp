@@ -500,7 +500,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PSTR szCmdLine,
     }
 
     // library + settings
-    net_init();
+    bool net_ok = net_init();
     g_npcap = raw_init();
     settings_path();
 
@@ -513,6 +513,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PSTR szCmdLine,
 
     log_msg("PLC Enet Tool started. %d adapter(s) up with IPv4. Npcap %s.", g_adapter_count,
             g_npcap ? "available" : "not installed (ARP tab disabled)");
+    if (!net_ok)
+        log_msg("Windows networking didn't start, so nothing here will work: %s", net_last_error());
     if (trace_on())
         log_msg("Detailed trace for troubleshooting: %ls", trace_path());
     if (gui_nic())

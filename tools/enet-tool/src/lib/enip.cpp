@@ -207,7 +207,7 @@ bool enip_discovery_start(EnipDiscovery *d, uint32_t nic_ip, uint32_t target_ip,
     uint8_t request[ENIP_HEADER_SIZE];
     int     len = enip_build_list_identity(request, sizeof(request), (uint16_t)max_delay_ms);
 
-    uint32_t to = d->unicast ? target_ip : 0xFFFFFFFF;
+    uint32_t to = d->unicast ? target_ip : net_broadcast_ip(nic_ip);
     d->start_ms = net_time_ms();
     {
         char nic[16], target[16];

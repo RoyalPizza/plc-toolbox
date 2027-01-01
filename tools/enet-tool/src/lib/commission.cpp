@@ -126,6 +126,7 @@ static void run_disable(Commission *c, CommissionItem *item)
         item->attempts++;
         trace("comm", "disable attempt %d starting", item->attempts);
         item->job_running = cip_job_start(&item->job, CIP_JOB_DISABLE_BOOTP, item->ip, COMMISSION_DISABLE_TIMEOUT_MS);
+        cip_job_expect_mac(&item->job, item->mac);
         if (item->job_running)
             return;
         // failed to even start: handled below as an unreachable result

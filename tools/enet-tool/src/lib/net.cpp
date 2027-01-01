@@ -106,6 +106,7 @@ int net_list_adapters(NetAdapter *out, int max)
     {
         char friendly[128];
         WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1, friendly, sizeof(friendly), NULL, NULL);
+        friendly[sizeof(friendly) - 1] = 0;            // a name too long for the buffer isn't terminated
         trace("net", "adapter '%s' %s: if type %lu, oper status %d, ifindex %lu", friendly, a->AdapterName,
               a->IfType, (int)a->OperStatus, a->IfIndex);
 
@@ -143,6 +144,8 @@ int net_list_adapters(NetAdapter *out, int max)
             n->index = count;
             WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1, n->name, sizeof(n->name), NULL, NULL);
             WideCharToMultiByte(CP_UTF8, 0, a->Description, -1, n->description, sizeof(n->description), NULL, NULL);
+            n->name[sizeof(n->name) - 1] = 0;
+            n->description[sizeof(n->description) - 1] = 0;
             snprintf(n->guid, sizeof(n->guid), "%s", a->AdapterName);
 
             n->ip = ntohl(((SOCKADDR_IN *)u->Address.lpSockaddr)->sin_addr.s_addr);
@@ -170,6 +173,39 @@ int net_list_adapters(NetAdapter *out, int max)
     free(list);
     trace("net", "net_list_adapters: %d usable IPv4 address(es)", count);
     return count;
+}
+
+void net_loopback_adapter(NetAdapter *out)
+{
+    memset(out, 0, sizeof(*out));
+    snprintf(out->name, sizeof(out->name), "loopback");
+    snprintf(out->description, sizeof(out->description), "this PC only, for testing");
+    out->ip   = NET_LOOPBACK_IP;
+    out->mask = 0xFF000000;
+}
+
+static bool is_loopback(uint32_t ip)
+{
+    return (ip >> 24) == 127;
+}
+
+uint32_t net_broadcast_ip(uint32_t nic_ip)
+{
+    return is_loopback(nic_ip) ? 0x7FFFFFFF : 0xFFFFFFFF;
+}
+
+bool net_is_mask(uint32_t mask)
+{
+    uint32_t host_bits = ~mask;
+    return mask != 0 && (host_bits & (host_bits + 1)) == 0;
+}
+
+bool net_is_host_ip(uint32_t ip, uint32_t mask, uint32_t nic_ip)
+{
+    if ((ip >> 24) == 0 || ip >= 0xE0000000 || (is_loopback(ip) && !is_loopback(nic_ip)))
+        return false;
+    uint32_t host_bits = ~mask;
+    return host_bits < 3 || ((ip & host_bits) != 0 && (ip & host_bits) != host_bits);
 }
 
 NetSocket net_udp_open(uint32_t local_ip, uint16_t local_port, bool broadcast)

@@ -122,6 +122,7 @@ enum CipJobResult
     CIP_RESULT_NO_IP,              // disable: the device has no IP configured, so it wasn't locked in
     CIP_RESULT_REFUSED,            // disable: the device refused the change (see reply.status)
     CIP_RESULT_NOT_STATIC,         // disable: accepted, but doesn't read back as static
+    CIP_RESULT_WRONG_DEVICE,       // disable: another device than the expected one has this IP
     CIP_RESULT_UNREADABLE,         // disable: couldn't read Configuration Control
     CIP_RESULT_UNREACHABLE,        // couldn't connect or open a session
     CIP_RESULT_ERROR,              // transport or format error after connecting (see error)
@@ -162,10 +163,16 @@ struct CipJob
     CipTcpIpInfo info;
     uint32_t     control_before;         // disable: Configuration Control before the change
     CipReply     reply;                  // last reply (for REFUSED: status and additional status)
+    bool         check_mac;              // disable: only if the device has expected_mac
+    uint8_t      expected_mac[6];
     char         error[256];
 };
 
 bool cip_job_start(CipJob *j, int kind, uint32_t ip, int timeout_ms);
+
+// Right after starting a disable: change nothing if the device at this IP turns out to have another
+// MAC (someone else already had the IP). A device that won't tell its MAC is changed all the same.
+void cip_job_expect_mac(CipJob *j, const uint8_t mac[6]);
 bool cip_job_poll(CipJob *j);            // true while running; then see j->result
 void cip_job_cancel(CipJob *j);
 

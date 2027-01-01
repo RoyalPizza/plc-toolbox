@@ -68,6 +68,19 @@ void     net_sleep_ms(int ms);
 
 // "a.b.c.d" <-> uint32_t. net_ip_to_string needs a buffer of at least 16 chars.
 bool net_parse_ip(const char *text, uint32_t *ip);
+
+// This PC talking to itself (127.0.0.1), for testing with the fake device. Never touches a real network.
+#define NET_LOOPBACK_IP 0x7F000001
+void net_loopback_adapter(NetAdapter *out);
+
+// Where to send a broadcast from this adapter: 255.255.255.255, or 127.255.255.255 on loopback.
+uint32_t net_broadcast_ip(uint32_t nic_ip);
+
+// A real subnet mask: ones, then zeros, and not empty.
+bool net_is_mask(uint32_t mask);
+
+// An address a device can have: not 0.x, 127.x (except on loopback), multicast, or the first or last of its subnet.
+bool net_is_host_ip(uint32_t ip, uint32_t mask, uint32_t nic_ip);
 void net_ip_to_string(uint32_t ip, char *buf, int cap);
 
 // MAC text: parses "00-00-BC-12-34-56", "00:00:bc:12:34:56" or "0000BC123456";

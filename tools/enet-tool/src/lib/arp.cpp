@@ -338,8 +338,10 @@ bool arp_scan_poll(ArpScan *s)
             s->sent++;
         }
         if (s->sent == s->total)
+        {
             s->done_sending_ms = net_time_ms();
             trace("arp", "scan: all %u requests sent", s->total);
+        }
     }
 
     uint8_t frame[256];

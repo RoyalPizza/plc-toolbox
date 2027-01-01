@@ -225,7 +225,7 @@ static bool probe_send(BootpProbe *p)
     if (p->send_bootp)
     {
         len = bootp_build_request(packet, sizeof(packet), p->mac, p->xid_bootp, BOOTP_PLAIN, 0, 0, NULL);
-        if (net_udp_send(p->sock, 0xFFFFFFFF, BOOTP_SERVER_PORT, packet, len) != len)
+        if (net_udp_send(p->sock, p->broadcast_ip, BOOTP_SERVER_PORT, packet, len) != len)
         {
             snprintf(p->error, sizeof(p->error), "%s", net_last_error());
             return false;
@@ -234,7 +234,7 @@ static bool probe_send(BootpProbe *p)
     if (p->send_dhcp)
     {
         len = bootp_build_request(packet, sizeof(packet), p->mac, p->xid_dhcp, DHCP_DISCOVER, 0, 0, NULL);
-        if (net_udp_send(p->sock, 0xFFFFFFFF, BOOTP_SERVER_PORT, packet, len) != len)
+        if (net_udp_send(p->sock, p->broadcast_ip, BOOTP_SERVER_PORT, packet, len) != len)
         {
             snprintf(p->error, sizeof(p->error), "%s", net_last_error());
             return false;
@@ -247,6 +247,7 @@ bool bootp_probe_start(BootpProbe *p, uint32_t nic_ip, const uint8_t mac[6], boo
 {
     memset(p, 0, sizeof(*p));
     p->sock       = NET_INVALID_SOCKET;
+    p->broadcast_ip = net_broadcast_ip(nic_ip);
     p->send_bootp = send_bootp;
     p->send_dhcp  = send_dhcp;
     p->timeout_ms = (uint32_t)timeout_ms;
@@ -391,6 +392,7 @@ const char *bootp_action_text(BootpAction action)
     case BOOTP_ACTION_OTHER_SERVER: return "ignored (accepting another server's offer)";
     case BOOTP_ACTION_DECLINED:     return "device DECLINED the address: it's already in use on the network";
     case BOOTP_ACTION_LOGGED:       return "logged";
+    case BOOTP_ACTION_SEND_FAILED:  return "the reply couldn't be sent";
     }
     return "?";
 }
@@ -449,7 +451,7 @@ static bool send_reply(BootpServer *s, const BootpPacket *request, int reply_typ
     uint8_t reply[BOOTP_MAX_SIZE];
     int     len = bootp_build_reply(reply, sizeof(reply), request, reply_type, ip, s->nic_ip, s->mask, s->gateway);
 
-    uint32_t to_ip   = request->giaddr ? request->giaddr : 0xFFFFFFFF;
+    uint32_t to_ip   = request->giaddr ? request->giaddr : net_broadcast_ip(s->nic_ip);
     uint16_t to_port = request->giaddr ? BOOTP_SERVER_PORT : BOOTP_CLIENT_PORT;
 
     {
@@ -523,14 +525,20 @@ int bootp_server_poll(BootpServer *s, BootpEvent *events, int max)
         {
         case BOOTP_PLAIN:
             if (!send_reply(s, r, BOOTP_PLAIN, a->ip))
-                return -1;
+            {
+                e->action = BOOTP_ACTION_SEND_FAILED;
+                break;
+            }
             a->done = true;
             e->action = BOOTP_ACTION_REPLIED;
             break;
 
         case DHCP_DISCOVER:
             if (!send_reply(s, r, DHCP_OFFER, a->ip))
-                return -1;
+            {
+                e->action = BOOTP_ACTION_SEND_FAILED;
+                break;
+            }
             e->action = BOOTP_ACTION_OFFERED;
             break;
 
@@ -545,15 +553,16 @@ int bootp_server_poll(BootpServer *s, BootpEvent *events, int max)
             if (wanted == a->ip)
             {
                 if (!send_reply(s, r, DHCP_ACK, a->ip))
-                    return -1;
+                {
+                    e->action = BOOTP_ACTION_SEND_FAILED;
+                    break;
+                }
                 a->done = true;
                 e->action = BOOTP_ACTION_ACKED;
             }
             else
             {
-                if (!send_reply(s, r, DHCP_NAK, 0))
-                    return -1;
-                e->action = BOOTP_ACTION_NAKED;
+                e->action = send_reply(s, r, DHCP_NAK, 0) ? BOOTP_ACTION_NAKED : BOOTP_ACTION_SEND_FAILED;
             }
             break;
         }

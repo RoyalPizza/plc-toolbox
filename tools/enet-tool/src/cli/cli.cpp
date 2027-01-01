@@ -87,6 +87,8 @@ static void print_usage(void)
     out("    --mac <mac>             ask as this MAC, e.g. your device's (default: a made-up MAC)\n");
     out("    --timeout <ms>          how long to listen (default 5000). Never takes a lease\n");
     out("\n");
+    out("  --nic loopback works for discover, bootp-server and bootp-probe: this PC only, with the fake device.\n");
+    out("\n");
     out("  selftest                  check packet building and parsing without a network\n");
     out("  help                      show this help\n");
 }
@@ -169,6 +171,12 @@ static int cmd_adapters(void)
 // Finds the adapter for --nic, given as a list index or an IP address.
 static bool find_adapter(const char *text, NetAdapter *result)
 {
+    if (strcmp(text, "loopback") == 0)
+    {
+        net_loopback_adapter(result);
+        return true;
+    }
+
     static NetAdapter adapters[NET_MAX_ADAPTERS];
 
     int count = net_list_adapters(adapters, NET_MAX_ADAPTERS);
@@ -955,7 +963,7 @@ static int cmd_bootp_server(int argc, char **argv)
         return EXIT_USAGE;
 
     uint32_t mask = nic.mask;
-    if (mask_text && !net_parse_ip(mask_text, &mask))
+    if (mask_text && (!net_parse_ip(mask_text, &mask) || !net_is_mask(mask)))
     {
         out("error: --mask %s is not a valid mask\n", mask_text);
         return EXIT_USAGE;
@@ -970,6 +978,11 @@ static int cmd_bootp_server(int argc, char **argv)
     for (int i = 0; i < assignment_count; i++)
     {
         net_ip_to_string(assignments[i].ip, text, sizeof(text));
+        if (!net_is_host_ip(assignments[i].ip, mask, nic.ip))
+        {
+            out("error: %s isn't an address a device can have with mask %s\n", text, mask_str);
+            return EXIT_USAGE;
+        }
         if (assignments[i].ip == nic.ip)
         {
             out("error: %s is this PC's own address on %s\n", text, nic.name);
@@ -1068,6 +1081,8 @@ static int cmd_bootp_server(int argc, char **argv)
         for (int i = 0; i < comm.count; i++)
         {
             CommissionItem *item = &comm.items[i];
+            if (item->attempts_done < reported[i])
+                reported[i] = 0;                       // the device asked again: counting starts over
             if (item->attempts_done <= reported[i])
                 continue;
             reported[i] = item->attempts_done;
@@ -1078,6 +1093,8 @@ static int cmd_bootp_server(int argc, char **argv)
                 out("not reachable yet, retrying.\n");
             else if (item->state == COMMISSION_DISABLED)
                 out("%s\n", item->detail);
+            else if (item->job.result == CIP_RESULT_WRONG_DEVICE)
+                out("%s\n", item->detail);     // no "try by hand": that would change the other device
             else
                 out("%s\nGave up. Run 'disable-bootp --ip %s' once the device is reachable.\n", item->detail, text);
         }
@@ -1223,7 +1240,7 @@ static int cmd_bootp_probe(int argc, char **argv)
     if (!bootp_probe_start(&probe, nic.ip, mac, send_bootp, send_dhcp, timeout_ms))
     {
         out("error: %s\n", probe.error);
-        out("hint: port 68 on %s may be in use by another program (e.g. tools/fake_device.py --request).\n", nic_ip);
+        out("hint: port 68 on %s may be in use by another program (e.g. the fake device with --request).\n", nic_ip);
         return EXIT_RUNTIME;
     }
 
@@ -1443,6 +1460,19 @@ static int cmd_selftest(void)
     check(!net_parse_ip("1..2.3", &ip), "reject 1..2.3");
     net_ip_to_string(0xC0A80132, text, sizeof(text));
     check(strcmp(text, "192.168.1.50") == 0, "format 192.168.1.50");
+
+    // masks and device addresses
+    check(net_is_mask(0xFFFFFF00) && net_is_mask(0xFFFFFFFF) && net_is_mask(0xFF000000), "real masks");
+    check(!net_is_mask(0) && !net_is_mask(0xFFFF00FF) && !net_is_mask(0x00FFFFFF), "impossible masks are refused");
+    check(net_is_host_ip(0xC0A80132, 0xFFFFFF00, 0xC0A80101), "a device address");
+    check(!net_is_host_ip(0xC0A801FF, 0xFFFFFF00, 0xC0A80101) && !net_is_host_ip(0xC0A80100, 0xFFFFFF00, 0xC0A80101),
+          "a subnet's first and last address are refused");
+    check(net_is_host_ip(0xC0A801FF, 0xFFFF0000, 0xC0A80101), ".255 is fine inside a bigger subnet");
+    check(!net_is_host_ip(0xE0000001, 0xFF000000, 0xC0A80101) && !net_is_host_ip(0x7F000002, 0xFF000000, 0xC0A80101) &&
+          !net_is_host_ip(0x00000005, 0xFF000000, 0xC0A80101), "multicast, loopback and 0.x are refused");
+    check(net_is_host_ip(0x7F000002, 0xFF000000, NET_LOOPBACK_IP), "127.x is fine on loopback");
+    check(net_broadcast_ip(0xC0A80101) == 0xFFFFFFFF && net_broadcast_ip(NET_LOOPBACK_IP) == 0x7FFFFFFF,
+          "a loopback broadcast stays on loopback");
 
     // ARP request frame
     const uint8_t mac[6] = { 0x00, 0x00, 0xBC, 0x11, 0x22, 0x33 };
