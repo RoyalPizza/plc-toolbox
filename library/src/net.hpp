@@ -17,6 +17,10 @@ void net_close(int sock);
 // of tens, so this effectively never has to wait.
 int net_send(int sock, const unsigned char* buf, int len);
 
+// Sends what fits without waiting. Returns how many bytes went -- 0 when the other side has to
+// take some first -- or -1 if the socket broke. For large messages to somebody who may be slow.
+int net_send_some(int sock, const unsigned char* buf, int len);
+
 // Non-blocking. Returns how many bytes were taken -- 0 when none have arrived
 // yet -- or -1 if the peer closed or the socket broke.
 int net_recv(int sock, unsigned char* buf, int max);
@@ -32,6 +36,14 @@ void net_sleep(int ms);
 
 // Sleeps until one of the sockets has something to read, or ms passed.
 void net_wait(const int* socks, int count, int ms);
+
+// The same for any number of sockets, and for sending too.
+struct NetWatch
+{
+    int sock;
+    bool to_send; // also wake when it takes bytes again
+};
+void net_watch(const NetWatch* watches, int count, int ms);
 
 // The last socket error as text, for the message a caller prints.
 const char* net_error(void);
