@@ -3,6 +3,7 @@
 //
 //     scada-compare [--design 1|2] [--values n] [--screens n] [--seconds s] [--times n]
 //     scada-compare --trouble [--values n]
+//     scada-compare --design 1 --save-live 3600 ...  without the live table, for the disk
 //     scada-compare --remote <this computer's address> ...
 //
 // Design 1: the logger has the screens' port. Design 2: the relay reads the logger's file. Run it
@@ -30,8 +31,7 @@
 
 constexpr int VALUES_A_PLC = 10000;
 constexpr int SETTLE_MS =
-    14000;                     // from the start to the measuring; 11 s of it after the first list
-constexpr int ONE_SAVE_S = 60; // design 1 saves how things are now that often
+    14000; // from the start to the measuring; 11 s of it after the first list
 constexpr const char* FOLDER = "obj\\compare\\";
 
 enum class Kill
@@ -80,15 +80,17 @@ struct Outcome
     int64_t dropped = 0;
     double disk_gb_day = 0.0;
     double wal_mb = 0.0;
-    int64_t logged = 0;          // rows in the measured time
+    int64_t logged = 0;          // changes in the file
+    int64_t not_logged = 0;      // changes that should be there
     double logged_late_ms = 0.0; // the latest, from the change in the PLC to the time in the file
-    double logged_of_expected = 0.0;
     int64_t killed_us = 0;
     int64_t back_us = 0;
 };
 
 static std::string folder;
 static std::string address = "127.0.0.1";
+static int save_seconds =
+    0; // how often design 1 saves how things are now, 0 for what it does by itself
 static LinkPipe pipe;
 
 static const char* text_after(int argc, char** argv, const char* name);
@@ -149,6 +151,7 @@ int main(int argc, char** argv)
     int only_screens = number_after(argc, argv, "--screens", 0);
     int seconds = number_after(argc, argv, "--seconds", 15);
     int times = number_after(argc, argv, "--times", 1);
+    save_seconds = number_after(argc, argv, "--save-live", 0);
     if (trouble)
     {
         run_trouble(only_values > 0 ? only_values : 100000);
@@ -262,9 +265,15 @@ static bool make_file(int design, int values)
              run_logger("add-group " + file + " " + name + " n 1000") &&
              run_logger("add-tags " + file + " " + name + " n " + list);
     }
-    return ok && (design == 1 ? run_logger("serve " + file + " " + std::to_string(FEED_PORT) +
-                                           " --address " + address)
-                              : run_logger("save-live " + file + " 1"));
+    if (design == 2)
+    {
+        return ok && run_logger("save-live " + file + " 1");
+    }
+    return ok &&
+           run_logger("serve " + file + " " + std::to_string(FEED_PORT) + " --address " +
+                      address) &&
+           (save_seconds == 0 ||
+            run_logger("save-live " + file + " " + std::to_string(save_seconds)));
 }
 
 static bool start_logger(const Setup& setup, Started& logger)
@@ -470,28 +479,31 @@ static void stop_programs(const Setup& setup, Programs& programs, Outcome& outco
     end_program(programs.plcs);
 }
 
-// Every change is in the file, and with the right time.
+// Every value changes each ten seconds, so a longer step in the file is a change that is missing.
+// What a kill left out is marked as a gap there, and does not count.
 static void check_logging(const Setup& setup, int64_t from_us, int64_t to_us, Outcome& outcome)
 {
     sqlite3* db = nullptr;
     sqlite3_open_v2(file_name(setup.design, setup.values).c_str(), &db, SQLITE_OPEN_READWRITE,
                     nullptr);
     sqlite3_stmt* statement = nullptr;
-    sqlite3_prepare_v2(db,
-                       "SELECT COUNT(*), MAX(t - value / 1000) FROM tag_values "
-                       "WHERE status = 1 AND value >= ?1 AND value < ?2",
-                       -1, &statement, nullptr);
+    sqlite3_prepare_v2(
+        db,
+        "SELECT COUNT(*), SUM(was = 1 AND value - before > 15000000), "
+        "MAX(CASE WHEN value BETWEEN ?1 AND ?2 AND was = 1 THEN t - value / 1000 END) FROM ("
+        "SELECT t, value, status, LAG(value) OVER w AS before, LAG(status) OVER w AS was "
+        "FROM tag_values WINDOW w AS (PARTITION BY point_id ORDER BY t)) WHERE status = 1",
+        -1, &statement, nullptr);
     sqlite3_bind_int64(statement, 1, from_us);
     sqlite3_bind_int64(statement, 2, to_us);
     if (sqlite3_step(statement) == SQLITE_ROW)
     {
         outcome.logged = sqlite3_column_int64(statement, 0);
-        outcome.logged_late_ms = sqlite3_column_double(statement, 1);
+        outcome.not_logged = sqlite3_column_int64(statement, 1);
+        outcome.logged_late_ms = sqlite3_column_double(statement, 2);
     }
     sqlite3_finalize(statement);
     sqlite3_close(db);
-    double expected = (double)(to_us - from_us) / 1e6 * setup.values / 10.0;
-    outcome.logged_of_expected = (double)outcome.logged * 100.0 / expected;
 }
 
 // ---------------------------------------------------------------------------
@@ -503,7 +515,7 @@ static void print_header()
     log_output(
         "core in %% of one, memory in MB, times in ms. fresh: age of an update's newest value");
     log_output("d  values scr | logger: core  mem  pass | relay: core  mem  pass | fresh   99%% | "
-               "delay   99%%  worst | skip wrong lost | logged%%  late | GB/day  wal | plcs  scr "
+               "delay   99%%  worst | skip wrong lost | unlogged  late | GB/day  wal | plcs  scr "
                "core pass");
 }
 
@@ -516,14 +528,14 @@ static void print(const Setup& setup, const Outcome& outcome)
     }
     const LinkResult& screens = outcome.screens;
     log_output("%d %7d %3d | %12.1f %4.0f %5.1f | %11.1f %4.0f %5.1f | %5.1f %5.1f | %5.0f %5.0f "
-               "%6.0f | %4lld %5lld %4lld | %7.1f %5.0f | %6.0f %4.0f | %4.1f %8.1f %4.0f",
+               "%6.0f | %4lld %5lld %4lld | %8lld %5.0f | %6.0f %4.0f | %4.1f %8.1f %4.0f",
                setup.design, setup.values, setup.screens, outcome.logger.core_percent,
                outcome.logger.memory_mb, outcome.longest_logger_ms, outcome.relay.core_percent,
                outcome.relay.memory_mb, outcome.longest_relay_ms, screens.fresh_usual_us / 1000.0,
                screens.fresh_most_us / 1000.0, screens.delay_usual_us / 1000.0,
                screens.delay_most_us / 1000.0, screens.delay_worst_us / 1000.0,
                (long long)outcome.skipped, (long long)screens.wrong, (long long)screens.lost,
-               outcome.logged_of_expected, outcome.logged_late_ms, outcome.disk_gb_day,
+               (long long)outcome.not_logged, outcome.logged_late_ms, outcome.disk_gb_day,
                outcome.wal_mb, outcome.plcs.core_percent,
                screens.processor_us / 10000.0 / setup.seconds, screens.longest_us / 1000.0);
 }
@@ -565,6 +577,8 @@ static void run_trouble(int values)
         Outcome outcome = run(setup);
         const LinkResult& screens = outcome.screens;
         log_output("%s, and started again 8 s later: %s", one.what, outcome.ok ? "" : "FAILED");
+        log_output("   changes missing in the history, gap of the kill aside: %lld of %lld",
+                   (long long)outcome.not_logged, (long long)outcome.logged);
         log_output(
             "   longest without an update %.1f s, connections lost or silent %lld, wrong %lld, "
             "delay worst %.0f ms",

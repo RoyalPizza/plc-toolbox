@@ -28,7 +28,9 @@ if not "%errorlevel%"=="0" exit /b 1
 link %PLC_LDFLAGS% /OUT:bin\relay.exe /PDB:obj\relay.pdb /ILK:obj\relay.ilk obj\*.obj %LIBRARY%\obj\plc.lib winmm.lib ws2_32.lib
 if not "%errorlevel%"=="0" exit /b 1
 
-cl %PLC_CFLAGS% /Isrc /I..\feed\src /I..\feed\src\sim /I%LIBRARY%\src src\tests\both_tests.cpp ..\feed\src\screen.cpp ..\feed\src\messages.cpp ..\feed\src\sim\bench_tools.cpp ..\feed\src\sim\bench_link.cpp /Foobj\tests\ /Fdobj\relay-tests.pdb /Febin\relay-tests.exe /link %PLC_LDFLAGS% %LIBRARY%\obj\plc.lib winmm.lib ws2_32.lib
+cl %PLC_CFLAGS% /Isrc /I..\feed\src /I..\feed\src\sim /I%LIBRARY%\src src\tests\both_tests.cpp ..\feed\src\screen.cpp ..\feed\src\messages.cpp ..\feed\src\sim\bench_tools.cpp ..\feed\src\sim\bench_link.cpp /Foobj\tests\ /Fdobj\relay-tests.pdb
+if not "%errorlevel%"=="0" exit /b 1
+link %PLC_LDFLAGS% /OUT:bin\relay-tests.exe /PDB:obj\relay-tests.pdb /ILK:obj\relay-tests.ilk obj\tests\*.obj %LIBRARY%\obj\plc.lib winmm.lib ws2_32.lib
 if not "%errorlevel%"=="0" exit /b 1
 
 echo [relay] done.

@@ -1,12 +1,14 @@
-// relay-tests.exe: the real programs, with both ways to feed screens at once on one logger. A screen on
-// the logger's own port and one on the relay's must be told the same, round for round: every value,
-// status, text, alarm and PLC. Then the logger is stopped, and killed, and nothing may stay live.
+// relay-tests.exe: the real programs, with both ways to feed screens at once on one logger. A
+// screen on the logger's own port and one on the relay's must be told the same, round for round:
+// every value, status, text, alarm and PLC. Then the logger is stopped, and killed, and nothing
+// may stay live.
 //
 // Run from scada\relay, with data-logger built. Takes a good minute, for the simulated PLCs to go
 // through everything: one goes away, one gets another program.
 
 #include "bench_link.hpp"
 #include "bench_tools.hpp"
+#include "bulk.hpp"
 #include "log.hpp"
 #include "net.hpp"
 #include "plc.hpp"
@@ -59,8 +61,9 @@ int main()
     Started log;
     Started relay;
     check(make_file(), "make a file");
-    check(start_program("..\\data-logger\\bin\\data-logger-sim.exe --tags 500 --for 90", true, sim),
-          "start the simulator");
+    check(
+        start_program("..\\data-logger\\bin\\data-logger-sim.exe --tags 500 --for 90", true, sim),
+        "start the simulator");
     net_sleep(1000);
     std::string run = std::string(LOGGER) + "run " + FILE_NAME;
     check(start_program(run, true, log), "start the logger");
@@ -88,15 +91,16 @@ int main()
         events.clear();
         screen_tick(screens[1], 1 << 20, events);
         bool same_round = plc_monotonic_ms() - direct_ms < SAME_ROUND_MS;
-        if (same_round && std::find(events.begin(), events.end(), ScreenEventKind::UPDATE) !=
-                              events.end())
+        if (same_round &&
+            std::find(events.begin(), events.end(), ScreenEventKind::UPDATE) != events.end())
         {
             compare(screens[0], screens[1], seen);
         }
         net_sleep(1);
     }
-    log_output("%d rounds compared, %d lists; values good %d, not good %d; alarms %d; PLCs away %d",
-               seen.compared, seen.lists, seen.good, seen.bad, seen.alarms, seen.down);
+    log_output(
+        "%d rounds compared, %d lists; values good %d, not good %d; alarms %d; PLCs away %d",
+        seen.compared, seen.lists, seen.good, seen.bad, seen.alarms, seen.down);
     if (seen.different > 0)
     {
         log_error("%d rounds differ: %s", seen.different, seen.first.c_str());
@@ -183,17 +187,18 @@ static bool make_file()
         ok = ok && logger("add-plc " + file + " " + plc + " 127.0.8." + std::to_string(i + 1)) &&
              logger("add-group " + file + " " + plc + " all 1000");
     }
-    const char* tags[] = { "pumps all Pump1",        "pumps all Pumps",   "texts all Operator",
-                           "texts all Long",         "texts all Never",   "analog all Temperature",
-                           "analog all Jammed",      "analog all Drift",  "analog all Faults",
-                           "analog all NotThere",    "away all Counter",  "download all A",
-                           "download all B",         "download all Spare" };
+    const char* tags[] = { "pumps all Pump1",     "pumps all Pumps",   "texts all Operator",
+                           "texts all Long",      "texts all Never",   "analog all Temperature",
+                           "analog all Jammed",   "analog all Drift",  "analog all Faults",
+                           "analog all NotThere", "away all Counter",  "download all A",
+                           "download all B",      "download all Spare" };
     for (const char* tag : tags)
     {
         ok = ok && logger("add-tag " + file + " " + tag);
     }
     return ok && logger("add-tags " + file + " line all obj\\both-tags.txt") &&
-           logger("add-alarm " + file + " analog Temperature above 80 --title Hot --severity high") &&
+           logger("add-alarm " + file +
+                  " analog Temperature above 80 --title Hot --severity high") &&
            logger("add-alarm " + file + " analog Jammed true") &&
            logger("add-alarm " + file + " analog Faults[2].3 true") &&
            logger("serve " + file + " " + std::to_string(DIRECT_PORT)) &&
@@ -213,8 +218,8 @@ static std::map<std::string, std::string> told(const ScreenData& screen)
         // What held before is kept by both, but is only promised while it is good.
         if (value.status == 1)
         {
-            text += " " + (tag.type == FeedType::TEXT ? screen.texts[i]
-                                                      : std::to_string(value.bits));
+            text +=
+                " " + (tag.type == FeedType::TEXT ? screen.texts[i] : std::to_string(value.bits));
         }
         all[list.plcs[tag.plc] + " " + tag.name] = text;
     }
@@ -257,7 +262,8 @@ static void compare(const ScreenData& direct, const ScreenData& relay, Seen& see
         if (seen.first.empty() && (other == b.end() || other->second != text))
         {
             seen.first = "round " + std::to_string(seen.compared) + ", " + name + ": direct '" +
-                         text + "', relay '" + (other == b.end() ? "nothing" : other->second) + "'";
+                         text + "', relay '" + (other == b.end() ? "nothing" : other->second) +
+                         "'";
         }
     }
     if (seen.first.empty())

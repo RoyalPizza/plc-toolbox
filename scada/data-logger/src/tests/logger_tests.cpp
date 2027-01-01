@@ -1845,8 +1845,8 @@ static void test_saving_live()
 
     logger.hold_writes = true;
     fake_bulk_set(bulk, "Count", whole(5));
+    logger.next_write_ms = plc_monotonic_ms(); // it is due, and not for so long that it can't wait
     pass(logger);
-    flush(logger);
     check(rows_of("Count") == 4, "held back in the middle of a round");
     logger.hold_writes = false;
     flush(logger);
