@@ -61,6 +61,7 @@ static void test_events_stand_alone();
 static void test_many_alarms();
 static void test_statuses();
 static void test_live_and_history();
+static void test_saving_live();
 static void test_keep_by_name();
 static void test_alarm_moves();
 static void test_counting();
@@ -106,6 +107,7 @@ int main(int argc, char** argv)
     test_many_alarms();
     test_statuses();
     test_live_and_history();
+    test_saving_live();
     test_keep_by_name();
     test_alarm_moves();
     test_counting();
@@ -1760,6 +1762,71 @@ static void test_live_and_history()
     check(ask("SELECT alive FROM runs ORDER BY id DESC LIMIT 1") > before,
           "alive is renewed when nothing changes");
     logger_stop(again);
+}
+
+// How things are now is saved only when told, history as always; docs/datalogger-design.md D6.
+static void test_saving_live()
+{
+    check(make_file({ "Count" }), "make a file");
+    Store store;
+    ServeSettings settings;
+    check(store_open(store, PATH, StoreUse::CONFIGURE) && store_load_serve(store, settings) &&
+              settings.port == 0 && settings.live_seconds == -1,
+          "nobody has said anything about screens");
+    check(store_set_serve(store, 47110, "127.0.0.1") && store_set_live_seconds(store, 30) &&
+              store_load_serve(store, settings) && settings.port == 47110 &&
+              settings.address == "127.0.0.1" && settings.live_seconds == 30,
+          "the settings are kept");
+    store_close(store);
+
+    Logger logger;
+    logger_start(logger, PATH);
+    logger.live_when_told = true;
+    Bulk* bulk = fake_bulk_find("P");
+    fake_bulk_layout(bulk, { leaf("Count", whole(0)) });
+    for (int i = 1; i <= 3; i++)
+    {
+        fake_bulk_set(bulk, "Count", whole(i));
+        pass(logger);
+        flush(logger);
+    }
+    const char* live = "SELECT value FROM tag_values_live WHERE point_id = 1 AND status = 1";
+    check(rows_of("Count") == 3 && ask(live) == -1, "history as ever, and nothing else yet");
+    logger.live_now = true;
+    flush(logger);
+    logger.live_now = false;
+    check(ask(live) == 3, "saved when told");
+    fake_bulk_set(bulk, "Count", whole(4));
+    pass(logger);
+    flush(logger);
+    check(ask(live) == 3 && rows_of("Count") == 4, "and not before the next time");
+
+    logger.hold_writes = true;
+    fake_bulk_set(bulk, "Count", whole(5));
+    pass(logger);
+    flush(logger);
+    check(rows_of("Count") == 4, "held back in the middle of a round");
+    logger.hold_writes = false;
+    flush(logger);
+    check(rows_of("Count") == 5, "and written after it");
+
+    // Killed, with what was saved far behind: 3, when 5 was the last. It is 3 again now.
+    store_close(logger.store);
+    bulk_destroy(bulk);
+    Logger again;
+    logger_start(again, PATH);
+    again.live_when_told = true;
+    bulk = fake_bulk_find("P");
+    fake_bulk_layout(bulk, { leaf("Count", whole(0)) });
+    fake_bulk_set(bulk, "Count", whole(3));
+    pass(again);
+    flush(again);
+    check(rows_of("Count") == 7, "1 to 5, the gap, and 3");
+    check(ask("SELECT value FROM tag_values WHERE point_id = 1 ORDER BY t DESC LIMIT 1") == 3,
+          "the history is right, though the saved value was old");
+    logger_stop(again);
+    check(ask("SELECT value = 3 AND status = 6 FROM tag_values_live WHERE point_id = 1") == 1,
+          "a clean stop saves");
 }
 
 static void test_keep_by_name()

@@ -23,6 +23,7 @@
 #include <timeapi.h>
 
 #include <algorithm>
+#include <math.h>
 #include <stdlib.h>
 #include <string>
 #include <unordered_map>
@@ -324,7 +325,9 @@ static bool read_round(Relay& relay)
                 value.integer = sqlite3_column_int64(relay.live, 2);
                 break;
             case FeedType::REAL:
-                value.real = sqlite3_column_double(relay.live, 2);
+                value.real = sqlite3_column_type(relay.live, 2) == SQLITE_NULL
+                                 ? NAN // that is how the logger writes it
+                                 : sqlite3_column_double(relay.live, 2);
                 break;
             case FeedType::TEXT:
             {

@@ -115,6 +115,7 @@ static int command_save_live(const std::vector<std::string>& args);
 static int command_run(const std::vector<std::string>& args);
 static int command_status(const std::vector<std::string>& args);
 static int command_values(const std::vector<std::string>& args);
+static void say_saved_seldom(Store& store);
 static int command_history(const std::vector<std::string>& args);
 static int command_count(const std::vector<std::string>& args);
 static int command_alarms(const std::vector<std::string>& args);
@@ -1273,6 +1274,18 @@ static int command_status(const std::vector<std::string>& args)
     return 0;
 }
 
+// With a port for screens the file is no longer where to look for how everything is this second.
+static void say_saved_seldom(Store& store)
+{
+    ServeSettings serve;
+    store_load_serve(store, serve);
+    int seconds = serve.live_seconds < 0 && serve.port > 0 ? SAVE_WITH_SCREENS : serve.live_seconds;
+    if (seconds > 1)
+    {
+        log_info("how everything is now is saved every %d s, so this may be that old", seconds);
+    }
+}
+
 static int command_values(const std::vector<std::string>& args)
 {
     Store store;
@@ -1294,6 +1307,7 @@ static int command_values(const std::vector<std::string>& args)
         return 1;
     }
     bool ok = store_load_points(store, config, points) || say_store_error();
+    say_saved_seldom(store);
     for (const Point& point : points)
     {
         const std::string& plc = config.plcs[point.plc].name;

@@ -11,7 +11,6 @@
 
 constexpr int BEAT_MS = 1000;
 constexpr int LATE_MS = 500;          // after which the beat does not wait for a slow PLC
-constexpr int SAVE_WITH_SCREENS = 60; // seconds, when the file does not say
 constexpr int LONGEST_SLEEP_MS = 250;
 constexpr int SETTLE_BEATS = 10;
 

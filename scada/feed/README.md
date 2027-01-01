@@ -3,8 +3,9 @@
 Sends every live value and every active alarm of a service to its screens, once a second, over TCP. Design,
 messages and numbers: [docs/scada-service-design.md](../../docs/scada-service-design.md).
 
-`src/feed.hpp` is the service's side, `src/screen.hpp` a screen's. Neither waits for anything. No program for a
-site uses them yet.
+`src/feed.hpp` is the service's side, `src/screen.hpp` a screen's. Neither waits for anything. The data
+logger uses it when it is given a port, and so does [`relay`](../relay/README.md): two designs, one of which will
+stay.
 
 **There is no password.** Whoever reaches the port sees every value. It belongs on a network that is trusted.
 
@@ -23,10 +24,14 @@ screens as you like; it checks every update and says how late they came.
 
 `bin\feed-bench` does all the sizes in a few minutes, on this computer alone.
 
+`bin\scada-compare` does the two designs with the real programs, from simulated PLCs (`feed-plcs`) to pretend
+screens: half an hour for everything, or `--values 100000 --screens 20`. `--trouble` has slow and frozen screens,
+and kills each program. Build `data-logger` and `relay` first, and run it from this folder.
+
 With a second computer for the screens:
 
 1. On the computer under test, let ports 47110 and 47111 in through the firewall, then
-   `feed-bench --remote <its own address>`.
+   `feed-bench --remote <its own address>`, or `scada-compare` with the same.
 2. On the other: `screen-sim --wait <address of the computer under test>`. Once; it waits for every test that
    follows, and compares the two clocks before each.
 

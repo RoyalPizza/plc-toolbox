@@ -304,6 +304,9 @@ bool store_plc_now(Store& store, int64_t plc_id, PlcNow& now);
 bool store_is_running(const char* path); // another program holds the file
 
 // For screens: the port that the logger opens for them, and how often it saves how things are now.
+constexpr int SAVE_WITH_SCREENS = 60; // seconds between saving how things are now, when a port is
+                                      // set and the file does not say
+
 struct ServeSettings
 {
     int port = 0; // 0 for none
