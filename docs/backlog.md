@@ -175,3 +175,11 @@ hundred. Count on 5,000 tags a screen and 20 screens.
 screen works it out from bools. Proposed: one ordered list of rules for each *type* of thing, the first
 that fits wins; each conveyor only says which one it is. A thing whose status is not good is shown as
 unknown, never in its last colour.
+
+**Keeping screens in step** (design talk). The owner has had screens go out of sync because of missed updates.
+The idea is theirs: a screen asks for everything since the point it has. Proposed: a counter in the service,
+not a time. Each change takes the next number and the tag keeps it; a screen says the last number it has and
+gets every tag of its own with a higher one. The same request serves a new screen (0), a lost connection and
+a slow PC. Each run of the service has a random id, so that a screen starts afresh after a restart. Everything
+is sent again once a minute, so that no mistake can last.
+Times are 64-bit milliseconds in UTC, for people to read, never for keeping in step.
