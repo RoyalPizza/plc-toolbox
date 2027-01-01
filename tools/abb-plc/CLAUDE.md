@@ -1,6 +1,6 @@
 # abb-plc: AI Instructions
 
-Applies inside `abb-plc/`, and wins over the root `CLAUDE.md` here. Paths are relative to this
+Applies inside `tools/abb-plc/`, and wins over the root `CLAUDE.md` here. Paths are relative to this
 folder. **AC500 Card** (`ac500-card.exe`) shows what an ABB AC500 V3 SD card would load, and finds
 the PLC on the network.
 

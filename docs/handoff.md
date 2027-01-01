@@ -1,6 +1,6 @@
 # Handoff
 
-State on 2026-12-24, after Suii 0.5.0. Delete this file when nothing in it is open.
+State on 2027-01-01, after Suii 0.5.0 and the move of the one-off tools into `tools/`. Delete this file when nothing in it is open.
 
 ## Where it stands
 
@@ -19,11 +19,12 @@ processor in `test/library`: long recordings, writes, browse, reconnecting.
 ## Ask the owner
 
 - Do the lanes work for them, or should something about them change? They called it a prototype.
-- `controls-tools` (GitHub and `D:\royal-git\controls-tools`) was merged into `enip-scan/` here.
-  Its 18 old enip-scan releases are still only there. Copy them over, then delete the repo? Do not
-  delete it without a yes.
-- An old commit holds a real controller's IP address. It is gone from the current files. Rewrite
-  the history to remove it? That changes every commit after it.
+
+## Settled by the owner (2026-12-24), do not ask again
+
+- `controls-tools` is archived on GitHub (read-only) and no longer has a local copy. Its 18 old
+  enip-scan releases stay there. Do not copy them here and do not delete the repo.
+- The git history of this repo is not rewritten.
 
 ## Next, unless they say otherwise
 
@@ -31,4 +32,4 @@ The open list is at the end of `docs/tasks.md`. The ones closest to what they ar
 from a list in the window, pasting a whole list of tags, changing a chart while recording, lane order.
 
 Bugs found by reading `enet-tool` and `enip-scan`, not reproduced and not fixed, are listed in
-`docs/enet-tool-tasks.md` and `enip-scan/TASKS.md`.
+`docs/enet-tool-tasks.md` and `tools/enip-scan/TASKS.md`.

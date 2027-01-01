@@ -27,9 +27,7 @@ The repo also holds:
 
 | | |
 | --- | --- |
-| [`enip-scan/`](enip-scan/README.md) | EtherNet/IP diagnostics: port error counters, ring state, connection counters, POINT I/O racks. Saves CSV. |
-| [`abb-plc/`](abb-plc/README.md) | ABB AC500: shows what an SD card would load and what is wrong with it, and finds the PLC on the network. |
-| [`enet-tool/`](enet-tool/README.md) | Finds and commissions EtherNet/IP devices. |
+| [`tools/`](tools/README.md) | Small one-off tools: EtherNet/IP diagnostics and commissioning, ABB AC500 SD cards. |
 | `scada/` | A SCADA HMI: library, editor, runtimes, CLI. |
 
 ## Status
@@ -105,9 +103,9 @@ processor.
 | Dear ImGui | Git submodule at `gui/third-party/imgui`, `master` branch — **not** the docking branch. Compiled straight into the GUI executable. |
 | ImPlot | Git submodule at `gui/third-party/implot`. Charts only. Compiled the same way. |
 | Font Awesome 6 Free | The Solid font, vendored at `gui/third-party/fontawesome/` with its license. Built into the GUI executable. |
-| Dear ImGui (enet-tool) | Git submodule at `enet-tool/third-party/imgui`, `master` branch. |
-| Dear ImGui (enip-scan) | Git submodule at `enip-scan/third-party/imgui`, v1.93.1. |
-| Dear ImGui (abb-plc) | Git submodule at `abb-plc/third-party/imgui`, v1.93.1. |
+| Dear ImGui (enet-tool) | Git submodule at `tools/enet-tool/third-party/imgui`, `master` branch. |
+| Dear ImGui (enip-scan) | Git submodule at `tools/enip-scan/third-party/imgui`, v1.93.1. |
+| Dear ImGui (abb-plc) | Git submodule at `tools/abb-plc/third-party/imgui`, v1.93.1. |
 | Dear ImGui (scada) | Git submodule at `scada/hmi-editor/third-party/imgui`, **docking** branch. |
 | tomlc17 | Git submodule at `scada/hmi-library/third-party/tomlc17`. Project files for the SCADA HMI. |
 

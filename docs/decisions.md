@@ -350,3 +350,11 @@ Raised by the implementation and still open. None of them block milestone 2:
 - **`MAX_CHART_TAGS` is 512**, was 64: every tag there can be, on a chart.
 - **A name that is too long is refused**, never cut (§5.3). One too long for its connection makes
   that tag bad and leaves the others alone.
+
+**Settled 2027-01-01 (what the repo is for):**
+
+- **The repo holds all the owner's controls software**, not only what talks to a PLC (§13).
+- **One-off tools live in `tools/`**, listed in `tools/README.md`. `enip-scan`, `abb-plc` and
+  `enet-tool` moved there. Names, versions and release tags did not change.
+- **The library is for every way of talking to a PLC**, being a device in its I/O tree included
+  (§13.4). Dividing it by vendor waits for Siemens.

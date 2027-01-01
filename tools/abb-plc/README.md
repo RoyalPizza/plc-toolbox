@@ -39,7 +39,7 @@ needs Visual Studio with the C++ workload.
 
 ```
 git clone --recurse-submodules https://github.com/RoyalPizza/plc-toolbox.git
-cd plc-toolbox\abb-plc
+cd plc-toolbox\tools\abb-plc
 build.bat release
 ```
 

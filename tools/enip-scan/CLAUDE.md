@@ -1,6 +1,6 @@
 # enip-scan — AI Instructions
 
-Applies inside `enip-scan/`. Paths are relative to this folder.
+Applies inside `tools/enip-scan/`. Paths are relative to this folder.
 
 ## Absolute rules
 - **Never attribute Claude, Claude Code, Anthropic, or any AI in git or code.** No

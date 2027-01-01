@@ -33,7 +33,7 @@ Everything runs on one network adapter you choose, which should be the wired one
 **Build:**
 ```
 git clone --recursive <repo url>
-cd plc-enet-tool
+cd plc-toolbox\tools\enet-tool
 build.bat
 ```
 - `build.bat` finds MSVC by itself and calls it directly; there's no other build system.
@@ -110,7 +110,7 @@ The last adapter and the server's mask, gateway and "disable after assigning" se
 
 ## Device notes
 
-These are checked against the Rockwell manuals listed in [docs/downloaded.md](../docs/downloaded.md). Details and sources are in [docs/enet-tool-design.md](../docs/enet-tool-design.md) section 8.
+These are checked against the Rockwell manuals listed in [docs/downloaded.md](../../docs/downloaded.md). Details and sources are in [docs/enet-tool-design.md](../../docs/enet-tool-design.md) section 8.
 
 **All three:**
 - **Disable BOOTP/DHCP** is a CIP write to the device (TCP/IP Interface Object, attribute 3), not a BOOTP packet. It needs the device to be reachable at its new IP.
@@ -190,9 +190,9 @@ plc_enet_tool_cli bootp-server --nic 1 --assign 00-00-BC-12-34-56=<an unused IP>
 
 **More documentation** (in the repo's root `docs/`; RFCs, ODVA publications and Rockwell
 manuals are fetched by `docs\download.ps1` and listed in
-[docs/downloaded.md](../docs/downloaded.md)):
-- [docs/enet-tool-design.md](../docs/enet-tool-design.md): how everything works, down to the byte layouts.
-- [docs/enet-tool-tasks.md](../docs/enet-tool-tasks.md): milestones and what's still open.
+[docs/downloaded.md](../../docs/downloaded.md)):
+- [docs/enet-tool-design.md](../../docs/enet-tool-design.md): how everything works, down to the byte layouts.
+- [docs/enet-tool-tasks.md](../../docs/enet-tool-tasks.md): milestones and what's still open.
 - [CLAUDE.md](CLAUDE.md): coding rules.
 
 ## Third-party

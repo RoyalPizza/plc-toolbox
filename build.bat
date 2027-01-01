@@ -1,6 +1,6 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem  Builds everything, in order: library, cli, gui, scada, enet-tool, enip-scan, abb-plc.
+rem  Builds everything, in order: library, cli, gui, scada, then tools\.
 rem  Usage:  build.bat [debug|release]
 rem ---------------------------------------------------------------------------
 setlocal
@@ -25,13 +25,13 @@ rem  scripts. enet-tool always builds both debug and release.
 call "%~dp0scada\build.bat" %1
 if errorlevel 1 goto :failed
 
-call "%~dp0enet-tool\build.bat"
+call "%~dp0tools\enet-tool\build.bat"
 if errorlevel 1 goto :failed
 
-call "%~dp0enip-scan\build.bat" %1
+call "%~dp0tools\enip-scan\build.bat" %1
 if errorlevel 1 goto :failed
 
-call "%~dp0abb-plc\build.bat" %1
+call "%~dp0tools\abb-plc\build.bat" %1
 if errorlevel 1 goto :failed
 
 echo.
@@ -39,9 +39,9 @@ echo [build] everything built.
 echo [build]   cli\bin\plc.exe
 echo [build]   gui\bin\suii.exe
 echo [build]   scada\*\bin\
-echo [build]   enet-tool\bin\
-echo [build]   enip-scan\bin\enip-scan.exe
-echo [build]   abb-plc\bin\ac500-card.exe
+echo [build]   tools\enet-tool\bin\
+echo [build]   tools\enip-scan\bin\enip-scan.exe
+echo [build]   tools\abb-plc\bin\ac500-card.exe
 exit /b 0
 
 :failed

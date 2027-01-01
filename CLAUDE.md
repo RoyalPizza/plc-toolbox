@@ -45,7 +45,8 @@ ones: never copy them into code, tests, docs, screenshots or release notes. Make
 - `library/`, `cli/`, `gui/` and `test/` follow `D:\royal-git\dev-standards` (C++20, `.hpp`,
   `#pragma once`, no `g_`, `/W4 /WX`, static runtime, clang-format). Known differences: `int`
   status returns where 0 is success and -1 is failure, plain enums, fixed `char[]` names, and
-  `.pdb` in `obj/`. `enip-scan/` and `abb-plc/` follow it too. `scada/` and `enet-tool/` predate it.
+  `.pdb` in `obj/`. `tools/enip-scan/` and `tools/abb-plc/` follow it too.
+  `scada/` and `tools/enet-tool/` predate it.
 - `test/library/build.bat` builds and runs the library tests, with a fake Logix processor.
   Run it after any change to `library/`.
 
@@ -99,20 +100,23 @@ gui/                     Dear ImGui executable.
   third-party/fontawesome/  Icon font, a resource in the exe (src/icons.hpp names the icons).
   assets/                App icon.
 scada/                   SCADA HMI. Own build scripts (build_config.bat, not setup_msvc).
-enet-tool/               EtherNet/IP commissioning tool. Own build script and CLAUDE.md.
-enip-scan/               EtherNet/IP diagnostics scanner. Own build script and CLAUDE.md.
-abb-plc/                 ABB AC500 SD card reader and PLC finder. Own build script and CLAUDE.md.
+tools/                   One-off tools, a folder each, with own build script and CLAUDE.md.
+  README.md              The list of them. A new tool gets a line here and in build.bat.
+  enet-tool/             EtherNet/IP commissioning tool.
+  enip-scan/             EtherNet/IP diagnostics scanner.
+  abb-plc/               ABB AC500 SD card reader and PLC finder.
 test/                    Test tools, one folder each, each with its own build.bat.
   abprobe/               Read-only probe of a real AB processor (task 10d).
   library/               Library tests and a fake Logix processor to run them against.
   enetprobe/             Read-only probe of EtherNet/IP discovery, on enet-tool's library.
 ```
 
-This is the one repo for every PLC app (`docs/overview.md` §13). `scada/` and `enet-tool/`
-were copied in from their own repos. Work inside `enet-tool/` also follows
-`enet-tool/CLAUDE.md`. `enip-scan/` was merged in from `controls-tools` with its history;
-work inside it follows `enip-scan/CLAUDE.md`, which wins over this file there. The `scada/` and `enet-tool/` design docs are `docs/scada-design.md` and
-`docs/enet-tool-design.md`.
+This is the one repo for all the owner's controls software (`docs/overview.md` §13). Work inside a
+tool also follows that tool's `CLAUDE.md`, which wins over this file there. The `scada/` and
+`enet-tool` design docs are `docs/scada-design.md` and `docs/enet-tool-design.md`.
+
+Each product folder has a `.10x` workspace for the 10x editor. Keep its include paths and exe name
+in step with its `build.bat`.
 
 Build output: `bin/` holds executables only. Everything else a build makes — `.obj`,
 `.lib`, `.pdb`, `.ilk` — goes in `obj/`.

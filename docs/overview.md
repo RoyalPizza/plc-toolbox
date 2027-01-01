@@ -143,8 +143,7 @@ gui/
   assets/                The app icon.
   obj/  bin/
 scada/                   SCADA HMI, its own build scripts (§13).
-enet-tool/               EtherNet/IP commissioning tool, its own build script (§13).
-enip-scan/               EtherNet/IP diagnostics scanner, its own build script (§13).
+tools/                   One-off tools, a folder and build script each (§13). README.md lists them.
 ```
 
 Every build puts only executables in `bin/`. Everything else it makes — `.obj`, `.lib`,
@@ -178,9 +177,15 @@ GCC, BSD sockets, and a native file dialog for that platform.
 
 ## 13. One repo for all the PLC apps
 
-This repo is the home for every app that talks to a PLC. They all need the same
-communications code, so they live together and build together. No versioning, no
-submodules of our own code, one `build.bat`.
+This repo is the home for all the owner's controls software, big and small. Most of it talks to a
+PLC and needs the same communications code, so it lives together and builds together. No
+versioning, no submodules of our own code, one `build.bat`. Three kinds of thing:
+
+- **The library.** Every way of talking to a PLC, in one place (§13.4).
+- **The products.** Suii (`gui/`, with `cli/`), and the SCADA system in `scada/`: an editor, a
+  runtime, and in time a service for data logging, alarms and reports.
+- **The one-off tools**, in `tools/`. Small, specific, built when needed. Some do not talk to a PLC
+  at all. Expect a dozen or more.
 
 ### 13.1 What is in it
 
@@ -190,13 +195,13 @@ submodules of our own code, one `build.bat`.
 | `cli/`       | One-shot commands over the library.                   | here                   |
 | `gui/`       | Config, live values, writes, logging, charts.         | here                   |
 | `scada/`     | The SCADA HMI: library, editor, runtimes, cli.        | `scada-toolbox` repo   |
-| `enet-tool/` | EtherNet/IP device finder and commissioning tool.     | `plc-enet-tool` repo   |
-| `enip-scan/` | EtherNet/IP diagnostics scanner, saves CSV.           | `controls-tools` repo  |
-| `abb-plc/`   | ABB AC500 SD card reader and PLC finder.              | here                   |
+| `tools/enet-tool/` | EtherNet/IP device finder and commissioning tool. | `plc-enet-tool` repo |
+| `tools/enip-scan/` | EtherNet/IP diagnostics scanner, saves CSV.   | `controls-tools` repo  |
+| `tools/abb-plc/` | ABB AC500 SD card reader and PLC finder.        | here                   |
 
-`scada/` and `enet-tool/` were copied in as they were, without their git history. They keep
+`scada/` and `tools/enet-tool/` were copied in as they were, without their git history. They keep
 their own build scripts for now; the top-level `build.bat` calls them. Their `CLAUDE.md`
-still applies inside their folders. `enip-scan/` was merged in with its git history and release
+still applies inside their folders. `tools/enip-scan/` was merged in with its git history and release
 tags, and keeps its own build script, `CLAUDE.md`, `README.md`, `TASKS.md` and version number.
 
 All documentation lives in the root `docs/`, one design doc per product. Docs we write are
@@ -227,15 +232,32 @@ Four apps on one communications library:
 Today's `library/` is more than communications: it also holds the engine and the SQLite
 project file. The tag tool needs neither. So the library splits in two — a communications
 part every app links (protocols and sockets), and a project part only trend and SCADA link
-(engine, storage, SQLite). Today's `gui/` becomes the trend app. `scada/` and `enet-tool/`
+(engine, storage, SQLite). Today's `gui/` becomes the trend app. `scada/` and `tools/enet-tool/`
 move onto the shared communications code instead of their own.
 
 ### 13.3 Known mismatches
 
 - `scada/hmi-editor` uses the Dear ImGui **docking** branch. `gui/` uses master. Each
   product owns its `third-party/`, so both can stay; pick one if they ever share UI code.
-- `scada/` and `enet-tool/` each find MSVC their own way instead of using `setup_msvc.bat`.
+- `scada/` and `tools/enet-tool/` each find MSVC their own way instead of using `setup_msvc.bat`.
   They skip that step when `cl` is already on the path, so the top-level build only pays
   for it once.
-- `enet-tool/src/lib` has its own EtherNet/IP and CIP code beside `library/src/abcip.cpp`.
-  Two copies of one protocol until task 13 merges them. `enip-scan/src` is a third.
+- `tools/enet-tool/src/lib` has its own EtherNet/IP and CIP code beside `library/src/abcip.cpp`.
+  Two copies of one protocol until task 13 merges them. `tools/enip-scan/src` is a third.
+
+### 13.4 What the library is meant to hold
+
+Everything ever needed to talk to a PLC. Allen-Bradley first:
+
+| Way of talking | For | Today |
+| -------------- | --- | ----- |
+| Reading and writing tags (CIP explicit messaging) | Suii, the tag tool, SCADA | `library/src/abcip.cpp` |
+| Diagnostics: identity, port and connection counters | tools | Only inside `tools/enip-scan` and `tools/enet-tool` |
+| Fast polling for SCADA, perhaps raw TCP | SCADA | Not designed. Needs a real PLC to try against |
+| Being a device in the PLC's I/O tree, with our own EDS file (implicit messaging, UDP 2222) | Not decided | Not designed |
+
+The last one is a different kind of thing: the PLC opens the connection to us and expects data on a
+fixed schedule, and faults the connection when it is late. Whether the tick loop can hold that
+schedule is the first question for its design.
+
+Siemens comes later, and may be the reason to divide the library by vendor. Not before.

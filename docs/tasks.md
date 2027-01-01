@@ -380,7 +380,9 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
       before the move.
   - [x] **13a-2. Bring in `enip-scan`.** Merged from the `controls-tools` repo with its history
     and `enip-scan-v*` tags. The top-level `build.bat` builds it. Its tasks stay in
-    `enip-scan/TASKS.md`.
+    `tools/enip-scan/TASKS.md`.
+  - [x] **13a-3. One-off tools under `tools/`.** `enip-scan`, `abb-plc` and `enet-tool` moved there,
+    listed in `tools/README.md`.
   - [ ] **13b. Design the library split.** Which files go in the communications part and
     which in the project part, and what the two are called. `overview.md` §13 records it.
     No code. **STOP for human review.**
@@ -409,9 +411,9 @@ Still open. None of them block milestone 1:
   every configured tag: bools, a module's input and output members, and a program-scoped member.
   Long recordings, writes, browse and reconnecting are still unproven on hardware (§12.13).
 - **Three ways to find MSVC.** `setup_msvc.bat`, `scada/build_config.bat`, and inline code
-  in `enet-tool/build.bat` (`overview.md` §13.3). They should become one. Deferred by the
+  in `tools/enet-tool/build.bat` (`overview.md` §13.3). They should become one. Deferred by the
   human, 2026-10-19.
-- **dev-standards in `scada/` and `enet-tool/`.** The library, CLI, GUI and tests were moved to
+- **dev-standards in `scada/` and `tools/enet-tool/`.** The library, CLI, GUI and tests were moved to
   it on 2026-12-24; those two were not.
 - **Browse in the GUI.** Tag names have to be typed; `plc browse` lists them. Names this long make
   it worth more than it was.

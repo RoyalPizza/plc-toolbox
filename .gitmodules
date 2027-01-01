@@ -5,7 +5,7 @@
 	path = gui/third-party/implot
 	url = https://github.com/epezent/implot
 [submodule "enet-tool/third-party/imgui"]
-	path = enet-tool/third-party/imgui
+	path = tools/enet-tool/third-party/imgui
 	url = https://github.com/ocornut/imgui.git
 [submodule "scada/hmi-library/third-party/tomlc17"]
 	path = scada/hmi-library/third-party/tomlc17
@@ -15,8 +15,8 @@
 	url = https://github.com/ocornut/imgui.git
 	branch = docking
 [submodule "enip-scan/third-party/imgui"]
-	path = enip-scan/third-party/imgui
+	path = tools/enip-scan/third-party/imgui
 	url = https://github.com/ocornut/imgui.git
 [submodule "abb-plc/third-party/imgui"]
-	path = abb-plc/third-party/imgui
+	path = tools/abb-plc/third-party/imgui
 	url = https://github.com/ocornut/imgui.git

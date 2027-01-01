@@ -4,7 +4,7 @@ rem  Builds the read-only EtherNet/IP discovery probe:  test\enetprobe\bin\enetp
 rem  Usage:  build.bat [debug|release]          (release is the one to carry)
 rem
 rem  Compiles the enet-tool library files it needs -- net, enip, cip, trace --
-rem  straight from enet-tool\src\lib, with the static C runtime (/MT), so the exe
+rem  straight from tools\enet-tool\src\lib, with the static C runtime (/MT), so the exe
 rem  runs on a machine with no Visual C++ runtime installed. The files that serve
 rem  addresses or change device settings (bootp, commission, arp, raw) are not
 rem  compiled in. Copy bin\enetprobe.exe and bin\enetprobe.ini.
@@ -23,7 +23,7 @@ if not errorlevel 1 (
     exit /b 1
 )
 
-set "ENET=..\..\enet-tool\src\lib"
+set "ENET=..\..\tools\enet-tool\src\lib"
 set "CF=/nologo /c /W4 /EHsc /std:c++17 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /I%ENET%"
 if /i "%PLC_CONFIG%"=="debug" (
     set "CF=%CF% /Zi /Od /MTd"
