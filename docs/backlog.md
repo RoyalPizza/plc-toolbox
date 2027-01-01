@@ -200,3 +200,9 @@ reports are asked for separately.
 
 Recommended for a site: gigabit at the service's computer, and two network ports, one for the PLCs and one for
 the screens.
+
+Decided: **everything, every second, no update numbers.** They would only be there because things are skipped.
+Packed alarm DINTs are sent like any other value, so a screen can colour by a state number from the PLC or by
+bits, and a site can mix both. Names and alarm texts go once, on connecting.
+
+A one-page guide to sizing a site is wanted at the end. The facts for it are collected in `scada-sizing.md`.
