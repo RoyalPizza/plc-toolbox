@@ -57,6 +57,18 @@ Speeds are in bits: divide by 8 for bytes.
 | M | About 22 bytes a logged change. 10,000 tags, a tenth changing every second: 1.9 GB a day |
 | C | The same for 30 days: 57 GB. An SSD |
 
+**Wear.** An SSD is rated for so many terabytes written (TBW): about 150 to 600 for cheap and ordinary ones,
+far more for server ones. Look at that number before buying. SQLite writes whole blocks of 4 KB, so what is
+written is far more than what is kept:
+
+| | |
+| --- | --- |
+| M | The live table, 30,000 tags, rewritten every second: about 90 GB a day, whether a tenth or all of them change |
+| M | History of 3,000 changes a second on a file of 30 million rows: 140 GB a day, most of it from sorting it by tag |
+| ? | The same with the live table saved once a minute, and the history sorted less often |
+
+The drive itself knows how worn it is (percentage used, spare left); CrystalDiskInfo shows it.
+
 ## To find out
 
 - Does it need Windows Server? Nothing technical known that does. The licence of desktop Windows has rules
