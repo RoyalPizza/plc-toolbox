@@ -26,10 +26,10 @@ if exist obj\*.obj del /q obj\*.obj
 if exist obj\tests\*.obj del /q obj\tests\*.obj
 if exist obj\sim\*.obj del /q obj\sim\*.obj
 
-set "INCLUDES=/Isrc /I%LIBRARY%\src /external:W0 /external:I %LIBRARY%\third-party\sqlite"
+set "INCLUDES=/Isrc /I..\feed\src /I%LIBRARY%\src /external:W0 /external:I %LIBRARY%\third-party\sqlite"
 
 echo [data-logger] src
-cl %PLC_CFLAGS% %INCLUDES% src\*.cpp /Foobj\ /Fdobj\data-logger.pdb
+cl %PLC_CFLAGS% %INCLUDES% src\*.cpp ..\feed\src\feed.cpp ..\feed\src\messages.cpp /Foobj\ /Fdobj\data-logger.pdb
 if not "%errorlevel%"=="0" exit /b 1
 echo [data-logger] src\tests
 cl %PLC_CFLAGS% %INCLUDES% /Isrc\tests src\tests\*.cpp /Foobj\tests\ /Fdobj\tests\tests.pdb
@@ -39,7 +39,7 @@ cl %PLC_CFLAGS% %INCLUDES% src\sim\*.cpp /Foobj\sim\ /Fdobj\sim\sim.pdb
 if not "%errorlevel%"=="0" exit /b 1
 
 set "LOGGER=obj\decide.obj obj\store.obj obj\logger.obj obj\list_file.obj"
-link %PLC_LDFLAGS% /OUT:bin\datalogger.exe /PDB:obj\datalogger.pdb /ILK:obj\datalogger.ilk obj\main.obj %LOGGER% %LIBRARY%\obj\plc.lib winmm.lib ws2_32.lib
+link %PLC_LDFLAGS% /OUT:bin\datalogger.exe /PDB:obj\datalogger.pdb /ILK:obj\datalogger.ilk obj\main.obj obj\serve.obj obj\feed.obj obj\messages.obj %LOGGER% %LIBRARY%\obj\plc.lib winmm.lib ws2_32.lib
 if not "%errorlevel%"=="0" exit /b 1
 link %PLC_LDFLAGS% /OUT:bin\data-logger-tests.exe /PDB:obj\data-logger-tests.pdb /ILK:obj\data-logger-tests.ilk obj\tests\logger_tests.obj obj\tests\fake_bulk.obj %LOGGER% %LIBRARY%\obj\plc.lib
 if not "%errorlevel%"=="0" exit /b 1

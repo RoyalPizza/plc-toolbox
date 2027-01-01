@@ -42,9 +42,10 @@ struct FeedTag
 struct FeedAlarm
 {
     int plc = 0;
-    int severity = 0;    // in FeedList.severities
-    std::string name;    // the tag it is on
-    std::string message; // what to tell people
+    int severity = 0;        // in FeedList.severities
+    std::string name;        // the tag it is on
+    std::string title;       // short, for a list of alarms
+    std::string description; // more, or nothing
 };
 
 struct FeedSeverity

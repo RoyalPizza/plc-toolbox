@@ -231,7 +231,8 @@ static void make_list(Service& service, int tags, int kind)
     }
     for (int i = 0; i < 10; i++)
     {
-        service.list.alarms.push_back({ i % 2, i % 2, "Tag", "Alarm " + std::to_string(i) });
+        service.list.alarms.push_back(
+            { i % 2, i % 2, "Tag", "Alarm " + std::to_string(i), "More" });
     }
     service.values.assign((size_t)tags, FeedValue());
     service.texts.assign((size_t)tags, std::string());
@@ -295,7 +296,8 @@ static bool is_right(const ScreenData& screen)
     int64_t round = screen.time_ms;
     bool right = screen.live && screen.list.plcs.size() == 2 && screen.list.alarms.size() == 10 &&
                  screen.list.severities[1].color == 0xFF0000 &&
-                 screen.list.alarms[7].message == "Alarm 7" &&
+                 screen.list.alarms[7].title == "Alarm 7" &&
+                 screen.list.alarms[7].description == "More" &&
                  screen.plcs[1].error == "no answer " + std::to_string(round) &&
                  screen.plcs[0].state == 3 && screen.active.size() == (size_t)(round % 10);
     for (size_t i = 0; right && i < screen.active.size(); i++)

@@ -70,7 +70,7 @@ int main(int argc, char** argv)
     {
         const FeedTag& tag = list.tags[i % count];
         list.alarms.push_back({ tag.plc, i % 3, tag.name,
-                                "Conveyor " + std::to_string(i) + " has a made-up fault" });
+                                "Conveyor " + std::to_string(i) + " has a made-up fault", "" });
     }
 
     Feed* feed = feed_create();

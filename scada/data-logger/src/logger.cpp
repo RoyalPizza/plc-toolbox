@@ -13,6 +13,7 @@ constexpr int WRITE_EVERY_MS = 250;
 constexpr int ALIVE_EVERY_MS = 1000; // also when there is nothing to write
 constexpr size_t LIVE_A_WRITE = 20000;
 constexpr int WRITE_RETRY_MS = 1000;
+constexpr int MAX_HOLD_MS = 2000; // a PLC that can't keep up is never done with its round
 constexpr int BUSY_EVERY_MS = 5000;
 constexpr int LOST_TIME_MS = 5000;        // without a look: the computer slept or was held up
 constexpr size_t MAX_KEPT_EVENTS = 10000; // alarms and PLC states kept when giving up
@@ -46,6 +47,7 @@ struct LoggerParts
 
 static bool is_older(const LoggerRecent& a, const LoggerRecent& b);
 static void look(Logger& logger);
+static size_t live_due(const Logger& logger);
 static void purge(Logger& logger);
 static void mark_gap(Logger& logger, int64_t alive_ms);
 static double deadband_for(Logger& logger, int plc, const std::string& folded,
@@ -221,10 +223,11 @@ void logger_tick(Logger& logger)
         check_busy(logger);
         logger.next_busy_ms = start_ms + BUSY_EVERY_MS;
     }
-    if (start_ms >= logger.next_write_ms)
+    bool may_write = !logger.hold_writes || start_ms - logger.next_write_ms > MAX_HOLD_MS;
+    if (start_ms >= logger.next_write_ms && may_write)
     {
         bool written = write_pending(logger, plc_wall_ms());
-        bool more = written && logger_waiting_rows(logger) + logger.dirty.size() > 0;
+        bool more = written && logger_waiting_rows(logger) + live_due(logger) > 0;
         logger.next_write_ms = plc_monotonic_ms() + (more      ? 0
                                                      : written ? WRITE_EVERY_MS
                                                                : WRITE_RETRY_MS);
@@ -266,6 +269,7 @@ bool logger_stop(Logger& logger)
     int64_t give_up_ms = plc_monotonic_ms() + STOP_MS;
     bool written = false;
     logger.next_alive_ms = 0;
+    logger.live_now = true;
     for (int i = 0; i < STOP_TRIES && !written && plc_monotonic_ms() < give_up_ms; i++)
     {
         written = write_pending(logger, logger.last_look_wall_ms);
@@ -273,7 +277,7 @@ bool logger_stop(Logger& logger)
         {
             bulk_wait(nullptr, 0, WRITE_EVERY_MS);
         }
-        written = written && logger_waiting_rows(logger) + logger.dirty.size() == 0;
+        written = written && logger_waiting_rows(logger) + live_due(logger) == 0;
     }
     for (LoggerPlc& plc : logger.plcs)
     {
@@ -311,6 +315,12 @@ int logger_points_watched(const Logger& logger)
 size_t logger_waiting_rows(const Logger& logger)
 {
     return logger.pending.size() - logger.pending_at;
+}
+
+// Points whose row in tag_values_live is to be written by now.
+static size_t live_due(const Logger& logger)
+{
+    return logger.live_when_told && !logger.live_now ? 0 : logger.dirty.size();
 }
 
 static bool is_older(const LoggerRecent& a, const LoggerRecent& b)
@@ -431,6 +441,7 @@ static int find_or_add_point(Logger& logger, int plc_index, const BulkLeaf& leaf
 
 static void push_point(Logger& logger, RowKind kind, const Point& point)
 {
+    logger.list_changes++;
     Row row;
     row.kind = kind;
     row.id = point.id;
@@ -1240,7 +1251,7 @@ static bool write_pending(Logger& logger, int64_t now_ms)
     std::vector<const Point*> live;
     if (count == logger_waiting_rows(logger))
     {
-        for (size_t i = 0; i < logger.dirty.size() && i < LIVE_A_WRITE; i++)
+        for (size_t i = 0; i < live_due(logger) && i < LIVE_A_WRITE; i++)
         {
             live.push_back(&logger.points[logger.dirty[i]]);
         }

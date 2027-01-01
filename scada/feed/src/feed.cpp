@@ -158,7 +158,8 @@ void feed_set_list(Feed* feed, const FeedList& list)
         message_put_u32(out, (uint32_t)alarm.plc);
         message_put_u32(out, (uint32_t)alarm.severity);
         message_put_text(out, alarm.name);
-        message_put_text(out, alarm.message);
+        message_put_text(out, alarm.title);
+        message_put_text(out, alarm.description);
     }
     message_end(out);
     feed->status.list_bytes = (int)out.size();

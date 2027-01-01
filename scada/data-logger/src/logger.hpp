@@ -80,6 +80,13 @@ struct Logger
     int64_t purged = 0;        // rows, in this round
     LoggerCounts counts;
 
+    // How things are now, tag_values_live: written with everything else, or only when told. And
+    // nothing at all in the middle of a round of reading. See serve.hpp.
+    bool live_when_told = false;
+    bool live_now = false;
+    bool hold_writes = false;
+    int list_changes = 0; // goes up when a point comes, or changes its name, type or tag
+
     // Alarms in this second: the first few are told of one by one, the rest as a number.
     int64_t told_since_ms = 0;
     int alarms_told = 0;

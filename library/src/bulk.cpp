@@ -671,6 +671,36 @@ void bulk_wait(Bulk* const* bulks, int count, int max_ms)
     }
 }
 
+void bulk_watch(const Bulk* bulk, std::vector<NetWatch>& watches)
+{
+    if (bulk->flight != BulkFlight::NONE)
+    {
+        watches.push_back({ bulk->plc.sock, false });
+    }
+}
+
+int bulk_until_due(const Bulk* bulk)
+{
+    int64_t until = next_action_ms(bulk) - plc_monotonic_ms();
+    return (int)std::clamp(until, (int64_t)0, (int64_t)RETRY_MS);
+}
+
+bool bulk_is_idle(const Bulk* bulk)
+{
+    if (bulk->step != BulkStep::READ)
+    {
+        return true;
+    }
+    for (const BulkRate& rate : bulk->now.rates)
+    {
+        if (rate.active)
+        {
+            return false;
+        }
+    }
+    return !bulk->want_lookup;
+}
+
 // ---------------------------------------------------------------------------
 //  The list of everything, for a person to choose from. This one waits.
 // ---------------------------------------------------------------------------
@@ -2937,7 +2967,8 @@ static void tick_read(Bulk* bulk)
         rate.again.clear();
         rate.unanswered = (int)rate.reads.size();
         rate.spent_ns = 0;
-        rate.due_ms = std::max(rate.due_ms + rate.period_ms, now); // behind: again at once
+        rate.due_ms =
+            std::max((rate.due_ms / rate.period_ms + 1) * rate.period_ms, now); // behind: at once
         for (int request : rate.requests)
         {
             bulk->now.states[request].unanswered = bulk->now.states[request].reads;

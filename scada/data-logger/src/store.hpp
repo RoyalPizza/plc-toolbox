@@ -302,3 +302,19 @@ struct AlarmCount
 bool store_count_on(Store& store, std::vector<AlarmCount>& counts);
 bool store_plc_now(Store& store, int64_t plc_id, PlcNow& now);
 bool store_is_running(const char* path); // another program holds the file
+
+// For screens: the port that the logger opens for them, and how often it saves how things are now.
+struct ServeSettings
+{
+    int port = 0; // 0 for none
+    std::string address = "127.0.0.1";
+    int live_seconds = -1; // 0 with every write, else at the end of a round; -1 when not said
+};
+bool store_load_serve(Store& store, ServeSettings& settings);
+bool store_set_serve(Store& store, int port, const std::string& address);
+bool store_set_live_seconds(Store& store, int seconds);
+
+// Tells a program that reads the file that tag_values_live is whole again, and whether the points
+// are others than before.
+bool store_mark_round(Store& store, int64_t round, int64_t list);
+bool store_read_round(Store& store, int64_t& round, int64_t& list);

@@ -821,6 +821,66 @@ bool store_set_keep_alarms(Store& store, int days)
     return set_meta(store, "keep_alarm_days", days);
 }
 
+bool store_load_serve(Store& store, ServeSettings& settings)
+{
+    settings = ServeSettings();
+    sqlite3_stmt* statement = prepare(store, "SELECT key, value FROM meta WHERE key IN "
+                                             "('serve_port', 'serve_address', 'live_seconds')");
+    while (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        std::string key = column_text(statement, 0);
+        if (key == "serve_address")
+        {
+            settings.address = column_text(statement, 1);
+        }
+        else
+        {
+            (key == "serve_port" ? settings.port : settings.live_seconds) =
+                sqlite3_column_int(statement, 1);
+        }
+    }
+    return finish(store, statement);
+}
+
+bool store_set_serve(Store& store, int port, const std::string& address)
+{
+    sqlite3_stmt* statement =
+        prepare(store, "INSERT OR REPLACE INTO meta (key, value) VALUES ('serve_address', ?1)");
+    sqlite3_bind_text(statement, 1, address.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_step(statement);
+    return finish(store, statement) && set_meta(store, "serve_port", port);
+}
+
+bool store_set_live_seconds(Store& store, int seconds)
+{
+    return set_meta(store, "live_seconds", seconds);
+}
+
+bool store_mark_round(Store& store, int64_t round, int64_t list)
+{
+    sqlite3_stmt* statement = prepare(store, "INSERT OR REPLACE INTO meta (key, value) VALUES "
+                                             "('live_round', ?1), ('live_list', ?2)");
+    sqlite3_bind_int64(statement, 1, round);
+    sqlite3_bind_int64(statement, 2, list);
+    sqlite3_step(statement);
+    return finish(store, statement);
+}
+
+bool store_read_round(Store& store, int64_t& round, int64_t& list)
+{
+    round = 0;
+    list = 0;
+    sqlite3_stmt* statement =
+        prepare(store, "SELECT (SELECT value FROM meta WHERE key = 'live_round'), "
+                       "(SELECT value FROM meta WHERE key = 'live_list')");
+    if (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        round = sqlite3_column_int64(statement, 0);
+        list = sqlite3_column_int64(statement, 1);
+    }
+    return finish(store, statement);
+}
+
 static bool set_meta(Store& store, const char* key, int value)
 {
     sqlite3_stmt* statement =

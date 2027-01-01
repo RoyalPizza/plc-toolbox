@@ -9,7 +9,7 @@
 //              u32 count: text                                  PLCs
 //              u32 count: u32 plc, u8 type, text                tags
 //              u32 count: u32 color, text                       severities
-//              u32 count: u32 plc, u32 severity, text, text     alarms: tag, message
+//              u32 count: u32 plc, u32 severity, text x 3       alarms: tag, title, description
 //     UPDATE   u64 run, u32 list, i64 time
 //              u32 count: u8 state, u8 mode, text               PLCs
 //              u32 count: u8 status, then 8 bytes or text       values, in the order of the list

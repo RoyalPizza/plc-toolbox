@@ -237,13 +237,14 @@ static bool take_list(ScreenData& screen, MessageReader& reader)
         severity.color = message_take_u32(reader);
         severity.name = message_take_text(reader);
     }
-    list.alarms.resize(message_take_count(reader, 16));
+    list.alarms.resize(message_take_count(reader, 20));
     for (FeedAlarm& alarm : list.alarms)
     {
         uint32_t plc = message_take_u32(reader);
         uint32_t severity = message_take_u32(reader);
         alarm.name = message_take_text(reader);
-        alarm.message = message_take_text(reader);
+        alarm.title = message_take_text(reader);
+        alarm.description = message_take_text(reader);
         if (!reader.ok || plc >= list.plcs.size() || severity >= list.severities.size())
         {
             return false;
