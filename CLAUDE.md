@@ -7,6 +7,7 @@ The docs are the source of truth. This file is the short version of the rules.
 
 **If `docs/handoff.md` exists, read it first.** It holds open items from the last session.
 Update it when a session ends, and delete it when nothing in it is open.
+`docs/scada-tasks.md` is the one-page state of the SCADA.
 
 ---
 
