@@ -17,6 +17,8 @@ owner has not seen it), **done**.
 | 7 | Alarms on the bits of packed DINTs, and loading thousands of alarms from a list | building |
 | 9 | Members of one UDT added one by one are read as one | building |
 | 10 | A status code for every tag and value, in place of good/bad | building |
+| 11 | Alarm names, descriptions, and severities with colors | building |
+| 12 | Short-term and long-term data | idea, the owner is explaining |
 | 8 | An app to set up the data logger | idea |
 | 5 | SCADA: counters, colours, editor, runtime | idea, the owner will explain |
 
@@ -117,3 +119,11 @@ A small, fixed set of numbers: 0 never read, 1 good, 2 PLC offline, 3 not found,
 6 logger was off. On every logged value, and on every tag as its status now with the error text beside it.
 
 To find out on a real PLC: what a tag with External Access None looks like. Probably just not found.
+
+## 11. Alarms, as the owner described them
+
+- The logger makes the alarms itself. A second service reading the database for that would be silly.
+- **No alarm begins unless the tag's status is good.** A lost connection gives bad status, never an alarm.
+- An alarm has a name, a description and a severity; a severity has a color. Plain tables, few joins.
+- Never two active at once: one that began and has not ended is the active one. Active and past ones are in
+  one table, as long as it is fast enough.
