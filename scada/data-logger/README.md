@@ -59,9 +59,10 @@ datalogger alarms  line.datalog      those that are on; --history for those that
 datalogger count   line.datalog Press Parts "2027-01-31 06:00" "2027-01-31 14:00"
 ```
 
-`count` is for counters: how far one went up in that time, over resets too. **A drop is taken for
-a reset**, so it is not for a counter that also counts down. `datalogger` alone lists every command.
-Messages also go to `line.datalog.log`.
+`count` is for counters: how far one went up in that time, over resets too, and over the highest number of an
+INT or DINT. Shifts next to each other add up to the whole. **A drop is taken for a reset**, so it is not for a counter
+that also counts down. `datalogger` alone lists every command. Messages also go to `line.datalog.log`; at 5 MB that
+becomes `line.datalog.log.old` and a new one begins.
 
 ## What to expect of the file
 
@@ -96,16 +97,33 @@ a tenth of them changing each time. 30 seconds each, after 15 to settle.
 | 30,000 | no, all change | 2.7 % | 63 MB | 138 ms | 50 ms | 0 | 86 GB |
 | 30,000 | yes | 1.3 % | 64 MB | 109 ms | 30 ms | 5.8 GB | 101 GB |
 
-**On a big file**, 30 million rows and 0.7 GB, 30,000 values and 3,000 changes a second, without a PLC. Twenty
-minutes of logging run through as fast as it goes; the last ten are measured. Here the changes come spread over the
+**On a big file**, 30 million rows and 0.7 GB, 30,000 values and 3,000 changes a second, without a PLC. Two
+hours of logging run through as fast as it goes; the second is measured. Here the changes come spread over the
 second, in four parts, which is the worst case for the live table.
 
 | | |
 | --- | --- |
 | Start | 0.2 s |
-| A write, usual / longest | 8 / 66 ms |
-| Written to disk a day | 500 GB, of which the history 140 GB |
-| The last 100 of one value | 60 ms |
+| A write, usual / longest | 7 / 640 ms; 19 of 14,400 over 100 ms (13 when sorted after ten minutes) |
+| Written to disk a day | 405 GB |
+| Memory | 205 MB |
+| Start with an hour of new rows in it | 1.9 s |
+| The last 100 of one value | 0.35 s |
+
+**How long rows wait before they are sorted.** They are written in the order they come and sorted in later, a point's
+together. The same file, everything read once a second and written in one piece. GB written to disk a day:
+
+| Rows a second | Sorted after | Live table | New rows | Sorting | All | Memory | One history read |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3,000 | 10 min | 108 | 22 | 99 | 229 | 125 MB | 0.08 s |
+| 3,000 | **1 h** | 108 | 22 | 20 | **151** | 211 MB | 0.37 s |
+| 3,000 | 4 h | 108 | 22 | 18 | 149 | 604 MB | 1.4 s |
+| 5,000 | 10 min | 114 | 29 | 131 | 275 | 142 MB | 0.13 s |
+| 5,000 | **1 h** | 114 | 29 | 41 | **184** | 325 MB | 0.60 s |
+| 5,000 | 4 h | 114 | 29 | 38 | 181 | 967 MB | 2.2 s |
+
+So it is an hour: a third less than with ten minutes, and four hours save nothing more. What it costs is the time to
+read a history, as the new rows are searched from end to end. The live table is now most of what is written.
 
 **70,176 alarms on bits**, 2,193 DINTs in three PLCs, every second:
 

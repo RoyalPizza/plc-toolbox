@@ -144,22 +144,44 @@ std::string decide_alarm_fault(const Alarm& alarm)
     return "";
 }
 
-std::string decide_fold(const std::string& name)
+std::string decide_plain(const std::string& name)
 {
     bool in_program = !name.empty() && name[0] == '\\';
-    std::string folded = in_program ? "program:" : "";
+    std::string plain = in_program ? "Program:" : "";
     for (size_t i = in_program ? 1 : 0; i < name.size(); i++)
     {
         char c = name[i];
-        bool starts_index = !folded.empty() && (folded.back() == '[' || folded.back() == ',');
+        bool starts_index = !plain.empty() && (plain.back() == '[' || plain.back() == ',');
         bool more_digits = i + 1 < name.size() && name[i + 1] >= '0' && name[i + 1] <= '9';
         if (c == '0' && starts_index && more_digits)
         {
             continue;
         }
-        folded += c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+        plain += c;
+    }
+    return plain;
+}
+
+std::string decide_fold(const std::string& name)
+{
+    std::string folded = decide_plain(name);
+    for (char& c : folded)
+    {
+        c = c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
     }
     return folded;
+}
+
+std::string decide_number_text(double number)
+{
+    char text[40];
+    int digits = 6;
+    do
+    {
+        snprintf(text, sizeof(text), "%.*g", digits, number);
+        digits++;
+    } while (digits <= 17 && strtod(text, nullptr) != number);
+    return text;
 }
 
 int decide_longest_part(const std::unordered_map<std::string, int>& names,
@@ -250,7 +272,7 @@ const char* decide_kind_name(AlarmKind kind)
 
 std::string decide_title(const Alarm& alarm)
 {
-    return decide_alarm_name(alarm) + " " + decide_condition_text(alarm);
+    return decide_plain(decide_alarm_name(alarm)) + " " + decide_condition_text(alarm);
 }
 
 bool decide_is_color(const std::string& text)
@@ -261,22 +283,19 @@ bool decide_is_color(const std::string& text)
 
 std::string decide_condition_text(const Alarm& alarm)
 {
-    char text[96];
-    const char* kind = decide_kind_name(alarm.kind);
+    std::string kind = decide_kind_name(alarm.kind);
     switch (alarm.kind)
     {
         case AlarmKind::ON_TRUE:
         case AlarmKind::ON_FALSE:
             return kind;
         case AlarmKind::ABOVE:
-            snprintf(text, sizeof(text), "%s %g", kind, alarm.high);
-            return text;
+            return kind + " " + decide_number_text(alarm.high);
         case AlarmKind::BELOW:
-            snprintf(text, sizeof(text), "%s %g", kind, alarm.low);
-            return text;
+            return kind + " " + decide_number_text(alarm.low);
         case AlarmKind::OUTSIDE:
-            snprintf(text, sizeof(text), "%s %g to %g", kind, alarm.low, alarm.high);
-            return text;
+            return kind + " " + decide_number_text(alarm.low) + " to " +
+                   decide_number_text(alarm.high);
     }
     return "?";
 }

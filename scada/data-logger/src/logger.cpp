@@ -83,6 +83,7 @@ static void check_busy(Logger& logger);
 static bool write_pending(Logger& logger, int64_t now_ms);
 static int64_t choose_moves(Logger& logger, std::vector<StoreMove>& moves, size_t& points);
 static void note_recent(Logger& logger, size_t count, int64_t first_id, size_t moved_points);
+static std::string event_key(const Row& row);
 static void give_up_pending(Logger& logger);
 
 bool logger_start(Logger& logger, const char* path)
@@ -784,6 +785,12 @@ static void take_request(Logger& logger, int plc_index, int request_index, int64
     const BulkRequest& request = bulk_requests(plc.bulk)[request_index];
     const std::vector<BulkLeaf>& leaves = bulk_leaves(plc.bulk);
     LogStatus status = status_of(request);
+    // What one member had when it was last asked says nothing while the PLC is away.
+    bool away = bulk_status(plc.bulk).state != BulkState::READING;
+    if (away)
+    {
+        status = LogStatus::GOOD;
+    }
     LogStatus if_bad = status == LogStatus::GOOD ? LogStatus::OFFLINE : status;
     bool any_good = false;
     for (int i = request.first_leaf; i < request.first_leaf + request.leaf_count; i++)
@@ -797,7 +804,7 @@ static void take_request(Logger& logger, int plc_index, int request_index, int64
     }
     bool good = status == LogStatus::GOOD && any_good;
     set_tag_status(logger, plc_index, request_index, good ? LogStatus::GOOD : if_bad,
-                   request.error);
+                   away ? std::string() : request.error);
 }
 
 // What the PLC says of it; GOOD when nothing is wrong with it, whether it could be read or not.
@@ -1353,6 +1360,11 @@ static void note_recent(Logger& logger, size_t count, int64_t first_id, size_t m
     }
 }
 
+static std::string event_key(const Row& row)
+{
+    return std::to_string(row.id) + " " + std::to_string(row.time_ms);
+}
+
 // Out of room. Values are thrown away, but the file must not claim the old ones still held: each
 // point's first lost row becomes a bad one, and the next read is logged afresh. Of the rest, what
 // is still true is kept, and the newest of what happened.
@@ -1363,6 +1375,15 @@ static void give_up_pending(Logger& logger)
     std::vector<Row> kept; // newest first
     std::vector<int> first_lost(logger.points.size(), -1);
     std::unordered_map<std::string, bool> told; // those of which only the last one counts
+    // Beginnings that are lost too need no end; any other end is of an alarm that is in the file.
+    std::unordered_set<std::string> began;
+    for (size_t i = logger.pending_at; i < logger.pending.size(); i++)
+    {
+        if (logger.pending[i].kind == RowKind::ALARM_BEGAN)
+        {
+            began.insert(event_key(logger.pending[i]));
+        }
+    }
     size_t events = 0;
     for (size_t i = logger.pending.size(); i > logger.pending_at; i--)
     {
@@ -1384,7 +1405,9 @@ static void give_up_pending(Logger& logger)
                              found != logger.alarms_by_id.end() &&
                              logger.alarms[found->second].on &&
                              logger.alarms[found->second].began_ms == row.time_ms;
-                if (is_on || ++events <= MAX_KEPT_EVENTS)
+                bool ends_filed =
+                    row.kind == RowKind::ALARM_ENDED && began.count(event_key(row)) == 0;
+                if (is_on || ends_filed || ++events <= MAX_KEPT_EVENTS)
                 {
                     kept.push_back(row);
                 }

@@ -564,7 +564,7 @@ static int command_add_alarms(const std::vector<std::string>& args)
     {
         log_error("there is no plc '%s'", args[2].c_str());
     }
-    else if (!store_add_alarms(store, config, plc, alarms, added, changed))
+    else if (!store_add_alarms(store, config, plc, alarms, plc_wall_ms(), added, changed))
     {
         ok = false;
         fail_store();
@@ -806,7 +806,7 @@ static int command_remove(const std::vector<std::string>& args)
     {
         found = true;
         int group = find_group(config, plc, args[4]);
-        ok = store_remove_group(store, config.groups[group].id) || say_store_error();
+        ok = store_remove_group(store, config.groups[group].id, now_ms) || say_store_error();
     }
     else if (what == "tag" && plc >= 0)
     {
@@ -816,7 +816,7 @@ static int command_remove(const std::vector<std::string>& args)
                 decide_fold(tag.name) == decide_fold(args[4]))
             {
                 found = true;
-                ok = store_remove_tag(store, tag.id) || say_store_error();
+                ok = store_remove_tag(store, tag.id, now_ms) || say_store_error();
             }
         }
     }
@@ -860,7 +860,6 @@ static int command_remove(const std::vector<std::string>& args)
     }
     else if (ok)
     {
-        ok = store_end_unwatched_alarms(store, now_ms) || say_store_error();
         log_info("%s removed", what.c_str());
     }
     store_close(store);
@@ -1295,13 +1294,24 @@ static int command_count(const std::vector<std::string>& args)
     bool found = false;
     for (const Point& point : points)
     {
-        int64_t up = 0;
+        CountUp up;
         if (ok && point.plc == find_plc(config, args[2]) &&
             decide_fold(point.name) == decide_fold(args[3]))
         {
             found = true;
             ok = store_count_up(store, point.id, from_ms, to_ms, up) || say_store_error();
-            log_output("%lld", (long long)up);
+            if (ok && up.values == 0)
+            {
+                ok = false;
+                log_error("nothing is known of '%s' up to then: %s", point.name.c_str(),
+                          point.history ? "its history begins later"
+                                        : "it keeps no history, see list");
+            }
+            else if (ok)
+            {
+                log_output("%s", up.whole ? std::to_string(up.integer).c_str()
+                                          : decide_number_text(up.real).c_str());
+            }
         }
     }
     if (ok && !found)

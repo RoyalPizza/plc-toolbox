@@ -109,6 +109,13 @@ std::string decide_alarm_fault(const Alarm& alarm);
 // List[7], so names are compared in this form.
 std::string decide_fold(const std::string& name);
 
+// The same but for the letters' case: how a name is kept in the file, where case makes no
+// difference. So that one name can't be there twice.
+std::string decide_plain(const std::string& name);
+
+// With all its digits, and no more.
+std::string decide_number_text(double number);
+
 // Whether name is that tag, a member of it, or an element of it. Both folded.
 bool decide_is_under(const std::string& name, const std::string& tag);
 

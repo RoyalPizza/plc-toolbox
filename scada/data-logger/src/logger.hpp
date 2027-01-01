@@ -89,7 +89,7 @@ struct Logger
     int more_errors = 0;
 
     // Changed by the tests only.
-    int move_after_ms = 600000;   // from the recent table to where values stay, a point's together
+    int move_after_ms = 3600000;  // from the recent table to where values stay, a point's together
     size_t max_pending = 1000000; // rows held while the file can't be written
 };
 
