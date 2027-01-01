@@ -17,6 +17,7 @@ constexpr int PASS_BYTES = 8 * 1024 * 1024; // of one screen in one pass
 constexpr double SLOW_SECONDS = 2.5;        // for one update
 constexpr int FROZEN_AFTER = 2;             // updates
 constexpr int SETTLE_MS = 20000;
+constexpr size_t DELAY_STEPS = 60000; // tenths of a millisecond; longer ones are put in the last
 constexpr int SLOW_LOOK_MS = 20;
 constexpr double NETWORK_BURST_US = 5000.0; // what a switch may hold
 constexpr double NETWORK_SHARE = 65536.0;   // bytes for one screen before the next has its turn
@@ -35,16 +36,28 @@ struct PretendScreen
     std::vector<int> stamps; // tags with the time of their change
     std::vector<int64_t> stamp_before;
     int64_t newest_us = 0;
+    int64_t updated_us = 0;
     int64_t time_before_ms = 0;
     int unused_before = 0;
     double allowance = 0.0; // bytes a slow one may take now
     int64_t allowance_us = 0;
 };
 
+// How often each delay came.
+struct PretendDelays
+{
+    std::vector<int64_t> steps = std::vector<int64_t>(DELAY_STEPS, 0);
+    int64_t count = 0;
+    int64_t worst_us = 0;
+};
+
+static void add_delay(PretendDelays& delays, int64_t delay_us);
+static int64_t delay_below(const PretendDelays& delays, double part);
 static int may_take(PretendScreen& screen, int64_t now_us);
 static void look_at_list(PretendScreen& screen);
 static void look_at_update(PretendScreen& screen, int64_t now_us, int64_t clock_ahead_us,
-                           bool measuring, LinkResult& result, std::vector<int64_t>& delays);
+                           bool measuring, LinkResult& result, PretendDelays& delays,
+                           PretendDelays& fresh);
 static int64_t processor_us();
 
 LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t clock_ahead_us,
@@ -60,7 +73,8 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
     }
 
     LinkResult result;
-    std::vector<int64_t> delays;
+    PretendDelays delays;
+    PretendDelays fresh;
     std::vector<ScreenEventKind> events;
     std::vector<NetWatch> watches;
     int64_t begun_us = link_now_us();
@@ -121,7 +135,7 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
                         break;
                     case ScreenEventKind::UPDATE:
                         look_at_update(screen, link_now_us(), clock_ahead_us, measuring, result,
-                                       delays);
+                                       delays, fresh);
                         break;
                     case ScreenEventKind::LOST:
                         if (measuring)
@@ -157,14 +171,12 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
     {
         screen_close(screen.data);
     }
-    std::sort(delays.begin(), delays.end());
-    result.samples = (int64_t)delays.size();
-    if (!delays.empty())
-    {
-        result.delay_usual_us = delays[delays.size() / 2];
-        result.delay_most_us = delays[delays.size() * 99 / 100];
-        result.delay_worst_us = delays.back();
-    }
+    result.samples = delays.count;
+    result.delay_usual_us = delay_below(delays, 0.5);
+    result.delay_most_us = delay_below(delays, 0.99);
+    result.delay_worst_us = delays.worst_us;
+    result.fresh_usual_us = delay_below(fresh, 0.5);
+    result.fresh_most_us = delay_below(fresh, 0.99);
     return result;
 }
 
@@ -204,20 +216,23 @@ static void look_at_list(PretendScreen& screen)
         std::string().swap(tag.name);
     }
     screen.stamp_before.assign(screen.stamps.size(), 0);
-    screen.newest_us = 0;
     screen.time_before_ms = 0;
 }
 
 // Every value is looked at, as a picture would.
 static void look_at_update(PretendScreen& screen, int64_t now_us, int64_t clock_ahead_us,
-                           bool measuring, LinkResult& result, std::vector<int64_t>& delays)
+                           bool measuring, LinkResult& result, PretendDelays& delays,
+                           PretendDelays& fresh)
 {
     bool wrong =
         screen.data.time_ms < screen.time_before_ms || screen.data.unused != screen.unused_before;
     screen.time_before_ms = screen.data.time_ms;
     screen.unused_before = screen.data.unused;
 
+    bool counts = measuring && screen.kind == PretendKind::GOOD;
+    int64_t service_now_us = now_us + clock_ahead_us;
     int64_t newest_us = 0;
+    size_t good = 0;
     for (size_t i = 0; i < screen.stamps.size(); i++)
     {
         int tag = screen.stamps[i];
@@ -229,28 +244,70 @@ static void look_at_update(PretendScreen& screen, int64_t now_us, int64_t clock_
         {
             continue;
         }
-        wrong = wrong || stamp_us < screen.stamp_before[i];
-        screen.stamp_before[i] = stamp_us;
+        good++;
+        if (stamp_us != screen.stamp_before[i])
+        {
+            wrong = wrong || stamp_us < screen.stamp_before[i];
+            if (counts && screen.stamp_before[i] != 0)
+            {
+                add_delay(delays, service_now_us - stamp_us);
+            }
+            screen.stamp_before[i] = stamp_us;
+        }
         newest_us = std::max(newest_us, stamp_us);
     }
     result.wrong += wrong ? 1 : 0;
 
     bool news = newest_us > screen.newest_us;
-    screen.newest_us = newest_us;
+    screen.newest_us = std::max(newest_us, screen.newest_us);
     if (!measuring)
     {
+        screen.updated_us = now_us;
         return;
     }
-    if (screen.kind != PretendKind::GOOD)
+    if (!counts)
     {
         result.slow_updates += screen.kind == PretendKind::SLOW ? 1 : 0;
         return;
     }
     result.updates++;
+    result.gap_us = std::max(result.gap_us, now_us - screen.updated_us);
+    screen.updated_us = now_us;
     if (news)
     {
-        delays.push_back(now_us + clock_ahead_us - newest_us);
+        add_delay(fresh, service_now_us - newest_us);
     }
+    if (good == 0 && !screen.stamps.empty() && result.off_from_us == 0)
+    {
+        result.off_from_us = service_now_us;
+    }
+    if (good > 0 && result.off_from_us != 0 && result.off_to_us == 0)
+    {
+        result.off_to_us = service_now_us;
+    }
+}
+
+static void add_delay(PretendDelays& delays, int64_t delay_us)
+{
+    size_t step = (size_t)std::max(delay_us / 100, (int64_t)0);
+    delays.steps[std::min(step, DELAY_STEPS - 1)]++;
+    delays.count++;
+    delays.worst_us = std::max(delays.worst_us, delay_us);
+}
+
+// The delay that so large a part of them did not exceed.
+static int64_t delay_below(const PretendDelays& delays, double part)
+{
+    int64_t seen = 0;
+    for (size_t i = 0; i < DELAY_STEPS; i++)
+    {
+        seen += delays.steps[i];
+        if (seen > 0 && (double)seen >= part * (double)delays.count)
+        {
+            return (int64_t)(i + 1) * 100;
+        }
+    }
+    return 0;
 }
 
 static int64_t processor_us()

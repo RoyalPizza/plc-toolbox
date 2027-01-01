@@ -35,6 +35,7 @@ struct Serve
     int longest_pack_us = 0; // to gather and pack a round
     int longest_pass_us = 0; // of the whole loop
     int64_t pass_from_us = 0;
+    int64_t settled_beat = 0; // the longest ones are noted from here on, when the start is over
 };
 
 // By the file's settings. False with the reason in error when the port can't be opened.

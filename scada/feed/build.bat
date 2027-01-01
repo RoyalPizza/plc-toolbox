@@ -6,6 +6,8 @@ rem      its tests, and runs them:  scada\feed\bin\feed-tests.exe
 rem      the pretend screens:       scada\feed\bin\screen-sim.exe
 rem      a made-up service:         scada\feed\bin\feed-stand-in.exe
 rem      what measures them:        scada\feed\bin\feed-bench.exe
+rem      PLCs, and what compares the two designs with the real programs:
+rem                                 scada\feed\bin\feed-plcs.exe, scada-compare.exe
 rem  A program that serves screens compiles src\feed.cpp and src\messages.cpp itself.
 rem  Requires library\obj\plc.lib to exist already, in the same configuration.
 rem  Usage:  build.bat [debug|release|asan] [no-tests]
@@ -35,7 +37,7 @@ set "MORE=%LIBRARY%\src\net.cpp %LIBRARY%\src\log.cpp %LIBRARY%\src\utf8.cpp"
 
 :compile
 echo [feed] src
-cl %PLC_CFLAGS% /Isrc /Isrc\sim /I%LIBRARY%\src src\*.cpp src\sim\*.cpp src\tests\*.cpp %MORE% /Foobj\ /Fdobj\feed.pdb
+cl %PLC_CFLAGS% /Isrc /Isrc\sim /I%LIBRARY%\src /external:W0 /external:I %LIBRARY%\third-party\sqlite src\*.cpp src\sim\*.cpp src\tests\*.cpp %MORE% /Foobj\ /Fdobj\feed.pdb
 if not "%errorlevel%"=="0" exit /b 1
 set "NET="
 if /i "%~1"=="asan" set "NET=obj\net.obj obj\log.obj obj\utf8.obj"
@@ -46,7 +48,11 @@ link %PLC_LDFLAGS% /OUT:bin\screen-sim.exe /PDB:obj\screen-sim.pdb /ILK:obj\scre
 if not "%errorlevel%"=="0" exit /b 1
 link %PLC_LDFLAGS% /OUT:bin\feed-stand-in.exe /PDB:obj\feed-stand-in.pdb /ILK:obj\feed-stand-in.ilk obj\stand_in.obj obj\bench_link.obj %FEED% %LIBS%
 if not "%errorlevel%"=="0" exit /b 1
-link %PLC_LDFLAGS% /OUT:bin\feed-bench.exe /PDB:obj\feed-bench.pdb /ILK:obj\feed-bench.ilk obj\feed_bench.obj obj\messages.obj obj\bench_link.obj %LIBS%
+link %PLC_LDFLAGS% /OUT:bin\feed-bench.exe /PDB:obj\feed-bench.pdb /ILK:obj\feed-bench.ilk obj\feed_bench.obj obj\bench_tools.obj obj\messages.obj obj\bench_link.obj %LIBS%
+if not "%errorlevel%"=="0" exit /b 1
+link %PLC_LDFLAGS% /OUT:bin\feed-plcs.exe /PDB:obj\feed-plcs.pdb /ILK:obj\feed-plcs.ilk obj\plc_sim.obj obj\messages.obj obj\bench_link.obj %LIBS%
+if not "%errorlevel%"=="0" exit /b 1
+link %PLC_LDFLAGS% /OUT:bin\scada-compare.exe /PDB:obj\scada-compare.pdb /ILK:obj\scada-compare.ilk obj\compare.obj obj\bench_tools.obj obj\messages.obj obj\bench_link.obj %LIBS%
 if not "%errorlevel%"=="0" exit /b 1
 link %PLC_LDFLAGS% /OUT:bin\feed-tests.exe /PDB:obj\feed-tests.pdb /ILK:obj\feed-tests.ilk obj\feed_tests.obj obj\feed.obj %SCREENS% %LIBS%
 if not "%errorlevel%"=="0" exit /b 1

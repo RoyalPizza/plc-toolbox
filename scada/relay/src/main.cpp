@@ -33,6 +33,7 @@ constexpr int DEAD_MS = 3500; // without a sign of life from the logger, which g
 constexpr int SEND_AGAIN_MS = 1000; // with nothing new, so that screens know that we are here
 constexpr int CHECK_ALIVE_MS = 250;
 constexpr int RETRY_MS = 1000;
+constexpr int SETTLE_MS = 10000; // after which the longest pass is noted
 
 struct Relay
 {
@@ -44,7 +45,8 @@ struct Relay
     sqlite3_stmt* on = nullptr;
 
     bool has_list = false;
-    int64_t list = 0;  // the logger's number of it
+    int64_t list = 0; // the logger's number of it
+    int64_t list_ms = 0;
     int64_t round = 0; // the last one read
     int seen_version = -1;
     std::vector<int64_t> point_ids;
@@ -135,7 +137,10 @@ int main(int argc, char** argv)
             }
         }
         bool more = feed_tick(relay.feed);
-        longest_us = std::max(longest_us, (int)(clock_us() - pass_us));
+        if (relay.has_list && plc_monotonic_ms() - relay.list_ms > SETTLE_MS)
+        {
+            longest_us = std::max(longest_us, (int)(clock_us() - pass_us));
+        }
 
         watches.clear();
         feed_watch(relay.feed, watches);
@@ -272,6 +277,7 @@ static bool load_list(Relay& relay)
     {
         feed_set_list(relay.feed, list);
         relay.has_list = true;
+        relay.list_ms = plc_monotonic_ms();
     }
     return ok;
 }

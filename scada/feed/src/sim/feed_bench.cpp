@@ -8,6 +8,7 @@
 // computer's firewall must let in ports 47110 and 47111.
 
 #include "bench_link.hpp"
+#include "bench_tools.hpp"
 #include "feed.hpp"
 #include "log.hpp"
 #include "net.hpp"
@@ -16,7 +17,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#include <intrin.h>
 #include <psapi.h>
 #include <timeapi.h>
 
@@ -29,14 +29,6 @@ constexpr int SCREEN_STEPS[] = { 5, 20, 50 };
 constexpr int VALUE_STEPS[] = { 20000, 50000, 100000, 300000 };
 constexpr int GIGABIT = 112; // MB a second that is left of it for data
 constexpr int REMOTE_WAIT_MS = 600000;
-constexpr int STOP_MS = 5000;
-
-struct Started
-{
-    PROCESS_INFORMATION process = {};
-    HANDLE input = nullptr; // closing it is how the stand-in is told to stop
-    HANDLE output = nullptr;
-};
 
 struct Cost
 {
@@ -53,16 +45,11 @@ struct Cost
 static std::string folder;
 static std::string service_address = "127.0.0.1";
 static bool failed = false;
-static double cycles_per_us = 1.0;
 
 static int number_after(int argc, char** argv, const char* name, int otherwise);
 static const char* text_after(int argc, char** argv, const char* name);
-static bool start_program(const std::string& command, bool pipes, Started& started);
 static bool start_service(int values, Started& started);
 static Cost stop_service(Started& started);
-static void end_program(Started& started);
-static int64_t processor_us(HANDLE process);
-static int accept_screens(int listener, int wait_ms);
 static bool order(LinkPipe& pipe, const LinkRun& run, HANDLE service, int64_t& service_us,
                   LinkResult& result);
 static void measure(LinkPipe& pipe, int screens, int values, int seconds, int slow, int frozen,
@@ -80,10 +67,7 @@ int main(int argc, char** argv)
     int only_screens = number_after(argc, argv, "--screens", 0);
     int only_values = number_after(argc, argv, "--values", 0);
     timeBeginPeriod(1);
-    int64_t before_us = link_now_us();
-    uint64_t before = __rdtsc();
-    net_sleep(200);
-    cycles_per_us = (double)(__rdtsc() - before) / (double)(link_now_us() - before_us);
+    tools_start();
 
     int listener = net_listen(service_address.c_str(), LINK_PORT);
     if (listener < 0)
@@ -173,35 +157,6 @@ static const char* text_after(int argc, char** argv, const char* name)
 //  The programs beside this one. Each is ended by its own handle.
 // ---------------------------------------------------------------------------
 
-static bool start_program(const std::string& command, bool pipes, Started& started)
-{
-    STARTUPINFOA startup = {};
-    startup.cb = sizeof(startup);
-    HANDLE their_input = nullptr;
-    HANDLE their_output = nullptr;
-    if (pipes)
-    {
-        SECURITY_ATTRIBUTES inherit = { sizeof(inherit), nullptr, TRUE };
-        CreatePipe(&their_input, &started.input, &inherit, 0);
-        CreatePipe(&started.output, &their_output, &inherit, 0);
-        SetHandleInformation(started.input, HANDLE_FLAG_INHERIT, 0);
-        SetHandleInformation(started.output, HANDLE_FLAG_INHERIT, 0);
-        startup.dwFlags = STARTF_USESTDHANDLES;
-        startup.hStdInput = their_input;
-        startup.hStdOutput = their_output;
-        startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    }
-    std::string line = command;
-    BOOL ok = CreateProcessA(nullptr, line.data(), nullptr, nullptr, pipes ? TRUE : FALSE, 0,
-                             nullptr, nullptr, &startup, &started.process);
-    if (pipes)
-    {
-        CloseHandle(their_input);
-        CloseHandle(their_output);
-    }
-    return ok != FALSE;
-}
-
 static bool start_service(int values, Started& started)
 {
     std::string command = "\"" + folder + "feed-stand-in.exe\" --values " +
@@ -250,48 +205,9 @@ static Cost stop_service(Started& started)
     return cost;
 }
 
-static void end_program(Started& started)
-{
-    if (WaitForSingleObject(started.process.hProcess, STOP_MS) != WAIT_OBJECT_0)
-    {
-        TerminateProcess(started.process.hProcess, 1);
-    }
-    CloseHandle(started.process.hProcess);
-    CloseHandle(started.process.hThread);
-    if (started.input != nullptr)
-    {
-        CloseHandle(started.input);
-    }
-    if (started.output != nullptr)
-    {
-        CloseHandle(started.output);
-    }
-    started = Started();
-}
-
-// Counted in cycles: GetProcessTimes counts whole ticks of 16 ms, and misses what is shorter.
-static int64_t processor_us(HANDLE process)
-{
-    ULONG64 cycles = 0;
-    QueryProcessCycleTime(process, &cycles);
-    return (int64_t)((double)cycles / cycles_per_us);
-}
-
 // ---------------------------------------------------------------------------
 //  The tests.
 // ---------------------------------------------------------------------------
-
-static int accept_screens(int listener, int wait_ms)
-{
-    int64_t end_ms = plc_monotonic_ms() + wait_ms;
-    int sock = -1;
-    while (sock < 0 && plc_monotonic_ms() < end_ms)
-    {
-        net_wait(&listener, 1, 200);
-        sock = net_accept(listener);
-    }
-    return sock;
-}
 
 // Gives the order, tells the time as often as it is asked, and waits for what comes back.
 // service_us is the service's processor time a second, from a second after the start of it.

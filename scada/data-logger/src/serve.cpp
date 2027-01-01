@@ -13,6 +13,7 @@ constexpr int BEAT_MS = 1000;
 constexpr int LATE_MS = 500;          // after which the beat does not wait for a slow PLC
 constexpr int SAVE_WITH_SCREENS = 60; // seconds, when the file does not say
 constexpr int LONGEST_SLEEP_MS = 250;
+constexpr int SETTLE_BEATS = 10;
 
 static int64_t clock_us();
 static bool round_is_done(const Logger& logger);
@@ -66,6 +67,7 @@ void serve_after(Serve& serve, Logger& logger)
         {
             send_round(serve, logger);
         }
+        serve.list_changes = logger.list_changes;
         logger.hold_writes = false;
         logger.next_write_ms = 0; // after the screens, in the next pass
         if (logger.live_when_told && !serve.saving && now_ms >= serve.next_live_ms - LATE_MS)
@@ -85,8 +87,15 @@ void serve_after(Serve& serve, Logger& logger)
                          logger.store.run_id * 1000000 + logger.list_changes);
     }
     serve.more = serve.feed != nullptr && feed_tick(serve.feed);
-    serve.longest_pass_us =
-        std::max(serve.longest_pass_us, (int)(clock_us() - serve.pass_from_us));
+    if (serve.list_changes != logger.list_changes || serve.settled_beat == 0)
+    {
+        serve.settled_beat = beat + SETTLE_BEATS;
+    }
+    if (beat >= serve.settled_beat)
+    {
+        serve.longest_pass_us =
+            std::max(serve.longest_pass_us, (int)(clock_us() - serve.pass_from_us));
+    }
 }
 
 void serve_wait(Serve& serve, Logger& logger)

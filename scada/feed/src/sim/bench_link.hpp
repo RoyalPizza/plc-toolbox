@@ -42,10 +42,15 @@ struct LinkResult
                        // values that went back in time
     int64_t lost = 0;  // connections, or more than 3 s without an update
     int64_t bytes = 0;
-    int64_t samples = 0; // delays: from a value's change to a screen having it
+    int64_t samples = 0; // delays: from a value's change to a screen having it, every one
     int64_t delay_usual_us = 0;
     int64_t delay_most_us = 0; // 99 of 100 are quicker
     int64_t delay_worst_us = 0;
+    int64_t fresh_usual_us = 0; // only of the newest value in each update: how old an update is
+    int64_t fresh_most_us = 0;
+    int64_t gap_us = 0;      // the longest that any screen was without an update
+    int64_t off_from_us = 0; // UTC, by the service's clock: the first update in which nothing is
+    int64_t off_to_us = 0;   // good, and the first good one after that
     int64_t clock_doubt_us = 0; // how wrong the delay may be by the two computers' clocks
     int64_t slow_updates = 0;
     int64_t frozen_lost = 0;
