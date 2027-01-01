@@ -39,6 +39,15 @@ struct BulkLeaf
     BulkValue value;
 };
 
+// Why a request can't be read, for a program to act on; the text beside it is for people.
+enum class BulkProblem
+{
+    NONE,
+    NOT_FOUND, // no such tag, member or element
+    REFUSED,   // it is there, and the PLC will not give it
+    UNUSABLE,  // it is there, and can't be used: its kind, its size, or a name that makes no sense
+};
+
 // One thing asked for. Its leaves are first_leaf .. first_leaf + leaf_count - 1.
 struct BulkRequest
 {
@@ -46,8 +55,9 @@ struct BulkRequest
     int period_ms = 0;
     int first_leaf = 0;
     int leaf_count = 0;
-    std::string error; // why it can't be read, or empty
-    std::string note;  // something left out, such as a member of a kind that can't be read
+    std::string error;                       // why it can't be read, or empty
+    BulkProblem problem = BulkProblem::NONE; // always set together with error
+    std::string note; // something left out, such as a member of a kind that can't be read
 };
 
 enum class BulkState

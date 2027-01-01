@@ -1142,6 +1142,23 @@ because one of its members allows no access.
 
 STRING is predefined as well, but every client reads it whole, and so does this.
 
+**Members asked for one by one** (`Pump1.Open`, `Pump1.Motor.Speed`) come out of one read of the UDT when
+that is fewer bytes, asked and answered together, than a read for each. From the innermost UDT outward,
+so three members of `Plant.Line[2].Motor` do not bring in all of `Plant`; a difference under a tenth is
+none, and then the small reads win. Only at the same rate, and only UDTs that may be read whole. Each
+request keeps its own value, error and events, and members are found by name in the PLC's definition.
+
+| 1,000 UDTs of 20 members, random order | Messages before | Now |
+| --- | --- | --- |
+| all 20 asked for | 123 | 24 |
+| 5 asked for | 31 | 24 |
+| 1 asked for | 6 | 6 |
+| all 20, by name | 164 | 24 |
+
+A UDT larger than a message is not read for the sake of some members, only when all of it is asked for.
+It would come in pieces, and a string or a LINT could be half old and half new. UDTs inside it that fit
+are still used.
+
 The bits of one integer share one read, in whatever order they were asked for, and the integer itself
 with them, as long as the rate is the same: 1,000 DINTs with every bit asked for take 4 messages and
 not 130. A leaf of an integer says how many `bits` wide it is.
@@ -1158,7 +1175,18 @@ Leaves are spelled as the PLC spells them, whatever case was asked for. `\Main.C
 `bulk_list` gives a person every tag to choose from. It connects by itself and waits for all of it, so
 it is not for use in a loop.
 
+**Why a request can't be read** is a code (`BulkProblem`) beside the text:
+
+| Code | When |
+| --- | --- |
+| NOT_FOUND | not in the PLC's list or definition, past the end of an array; CIP status `04`, `05`, `16`, and `FF` with `2104` or `2105` |
+| REFUSED | every status not named here, such as `0F` privilege and `10` state conflict |
+| UNUSABLE | a name that makes no sense, a system tag, a type that can't be read, an answer of the wrong kind or size; status `06`, `08`, `11`, `13`, `15`, `1A`, `1B`, `20`, `26`, and any other `FF` |
+
 ### 16.5 Not certain until a real PLC has been asked
+
+- **External Access None.** The manual says such a tag is left out of the list, so it is NOT_FOUND. What
+  a PLC answers when one is asked for by name all the same is not known.
 
 - **The mode.** Bits 4 to 7 of the Identity status: 6 running, 7 program mode, 5 or bits 10 and 11
   faulted. 6 and 7 are CIP's "I/O connection in run mode" and "all in idle mode"; that a Logix processor

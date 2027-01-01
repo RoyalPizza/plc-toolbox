@@ -91,6 +91,10 @@ void vplc_set_mode(Vplc* vplc, VplcMode mode);
 // Clients that write it are refused, as with External Access set to Read Only.
 void vplc_set_read_only(Vplc* vplc, int tag, bool read_only);
 
+// Clients that read it are refused, though it is in the list. What a real processor does with
+// External Access None is not known.
+void vplc_set_secret_tag(Vplc* vplc, int tag, bool secret);
+
 // Starts answering on one address of this computer. 0, or -1 with the reason in plc_last_error().
 int vplc_listen(Vplc* vplc, const char* ip);
 

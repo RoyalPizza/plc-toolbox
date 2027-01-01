@@ -40,10 +40,11 @@ struct Part
     const char* name;
     int first_address; // 127.0.7.x, so that the parts do not meet
 };
-static const Part PARTS[] = { { "kinds", 61 }, { "rates", 62 },    { "lost", 63 },
-                              { "many", 64 },  { "download", 65 }, { "hostile", 66 },
-                              { "six", 68 },   { "late", 76 },     { "long", 78 },
-                              { "list", 80 },  { "bits", 82 } };
+static const Part PARTS[] = { { "kinds", 61 },  { "rates", 62 },    { "lost", 63 },
+                              { "many", 64 },   { "download", 65 }, { "hostile", 66 },
+                              { "six", 68 },    { "late", 76 },     { "long", 78 },
+                              { "list", 80 },   { "bits", 82 },     { "members", 84 },
+                              { "changes", 86 } };
 
 static char ADDRESS[32] = "127.0.7.74";
 static char PROXY_ADDRESS[32] = "127.0.7.75";
@@ -104,6 +105,14 @@ static void test_empty_rate();
 static void test_many_pieces();
 static void test_long_download();
 static std::string lower_name(const std::string& name);
+static void shuffle(std::vector<std::string>& names);
+static int count_messages(int asked, bool array, bool old, bool secret, bool& right);
+static void test_member_messages();
+static void set_shapes(Vplc* plc);
+static void shape_type(Vplc* plc, int type, int inner);
+static void test_member_changes();
+static void test_member_kinds();
+static void test_problems();
 static void test_shared_words();
 static void test_shared_places();
 static void serve(const char* address);
@@ -182,6 +191,16 @@ int main(int argc, char** argv)
     {
         test_shared_places();
         test_shared_words();
+    }
+    else if (part == "members")
+    {
+        test_member_kinds();
+        test_problems();
+        test_member_messages();
+    }
+    else if (part == "changes")
+    {
+        test_member_changes();
     }
     else if (part == "list")
     {
@@ -664,6 +683,19 @@ static void test_names_that_fail()
                       request.error.c_str());
         }
         check(!request.error.empty() && request.leaf_count == 0, "a wrong name says why");
+        // Names that could be a tag's are not found; the others make no sense.
+        const char* senseless[] = { "",      "List[", "List[1",   "List[x]",  "S.A",
+                                    "S[0].", ".",     "List[1]x", "Good.1.2", "S[0].A.0" };
+        bool nonsense = false;
+        for (const char* name : senseless)
+        {
+            nonsense = nonsense || strcmp(name, wrong[i]) == 0;
+        }
+        BulkProblem expected = nonsense ? BulkProblem::UNUSABLE : BulkProblem::NOT_FOUND;
+        if (strcmp(wrong[i], "List[99999999999]") != 0)
+        {
+            check(request.problem == expected, wrong[i]);
+        }
     }
     check(error_of(rig, good).empty(), "the good one has no error");
     check(bulk_requests(rig.bulk)[huge].leaf_count == 50000 &&
@@ -1476,6 +1508,307 @@ static std::string lower_name(const std::string& name)
     return lower;
 }
 
+static void shuffle(std::vector<std::string>& names)
+{
+    for (size_t i = names.size(); i > 1; i--)
+    {
+        std::swap(names[i - 1], names[next_random() % i]);
+    }
+}
+
+// 1,000 UDTs of 20 members, with so many of each asked for, in random order. Returns the messages
+// of one round.
+static int count_messages(int asked, bool array, bool old, bool secret, bool& right)
+{
+    constexpr int UNITS = 1000;
+    constexpr int MEMBERS = 20;
+    Rig rig;
+    start(rig);
+    vplc_set_old_firmware(rig.plc, old);
+    int type = vplc_add_type(rig.plc, "Conveyor");
+    for (int m = 0; m < MEMBERS; m++)
+    {
+        int kind = m % 5 == 0 ? TAG_BOOL : m % 5 == 1 ? TAG_REAL : m % 5 == 2 ? TAG_INT : TAG_DINT;
+        vplc_add_member(rig.plc, type, ("Member_" + std::to_string(m)).c_str(), kind, 1);
+    }
+    if (secret)
+    {
+        vplc_set_secret_member(rig.plc, type);
+    }
+    if (array)
+    {
+        vplc_add_tag(rig.plc, "Conveyors", type, UNITS);
+    }
+    std::vector<std::string> names;
+    for (int i = 0; i < UNITS; i++)
+    {
+        std::string unit =
+            array ? "Conveyors[" + std::to_string(i) + "]" : "Conveyor_" + std::to_string(i);
+        if (!array)
+        {
+            vplc_add_tag(rig.plc, unit.c_str(), type, 1);
+        }
+        for (int m = 0; m < MEMBERS; m++)
+        {
+            std::string name = unit + ".Member_" + std::to_string(m);
+            vplc_set_integer(rig.plc, name.c_str(),
+                             m % 5 == 0   ? identity(name) & 1
+                             : m % 5 == 2 ? identity(name) % 30000
+                                          : identity(name));
+            vplc_set_real(rig.plc, name.c_str(), identity(name));
+        }
+        for (int a = 0; a < asked; a++)
+        {
+            names.push_back(unit + ".Member_" + std::to_string((i + a * 3) % MEMBERS));
+        }
+    }
+    shuffle(names);
+    for (const std::string& name : names)
+    {
+        bulk_add(rig.bulk, name.c_str(), 1000);
+    }
+    vplc_listen(rig.plc, ADDRESS);
+    right = run_until_read(rig, 30000);
+    for (const BulkLeaf& leaf : bulk_leaves(rig.bulk))
+    {
+        int m = atoi(leaf.name.c_str() + leaf.name.rfind('_') + 1);
+        int64_t value = m % 5 == 1 ? (int64_t)leaf.value.real : leaf.value.integer;
+        int64_t expected = m % 5 == 0   ? identity(leaf.name) & 1
+                           : m % 5 == 2 ? identity(leaf.name) % 30000
+                                        : identity(leaf.name);
+        right = right && leaf.value.good && value == expected;
+    }
+    right = right && bulk_leaves(rig.bulk).size() == names.size();
+
+    rig.updated = 0;
+    int64_t messages = vplc_request_count(rig.plc);
+    run(rig, 3000);
+    int rounds = (int)((rig.updated + names.size() / 2) / names.size());
+    int each = rounds > 0 ? (int)((vplc_request_count(rig.plc) - messages) / rounds) : 0;
+    log_output("  %2d of 20 members, %s%s%s: %3d messages a round, longest tick %d us", asked,
+               array ? "one array" : "1,000 tags", old ? ", by name" : "",
+               secret ? ", refused whole" : "", each, (int)rig.longest_us);
+    check(rig.longest_us < SMOOTH_TICK_US, "without a long tick");
+    stop(rig);
+    return each;
+}
+
+static void test_member_messages()
+{
+    bool right = false;
+    check(count_messages(20, false, false, false, right) <= 27 && right, "20 of 20: read whole");
+    check(count_messages(5, false, false, false, right) <= 28 && right, "5 of 20");
+    check(count_messages(1, false, false, false, right) <= 9 && right, "1 of 20: by itself");
+    check(count_messages(20, true, false, false, right) <= 27 && right, "20 of 20 in an array");
+    check(count_messages(20, false, true, false, right) <= 27 && right, "20 of 20 by name");
+    check(count_messages(20, false, false, true, right) >= 100 && right,
+          "a UDT that is refused whole is read member by member");
+}
+
+constexpr int SHAPE_UNITS = 60;
+constexpr int SHAPE_MEMBERS = 8;
+
+// What a member holds follows from its name alone, whatever its type is just now.
+static void set_shapes(Vplc* plc)
+{
+    for (int i = 0; i < SHAPE_UNITS; i++)
+    {
+        for (int m = 0; m < SHAPE_MEMBERS; m++)
+        {
+            for (const char* part : { "", ".Inner" })
+            {
+                std::string name =
+                    "Lines[" + std::to_string(i) + "]" + part + ".M" + std::to_string(m);
+                vplc_set_integer(plc, name.c_str(), identity(name));
+                vplc_set_real(plc, name.c_str(), identity(name));
+                vplc_set_text(plc, name.c_str(), std::to_string(identity(name)).c_str());
+            }
+        }
+    }
+}
+
+// Members M0 to M7 in random order and of random types, some of them missing.
+static void shape_type(Vplc* plc, int type, int inner)
+{
+    std::vector<std::string> names;
+    for (int m = 0; m < SHAPE_MEMBERS; m++)
+    {
+        names.push_back("M" + std::to_string(m));
+    }
+    shuffle(names);
+    vplc_clear_type(plc, type);
+    if (inner >= 0 && next_random() % 2 == 0)
+    {
+        vplc_add_member(plc, type, "Inner", inner, 1);
+        inner = -1;
+    }
+    vplc_add_member(plc, type, "Always", TAG_BOOL, 1);
+    for (const std::string& name : names)
+    {
+        const int kinds[] = { TAG_DINT, TAG_DINT, TAG_REAL, VPLC_LINT, VPLC_STRING, TAG_BOOL };
+        if (next_random() % 6 != 0)
+        {
+            vplc_add_member(plc, type, name.c_str(), kinds[next_random() % 6], 1);
+        }
+    }
+    if (inner >= 0)
+    {
+        vplc_add_member(plc, type, "Inner", inner, 1);
+    }
+}
+
+static void test_member_changes()
+{
+    Rig rig;
+    start(rig);
+    int inner = vplc_add_type(rig.plc, "Inner");
+    vplc_add_member(rig.plc, inner, "M0", TAG_DINT, 1);
+    int line = vplc_add_type(rig.plc, "Line");
+    vplc_add_member(rig.plc, line, "Inner", inner, 1);
+    vplc_add_tag(rig.plc, "Lines", line, SHAPE_UNITS);
+    std::vector<std::string> names;
+    for (int i = 0; i < SHAPE_UNITS; i++)
+    {
+        for (int m = 0; m < SHAPE_MEMBERS; m++)
+        {
+            std::string number = std::to_string(i);
+            names.push_back("lines[" + number + "].m" + std::to_string(m)); // whatever the case
+            names.push_back("Lines[" + number + "].Inner.M" + std::to_string(m));
+        }
+    }
+    shuffle(names);
+    for (const std::string& name : names)
+    {
+        bulk_add(rig.bulk, name.c_str(), 20);
+    }
+    vplc_listen(rig.plc, ADDRESS);
+    run(rig, 300);
+
+    int compared = 0;
+    int wrong = 0;
+    int missing = 0;
+    int changes = 0;
+    int64_t end = plc_monotonic_ms() + 9000;
+    while (plc_monotonic_ms() < end)
+    {
+        vplc_download_begin(rig.plc);
+        shape_type(rig.plc, inner, -1);
+        shape_type(rig.plc, line, inner);
+        vplc_download_end(rig.plc);
+        set_shapes(rig.plc);
+        changes++;
+        int ticks = next_random() % 4 == 0 ? 20 : 400; // now and then no time to get through
+        for (int t = 0; t < ticks; t++)
+        {
+            tick(rig);
+            for (const BulkEvent& event : bulk_events(rig.bulk))
+            {
+                if (event.kind != BulkEventKind::UPDATED)
+                {
+                    continue;
+                }
+                const BulkRequest& request = bulk_requests(rig.bulk)[event.request];
+                for (int i = 0; i < request.leaf_count; i++)
+                {
+                    const BulkLeaf& leaf = bulk_leaves(rig.bulk)[request.first_leaf + i];
+                    if (!leaf.value.good)
+                    {
+                        continue;
+                    }
+                    int64_t number = identity(leaf.name);
+                    const BulkValue& value = leaf.value;
+                    bool same = value.type == BulkType::REAL ? value.real == (double)number
+                                : value.type == BulkType::STRING
+                                    ? value.text == std::to_string(number)
+                                : value.type == BulkType::BOOL ? value.integer == 1
+                                                               : value.integer == number;
+                    compared++;
+                    wrong += same ? 0 : 1;
+                }
+            }
+            net_sleep(t % 8 == 0 ? 1 : 0);
+        }
+        for (const BulkRequest& request : bulk_requests(rig.bulk))
+        {
+            missing += request.leaf_count == 0 && !request.error.empty() ? 1 : 0;
+        }
+    }
+    log_output("  %d changes of the UDTs, %d values compared, %d wrong, %d times one was missing",
+               changes, compared, wrong, missing);
+    check(changes > 15 && compared > 20000 && missing > 100, "there was something to see");
+    check(wrong == 0, "every value is its own member's");
+    stop(rig);
+}
+
+// Only as much as is worth it, and everything that can be asked for inside a UDT.
+static void test_member_kinds()
+{
+    Rig rig;
+    start(rig);
+    int motor = vplc_add_type(rig.plc, "Motor");
+    vplc_add_member(rig.plc, motor, "Speed", TAG_REAL, 1);
+    vplc_add_member(rig.plc, motor, "Running", TAG_BOOL, 1);
+    vplc_add_member(rig.plc, motor, "Faulted", TAG_BOOL, 1);
+    vplc_add_member(rig.plc, motor, "Faults", TAG_DINT, 2);
+    vplc_add_member(rig.plc, motor, "Bits", VPLC_DWORD, 2);
+    vplc_add_member(rig.plc, motor, "Name", VPLC_STRING, 1);
+    int line = vplc_add_type(rig.plc, "Line");
+    vplc_add_member(rig.plc, line, "Filler", TAG_DINT, 600);
+    vplc_add_member(rig.plc, line, "Motor", motor, 2);
+    int plant = vplc_add_type(rig.plc, "Plant");
+    vplc_add_member(rig.plc, plant, "Line", line, 3); // larger than a message
+    vplc_add_tag(rig.plc, "Plant", plant, 1);
+    vplc_add_tag(rig.plc, "Program:Main.Spare", motor, 1);
+    vplc_set_real(rig.plc, "Plant.Line[2].Motor[1].Speed", 12.5);
+    vplc_set_integer(rig.plc, "Plant.Line[2].Motor[1].Faulted", 1);
+    vplc_set_integer(rig.plc, "Plant.Line[2].Motor[1].Faults[1]", INT32_MIN);
+    vplc_set_integer(rig.plc, "Plant.Line[2].Motor[1].Bits[40]", 1);
+    vplc_set_text(rig.plc, "Plant.Line[2].Motor[1].Name", "East");
+    vplc_set_text(rig.plc, "Program:Main.Spare.Name", "Spare");
+    vplc_set_integer(rig.plc, "Plant.Line[0].Filler[599]", 3);
+    vplc_listen(rig.plc, ADDRESS);
+    const char* asked[] = {
+        "Plant.Line[2].Motor[1].Name",      "Plant.Line[2].Motor[1].Faults[1].31",
+        "Plant.Line[2].Motor[1].Bits[40]",  "plant.line[2].motor[1].speed",
+        "Plant.Line[2].Motor[1].Running",   "Plant.Line[2].Motor[1].Faulted",
+        "Plant.Line[2].Motor[1].Faults[1]", "Plant.Line[2].Motor[1].Faults[0].31",
+        "Program:Main.Spare.Name",          "Program:Main.Spare.Running",
+        "Plant.Line[0].Filler[599]",        "Plant.Line[2].Motor[1].Bits[8]",
+        "Plant.Line[2].Motor[1].Bits[41]"
+    };
+    for (const char* name : asked)
+    {
+        bulk_add(rig.bulk, name, 50);
+    }
+    int gone = bulk_add(rig.bulk, "Plant.Line[2].Motor[1].Torque", 50);
+    check(run_until_read(rig, 5000), "they are read");
+    check(!error_of(rig, gone).empty() && bulk_requests(rig.bulk)[gone].leaf_count == 0 &&
+              error_of(rig, 0).empty(),
+          "a member that is not there is an error of its own request");
+    check(is_text(rig, "Plant.Line[2].Motor[1].Name", "East") &&
+              is_text(rig, "Program:Main.Spare.Name", "Spare"),
+          "strings");
+    check(is_real(rig, "Plant.Line[2].Motor[1].Speed", 12.5) &&
+              is_number(rig, "Plant.Line[2].Motor[1].Running", 0) &&
+              is_number(rig, "Plant.Line[2].Motor[1].Faulted", 1),
+          "numbers and BOOLs");
+    check(is_number(rig, "Plant.Line[2].Motor[1].Faults[1].31", 1) &&
+              is_number(rig, "Plant.Line[2].Motor[1].Faults[1]", INT32_MIN) &&
+              is_number(rig, "Plant.Line[2].Motor[1].Faults[0].31", 0) &&
+              is_number(rig, "Plant.Line[2].Motor[1].Bits[40]", 1) &&
+              is_number(rig, "Plant.Line[2].Motor[1].Bits[41]", 0) &&
+              is_number(rig, "Plant.Line[2].Motor[1].Bits[8]", 0),
+          "elements, and bits of them");
+    check(is_number(rig, "Plant.Line[0].Filler[599]", 3), "and one far from the others");
+    vplc_set_integer(rig.plc, "Plant.Line[2].Motor[1].Running", 1);
+    vplc_set_integer(rig.plc, "Plant.Line[2].Motor[1].Faulted", 0);
+    run(rig, 300);
+    check(is_number(rig, "Plant.Line[2].Motor[1].Running", 1) &&
+              is_number(rig, "Plant.Line[2].Motor[1].Faulted", 0),
+          "they follow");
+    stop(rig);
+}
+
 static void serve(const char* address)
 {
     Vplc* plc = vplc_create();
@@ -1511,6 +1844,45 @@ static const BulkListed* find_listed(const std::vector<BulkListed>& listed, cons
         }
     }
     return nullptr;
+}
+
+// The same tag, there and gone, refused and given, and of a kind that can't be read.
+static void test_problems()
+{
+    Rig rig;
+    start(rig);
+    vplc_set_old_firmware(rig.plc, true); // by name, so that the PLC itself is asked
+    int tag = vplc_add_tag(rig.plc, "A", TAG_DINT, 1);
+    vplc_listen(rig.plc, ADDRESS);
+    bulk_add(rig.bulk, "A", 50);
+    run_until_read(rig, 3000);
+    const BulkRequest* request = &bulk_requests(rig.bulk)[0];
+    check(request->problem == BulkProblem::NONE && request->error.empty(), "no problem");
+
+    vplc_set_secret_tag(rig.plc, tag, true);
+    run(rig, 300);
+    request = &bulk_requests(rig.bulk)[0];
+    check(request->problem == BulkProblem::REFUSED && !request->error.empty(), "refused");
+    vplc_set_secret_tag(rig.plc, tag, false);
+    run(rig, 300);
+    request = &bulk_requests(rig.bulk)[0];
+    check(request->problem == BulkProblem::NONE && request->error.empty(), "and given again");
+
+    vplc_remove_tag(rig.plc, tag);
+    bool found = true;
+    int64_t end = plc_monotonic_ms() + 1000;
+    while (plc_monotonic_ms() < end)
+    {
+        tick(rig);
+        for (const BulkRequest& now : bulk_requests(rig.bulk))
+        {
+            found = found && now.problem != BulkProblem::NOT_FOUND;
+            check((now.problem == BulkProblem::NONE) == now.error.empty(), "code and text agree");
+        }
+        net_sleep(20);
+    }
+    check(!found, "not found, once it is deleted");
+    stop(rig);
 }
 
 static void test_list(const char* exe)

@@ -15,7 +15,7 @@ owner has not seen it), **done**.
 | 6 | Virtual PLC in C++, and a simulator for each app | review |
 | 5a | Data logger, with its own simulator of six PLCs (`datalogger-design.md`) | review |
 | 7 | Alarms on the bits of packed DINTs, and loading thousands of alarms from a list | building |
-| 9 | Members of one UDT added one by one are read as one | building |
+| 9 | Members of one UDT added one by one are read as one | done |
 | 10 | A status code for every tag and value, in place of good/bad | building |
 | 11 | Alarm names, descriptions, and severities with colors | building |
 | 12 | Live and historical data kept apart | building |

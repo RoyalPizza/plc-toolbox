@@ -36,6 +36,7 @@ constexpr int BY_NAME_RARELY_MS = 300000; // by name, otherwise
 constexpr int RELOOK_SHARE = 20;          // but looking up takes at most one part in so many
 constexpr int RELOOK_MS = 10000;          // at most this often, for an answer of the wrong kind
 constexpr int PLAN_SLICE_US = 1000;
+constexpr size_t PLAN_LOOK_EVERY = 64; // items between looks at the clock
 constexpr int MIN_MESSAGE = 400;
 
 constexpr int MAX_LEAVES = 50000;        // for one request
@@ -87,6 +88,10 @@ constexpr int ASK_BASE = 8;
 constexpr int ANSWER_BASE = 6;
 constexpr int ANSWER_MARKERS = 42;
 constexpr int ANSWER_IDENTITY = 60; // 19 and a name of up to 32 letters
+// And of one read: its offset, service, path size and element count; its offset, header and type.
+// A structure's type is 2 longer.
+constexpr int ASK_READ = 6;
+constexpr int ANSWER_READ = 8;
 constexpr int DATA_OVERHEAD = ANSWER_BASE + 2 + ANSWER_MARKERS + 2 + ANSWER_IDENTITY + 2 + 8;
 
 // Get_Attribute_List of 1, 2, 3, 4 and 10 on class 0xAC [PM 55].
@@ -159,6 +164,7 @@ struct BulkSlot
     uint32_t text_size = 0;
     int leaf = 0;
     int read = 0;
+    int single = -1; // while planning: its read is not settled yet
     uint8_t type = 0;
     uint8_t bit = WHOLE_BYTE;
 };
@@ -211,6 +217,22 @@ struct BulkLayout
 };
 
 // Something in the PLC that a name leads to.
+struct BulkReason
+{
+    BulkProblem problem = BulkProblem::NONE;
+    std::string text;
+};
+
+// A structure on the way to a target.
+struct BulkAround
+{
+    size_t wire_len = 0; // its own name is this much of the target's
+    uint16_t id = 0;
+    uint32_t offset = 0;  // in the structure before it in the list
+    size_t array_len = 0; // for an element of an array: the array's name is this much
+    uint32_t element = 0;
+};
+
 struct BulkTarget
 {
     std::string name; // as the leaf will be called
@@ -219,24 +241,70 @@ struct BulkTarget
     uint32_t dimensions[3] = {};
     int dimension_count = 0;
     int bit = -1;           // of an integer
+    int packed = -1;        // a BOOL's bit in the structure it is a member of
     std::string array_wire; // for one element of a plain array: the array
     uint32_t element = 0;
+    std::vector<BulkAround> around; // the structures it is in, outermost first
+    uint32_t offset = 0;            // from the start of the last of them
 };
 
-// The last single element planned, so that the next one can join its read.
-struct BulkJoinable
+// A value asked for by itself. It gets a read of its own, or a place in a structure's.
+struct BulkSingle
 {
-    std::string array_wire;
-    uint16_t type = 0;
-    uint32_t next_element = 0;
+    std::string path;
+    int structure = -1;  // the BulkStructure it is in
+    uint32_t offset = 0; // and where
+    uint32_t size = 0;
+    uint16_t type = 0;       // as in BulkRead
+    uint16_t definition = 0; // of a string
+    bool text = false;
+    bool follows = false; // the next element of the array the single before it is in
+    int packed = -1;
+    int rate = 0;
     int read = -1;
+    uint32_t read_offset = 0;
 };
 
-// Where an integer is read already, for its bits and for itself.
-struct BulkIntegerPlace
+// One structure in the PLC with something in it that was asked for at one rate.
+struct BulkStructure
 {
-    int read = 0;
-    uint32_t offset = 0;
+    std::string path;
+    int around = -1;     // the structure this one is in
+    uint32_t offset = 0; // and where
+    uint32_t size = 0;
+    uint16_t handle = 0;
+    uint16_t definition = 0;
+    int rate = 0;
+    int previous = -1;  // the element before it in an array
+    int64_t cost = 0;   // in bytes, of what was asked for in it, the cheapest way
+    bool whole = false; // and that is to read all of it
+    int top = -1;       // the outermost one around it, or itself, that is read whole
+    uint32_t top_offset = 0;
+    int read = -1;
+    uint32_t read_offset = 0;
+};
+
+enum class BulkPlanStage
+{
+    REQUESTS,   // every request to leaves, singles and the structures round them
+    STRUCTURES, // which of them are read whole
+    SINGLES,    // a read for each of the rest
+    SLOTS,
+    TIDY,
+    FINISH,
+};
+
+// The planning's own notes, gone when it is done.
+struct BulkPlan
+{
+    BulkPlanStage stage = BulkPlanStage::REQUESTS;
+    size_t at = 0; // in this stage
+    std::vector<BulkSingle> singles;
+    std::unordered_map<std::string, int> single_by_name; // wire name and period
+    std::vector<BulkStructure> structures;
+    std::unordered_map<std::string, int> structure_by_name;
+    std::string array_wire; // of the last single, when it was an element
+    uint32_t next_element = 0;
 };
 
 struct Bulk
@@ -280,14 +348,13 @@ struct Bulk
     std::vector<uint8_t> definition_data;
     std::unordered_set<uint16_t> refused_whole; // structures the PLC would not give in one piece
     std::string refused_markers;                // the markers when it refused them
-    size_t plan_at = 0;
+    BulkPlan plan;
     int plan_work = 0;           // for the request being planned
     int plan_reads = 0;          // and how many reads it has
     bool plan_by_number = false; // its tag can be asked for by instance
     uint32_t plan_instance = 0;
-    BulkJoinable joinable;
-    std::unordered_map<std::string, BulkIntegerPlace> integers; // by wire name and period
-    int slot_read = 0; // the read that new slots belong to
+    int slot_read = 0;    // the read that new slots belong to
+    int slot_single = -1; // or the single
 
     // Reading.
     size_t rate_turn = 0;
@@ -365,18 +432,31 @@ static void split_name(const std::string& name, std::string& scope, std::string&
                        size_t& end);
 static void begin_plan(Bulk* bulk);
 static void tick_plan(Bulk* bulk);
+static void finish_plan(Bulk* bulk);
+static void weigh_structures(BulkPlan& plan);
+static void place_structure(Bulk* bulk, BulkStructure& structure);
+static void place_single(Bulk* bulk, size_t index);
+static void place_slot(Bulk* bulk, BulkSlot& slot);
+static int new_read(Bulk* bulk, const std::string& path, int rate, uint16_t type, uint32_t bytes);
+static bool grow_read(Bulk* bulk, int read, uint32_t end, uint32_t size);
 static void group_slots(BulkLayout& layout);
 static void plan_request(Bulk* bulk, int request);
+static bool fail(BulkReason& reason, BulkProblem problem, const std::string& text);
 static bool find_target(Bulk* bulk, const std::string& name, BulkTarget& target,
-                        std::string& error);
+                        BulkReason& reason);
+static uint32_t element_size(const Bulk* bulk, uint16_t type);
 static bool step_index(BulkTarget& target, const std::string& name, size_t& at,
-                       std::string& error);
+                       uint32_t element_size, BulkReason& reason);
 static bool step_member(Bulk* bulk, BulkTarget& target, const std::string& name, size_t& at,
-                        std::string& error);
+                        BulkReason& reason);
 static void expand(Bulk* bulk, int request, const BulkTarget& target, int depth);
 static void expand_atomic(Bulk* bulk, int request, const BulkTarget& target);
-static void expand_single(Bulk* bulk, int request, const BulkTarget& target, uint8_t type,
-                          uint32_t size);
+static void add_single(Bulk* bulk, int request, const BulkTarget& target,
+                       const BulkDefinition* text);
+static int find_structure(Bulk* bulk, const BulkTarget& target, int period_ms, int rate,
+                          uint32_t offset, uint32_t size);
+static bool make_path(Bulk* bulk, int request, const std::string& wire, std::string& sent);
+static int find_rate(Bulk* bulk, int period_ms);
 static void expand_whole(Bulk* bulk, int request, const BulkTarget& target,
                          const BulkDefinition& definition);
 static void expand_members(Bulk* bulk, int request, const BulkTarget& target,
@@ -412,7 +492,8 @@ static void take_fragment(Bulk* bulk, int status, unsigned ext, const uint8_t* d
 static const char* check_answer(const BulkRead& read, const uint8_t* data, int size, int& header);
 static void store_read(Bulk* bulk, int read, const uint8_t* values);
 static void store_value(BulkValue& value, const BulkSlot& slot, const uint8_t* data);
-static void fail_read(Bulk* bulk, int read, const std::string& reason);
+static void fail_read(Bulk* bulk, int read, BulkProblem problem, const std::string& reason);
+static BulkProblem status_problem(int status, unsigned ext);
 static void done_read(Bulk* bulk, int read);
 static void spread_time(Bulk* bulk);
 static void update_busy(Bulk* bulk);
@@ -1579,15 +1660,14 @@ static void begin_plan(Bulk* bulk)
 {
     bulk->step = BulkStep::PLAN;
     bulk->next = BulkLayout();
-    bulk->plan_at = 0;
-    bulk->joinable = BulkJoinable();
-    bulk->integers.clear();
+    bulk->plan = BulkPlan();
     bulk->next.requests = bulk->now.requests;
     for (BulkRequest& request : bulk->next.requests)
     {
         request.first_leaf = 0;
         request.leaf_count = 0;
         request.error.clear();
+        request.problem = BulkProblem::NONE;
         request.note.clear();
     }
     bulk->next.states.assign(bulk->next.requests.size(), BulkRequestState());
@@ -1597,22 +1677,79 @@ static void begin_plan(Bulk* bulk)
 static void tick_plan(Bulk* bulk)
 {
     int64_t stop_us = clock_us() + PLAN_SLICE_US;
-    while (bulk->plan_at < (size_t)bulk->lookup_requests)
+    BulkPlan& plan = bulk->plan;
+    switch (plan.stage)
     {
-        plan_request(bulk, (int)bulk->plan_at);
-        bulk->plan_at++;
-        if (clock_us() >= stop_us)
-        {
+        case BulkPlanStage::REQUESTS:
+            while (plan.at < (size_t)bulk->lookup_requests)
+            {
+                plan_request(bulk, (int)plan.at++);
+                if (clock_us() >= stop_us)
+                {
+                    return;
+                }
+            }
+            weigh_structures(plan);
+            break;
+
+        case BulkPlanStage::STRUCTURES:
+            while (plan.at < plan.structures.size())
+            {
+                place_structure(bulk, plan.structures[plan.at++]);
+                if (plan.at % PLAN_LOOK_EVERY == 0 && clock_us() >= stop_us)
+                {
+                    return;
+                }
+            }
+            break;
+
+        case BulkPlanStage::SINGLES:
+            while (plan.at < plan.singles.size())
+            {
+                place_single(bulk, plan.at++);
+                if (plan.at % PLAN_LOOK_EVERY == 0 && clock_us() >= stop_us)
+                {
+                    return;
+                }
+            }
+            break;
+
+        case BulkPlanStage::SLOTS:
+            while (plan.at < bulk->next.slots.size())
+            {
+                place_slot(bulk, bulk->next.slots[plan.at++]);
+                if (plan.at % PLAN_LOOK_EVERY == 0 && clock_us() >= stop_us)
+                {
+                    return;
+                }
+            }
+            break;
+
+        case BulkPlanStage::TIDY: // with very many tags this takes a while: a tick for each
+            if (!plan.single_by_name.empty())
+            {
+                plan.single_by_name.clear();
+                return;
+            }
+            if (!plan.structure_by_name.empty())
+            {
+                plan.structure_by_name.clear();
+                plan.structures.clear();
+                return;
+            }
+            plan.singles.clear();
+            break;
+
+        case BulkPlanStage::FINISH:
+            finish_plan(bulk);
             return;
-        }
     }
+    plan.stage = (BulkPlanStage)((int)plan.stage + 1);
+    plan.at = 0;
+}
 
-    if (!bulk->integers.empty())
-    {
-        bulk->integers.clear(); // with very many tags this takes a while: a tick of its own
-        return;
-    }
-
+static void finish_plan(Bulk* bulk)
+{
     // Asked for while this lookup was under way: they wait for the next one.
     for (size_t i = bulk->next.requests.size(); i < bulk->now.requests.size(); i++)
     {
@@ -1699,36 +1836,61 @@ static void plan_request(Bulk* bulk, int index)
     bulk->plan_work = 0;
     bulk->plan_reads = 0;
     BulkTarget target;
-    if (find_target(bulk, request.name, target, request.error))
+    BulkReason reason;
+    if (find_target(bulk, request.name, target, reason))
     {
         expand(bulk, index, target, 0);
     }
     request.leaf_count = (int)bulk->next.leaves.size() - request.first_leaf;
-    if (request.leaf_count == 0 && request.error.empty())
+    if (request.leaf_count == 0 && reason.text.empty())
     {
-        request.error = request.note.empty() ? "there is nothing in it to read" : request.note;
+        fail(reason, BulkProblem::UNUSABLE,
+             request.note.empty() ? "there is nothing in it to read" : request.note);
     }
+    request.problem = reason.problem;
+    request.error = reason.text;
+}
+
+static bool fail(BulkReason& reason, BulkProblem problem, const std::string& text)
+{
+    reason.problem = problem;
+    reason.text = text;
+    return false;
 }
 
 // Follows the name from the tag through indexes and members.
+// 0 for a structure without a usable definition.
+static uint32_t element_size(const Bulk* bulk, uint16_t type)
+{
+    if ((type & TYPE_STRUCTURE) == 0)
+    {
+        return (uint32_t)type_size((uint8_t)type);
+    }
+    auto entry = bulk->definitions.find(type & TYPE_ID_MASK);
+    return entry == bulk->definitions.end() ? 0 : entry->second.size;
+}
+
 static bool find_target(Bulk* bulk, const std::string& name, BulkTarget& target,
-                        std::string& error)
+                        BulkReason& reason)
 {
     std::string scope;
     std::string base;
     size_t at = 0;
     split_name(name, scope, base, at);
     auto entry = bulk->symbols.find(lower(scope) + "." + lower(base));
-    if (base.empty() || entry == bulk->symbols.end() || !entry->second.found)
+    if (base.empty())
     {
-        error = "there is no such tag in the PLC, or it allows no access from outside";
-        return false;
+        return fail(reason, BulkProblem::UNUSABLE, "its name makes no sense");
+    }
+    if (entry == bulk->symbols.end() || !entry->second.found)
+    {
+        return fail(reason, BulkProblem::NOT_FOUND,
+                    "there is no such tag in the PLC, or it allows no access from outside");
     }
     const BulkSymbol& symbol = entry->second;
     if ((symbol.type & TYPE_SYSTEM) != 0)
     {
-        error = "it is a system tag";
-        return false;
+        return fail(reason, BulkProblem::UNUSABLE, "it is a system tag");
     }
 
     if (!scope.empty())
@@ -1748,11 +1910,11 @@ static bool find_target(Bulk* bulk, const std::string& name, BulkTarget& target,
     {
         if (target.bit >= 0)
         {
-            error = "a bit has nothing inside it";
-            return false;
+            return fail(reason, BulkProblem::UNUSABLE, "a bit has nothing inside it");
         }
-        bool ok = name[at] == '[' ? step_index(target, name, at, error)
-                                  : step_member(bulk, target, name, at, error);
+        bool ok = name[at] == '['
+                      ? step_index(target, name, at, element_size(bulk, target.type), reason)
+                      : step_member(bulk, target, name, at, reason);
         if (!ok)
         {
             return false;
@@ -1762,7 +1924,8 @@ static bool find_target(Bulk* bulk, const std::string& name, BulkTarget& target,
 }
 
 // "[3]" or "[1,2,3]".
-static bool step_index(BulkTarget& target, const std::string& name, size_t& at, std::string& error)
+static bool step_index(BulkTarget& target, const std::string& name, size_t& at,
+                       uint32_t element_size, BulkReason& reason)
 {
     uint64_t index[3] = {};
     int count = 0;
@@ -1779,8 +1942,7 @@ static bool step_index(BulkTarget& target, const std::string& name, size_t& at, 
         if (i == start || i >= name.size() || (name[i] != ',' && name[i] != ']') ||
             (name[i] == ',' && count == 3))
         {
-            error = "its index makes no sense";
-            return false;
+            return fail(reason, BulkProblem::UNUSABLE, "its index makes no sense");
         }
         if (name[i++] == ']')
         {
@@ -1789,14 +1951,13 @@ static bool step_index(BulkTarget& target, const std::string& name, size_t& at, 
     }
     if (i < name.size() && name[i] != '.')
     {
-        error = "its name makes no sense";
-        return false;
+        return fail(reason, BulkProblem::UNUSABLE, "its name makes no sense");
     }
     if (count != target.dimension_count)
     {
-        error = target.dimension_count == 0 ? "it is not an array"
-                                            : "it does not have that many dimensions";
-        return false;
+        return fail(reason, BulkProblem::NOT_FOUND,
+                    target.dimension_count == 0 ? "it is not an array"
+                                                : "it does not have that many dimensions");
     }
 
     bool bits = (target.type & TYPE_STRUCTURE) == 0 && (target.type & 0xFF) == CIP_DWORD;
@@ -1806,13 +1967,13 @@ static bool step_index(BulkTarget& target, const std::string& name, size_t& at, 
         uint64_t size = (uint64_t)target.dimensions[d] * (bits && d == count - 1 ? 32 : 1);
         if (target.dimensions[d] != 0 && index[d] >= size)
         {
-            error = "its index is past the end of the array";
-            return false;
+            return fail(reason, BulkProblem::NOT_FOUND, "its index is past the end of the array");
         }
         flat = flat * size + index[d];
     }
     target.array_wire = count == 1 && !bits ? target.wire : "";
     target.element = (uint32_t)flat;
+    target.offset += (uint32_t)(bits ? flat / 32 * 4 : flat * element_size);
     target.name += "[" + std::to_string(index[0]);
     for (int d = 1; d < count; d++)
     {
@@ -1837,15 +1998,16 @@ static bool step_index(BulkTarget& target, const std::string& name, size_t& at, 
 
 // ".Speed", or ".5" for a bit.
 static bool step_member(Bulk* bulk, BulkTarget& target, const std::string& name, size_t& at,
-                        std::string& error)
+                        BulkReason& reason)
 {
     size_t end = name.find_first_of(".[", at + 1);
     std::string part = name.substr(at + 1, end == std::string::npos ? end : end - at - 1);
     at = end == std::string::npos ? name.size() : end;
     if (part.empty() || target.dimension_count != 0)
     {
-        error = part.empty() ? "its name makes no sense" : "it is an array, and needs an index";
-        return false;
+        return fail(reason, BulkProblem::UNUSABLE,
+                    part.empty() ? "its name makes no sense"
+                                 : "it is an array, and needs an index");
     }
 
     if ((target.type & TYPE_STRUCTURE) == 0)
@@ -1857,8 +2019,7 @@ static bool step_member(Bulk* bulk, BulkTarget& target, const std::string& name,
         if (!number || type == CIP_BOOL || leaf_type(type) != BulkType::INTEGER ||
             bit >= type_size(type) * 8)
         {
-            error = "there is no '" + part + "' in it";
-            return false;
+            return fail(reason, BulkProblem::NOT_FOUND, "there is no '" + part + "' in it");
         }
         target.name += "." + std::to_string(bit);
         target.bit = bit;
@@ -1868,15 +2029,27 @@ static bool step_member(Bulk* bulk, BulkTarget& target, const std::string& name,
     auto entry = bulk->definitions.find(target.type & TYPE_ID_MASK);
     if (entry == bulk->definitions.end() || !entry->second.error.empty())
     {
-        error =
-            entry == bulk->definitions.end() ? "it is a system structure" : entry->second.error;
-        return false;
+        return fail(reason, BulkProblem::UNUSABLE,
+                    entry == bulk->definitions.end() ? "it is a system structure"
+                                                     : entry->second.error);
     }
     const BulkDefinition& definition = entry->second;
     for (const BulkMember& member : definition.members)
     {
         if (name_is(member.name, part))
         {
+            BulkAround around;
+            around.wire_len = target.wire.size();
+            around.id = target.type & TYPE_ID_MASK;
+            around.offset = target.offset;
+            around.array_len = target.array_wire.size();
+            around.element = target.element;
+            target.around.push_back(around);
+            target.offset = member.offset;
+            bool packed = (member.type & TYPE_STRUCTURE) == 0 &&
+                          ((member.type >> TYPE_DIMENSION_SHIFT) & 3) == 0 &&
+                          (uint8_t)member.type == CIP_BOOL;
+            target.packed = packed ? member.info : -1;
             target.name += "." + member.name;
             target.wire += "." + member.name;
             target.type = member.type;
@@ -1887,8 +2060,7 @@ static bool step_member(Bulk* bulk, BulkTarget& target, const std::string& name,
             return true;
         }
     }
-    error = "there is no '" + part + "' in it";
-    return false;
+    return fail(reason, BulkProblem::NOT_FOUND, "there is no '" + part + "' in it");
 }
 
 static uint64_t element_count(const BulkTarget& target)
@@ -1947,6 +2119,11 @@ static void expand(Bulk* bulk, int request, const BulkTarget& target, int depth)
                  (entry == bulk->definitions.end() || depth >= MAX_DEPTH
                       ? std::string("structures inside it can't be followed")
                       : entry->second.error));
+        return;
+    }
+    if (reads_whole(bulk, id, 0) && entry->second.text_size >= 0 && target.dimension_count == 0)
+    {
+        add_single(bulk, request, target, &entry->second);
         return;
     }
     if (reads_whole(bulk, id, 0))
@@ -2019,7 +2196,7 @@ static void expand_atomic(Bulk* bulk, int request, const BulkTarget& target)
 
     if (target.dimension_count == 0)
     {
-        expand_single(bulk, request, target, type, size);
+        add_single(bulk, request, target, nullptr);
         return;
     }
 
@@ -2057,82 +2234,253 @@ static void expand_atomic(Bulk* bulk, int request, const BulkTarget& target)
     }
 }
 
-// One value. A bit, or the integer it is in, comes out of a read that already has that integer;
-// and the next element of an array joins the read of the one before.
-static void expand_single(Bulk* bulk, int request, const BulkTarget& target, uint8_t type,
-                          uint32_t size)
+// One value: a plain one, a bit, or a string, whose definition is given. What was asked for
+// before, such as the integer a bit is in, is not read twice.
+static void add_single(Bulk* bulk, int request, const BulkTarget& target,
+                       const BulkDefinition* text)
 {
-    bool integer = leaf_type(type) == BulkType::INTEGER;
-    uint8_t slot_type = target.bit >= 0 ? CIP_BOOL : type;
+    BulkPlan& plan = bulk->plan;
+    uint8_t type = (uint8_t)target.type;
+    uint8_t slot_type = text != nullptr ? SLOT_TEXT : target.bit >= 0 ? CIP_BOOL : type;
     uint32_t inside = target.bit >= 0 ? (uint32_t)target.bit / 8 : 0;
     uint8_t bit = target.bit >= 0 ? (uint8_t)(target.bit % 8) : WHOLE_BYTE;
+    uint32_t text_size = text != nullptr ? (uint32_t)text->text_size : 0;
     int period_ms = bulk->next.requests[request].period_ms;
-    std::string key;
-    if (integer)
+
+    std::string key = target.wire;
+    key.append((const char*)&period_ms, sizeof(period_ms));
+    auto known = plan.single_by_name.find(key);
+    if (known != plan.single_by_name.end())
     {
-        key.reserve(target.wire.size() + sizeof(period_ms));
-        key = target.wire;
+        bulk->slot_single = known->second;
+        add_slot(bulk, request, target.name, slot_type, inside, bit, text_size);
+        return;
+    }
+
+    BulkSingle single;
+    if (!make_path(bulk, request, target.wire, single.path))
+    {
+        return;
+    }
+    bulk->slot_single = (int)plan.singles.size();
+    if (!add_slot(bulk, request, target.name, slot_type, inside, bit, text_size))
+    {
+        return;
+    }
+    single.size = text != nullptr ? text->size : (uint32_t)type_size(type);
+    single.type = text != nullptr ? text->handle : type;
+    single.definition = text != nullptr ? (uint16_t)(target.type & TYPE_ID_MASK) : (uint16_t)0;
+    single.text = text != nullptr;
+    single.packed = target.packed;
+    single.offset = target.offset;
+    single.rate = find_rate(bulk, period_ms);
+    single.follows = text == nullptr && !target.array_wire.empty() && !plan.singles.empty() &&
+                     plan.array_wire == target.array_wire && plan.next_element == target.element &&
+                     plan.singles.back().rate == single.rate;
+    single.structure =
+        find_structure(bulk, target, period_ms, single.rate, single.offset,
+                       single.packed >= 0 ? (uint32_t)single.packed / 8 + 1 : single.size);
+    if (single.structure >= 0)
+    {
+        int64_t alone = ASK_READ + (int64_t)single.path.size() + ANSWER_READ +
+                        (single.text ? 2 : 0) + single.size;
+        plan.structures[single.structure].cost += single.follows ? single.size : alone;
+    }
+    plan.array_wire = target.array_wire;
+    plan.next_element = target.element + 1;
+    plan.single_by_name.emplace(std::move(key), (int)plan.singles.size());
+    plan.singles.push_back(std::move(single));
+    bulk->plan_reads++;
+}
+
+// The innermost structure around a target that may be read whole and fits a message, or -1. One
+// larger than a message is left alone: it would come in pieces, and a string or a LINT could be
+// half old and half new.
+static int find_structure(Bulk* bulk, const BulkTarget& target, int period_ms, int rate,
+                          uint32_t offset, uint32_t size)
+{
+    BulkPlan& plan = bulk->plan;
+    int around = -1;
+    for (const BulkAround& step : target.around)
+    {
+        auto entry = bulk->definitions.find(step.id);
+        if (entry == bulk->definitions.end() || !reads_whole(bulk, step.id, 0) ||
+            entry->second.size > (uint32_t)(bulk->limit - DATA_OVERHEAD))
+        {
+            around = -1;
+            continue;
+        }
+
+        std::string key = target.wire.substr(0, step.wire_len);
+        std::string wire = key;
         key.append((const char*)&period_ms, sizeof(period_ms));
-        auto known = bulk->integers.find(key);
-        if (known != bulk->integers.end())
+        auto known = plan.structure_by_name.find(key);
+        if (known != plan.structure_by_name.end())
         {
-            bulk->slot_read = known->second.read;
-            add_slot(bulk, request, target.name, slot_type, known->second.offset + inside, bit, 0);
-            return;
+            around = known->second;
+            continue;
         }
+        BulkStructure structure;
+        if (!make_path(bulk, -1, wire, structure.path))
+        {
+            around = -1;
+            continue;
+        }
+        structure.size = entry->second.size;
+        structure.handle = entry->second.handle;
+        structure.definition = step.id;
+        structure.rate = rate;
+        structure.offset = step.offset;
+        bool inside =
+            around >= 0 && (uint64_t)step.offset + structure.size <= plan.structures[around].size;
+        structure.around = inside ? around : -1;
+        if (step.array_len > 0 && step.element > 0)
+        {
+            std::string before =
+                wire.substr(0, step.array_len) + "[" + std::to_string(step.element - 1) + "]";
+            before.append((const char*)&period_ms, sizeof(period_ms));
+            auto previous = plan.structure_by_name.find(before);
+            structure.previous = previous != plan.structure_by_name.end() ? previous->second : -1;
+        }
+        around = (int)plan.structures.size();
+        plan.structure_by_name.emplace(std::move(key), around);
+        plan.structures.push_back(std::move(structure));
     }
+    bool fits = around >= 0 && (uint64_t)offset + size <= plan.structures[around].size;
+    return fits ? around : -1;
+}
 
-    BulkJoinable& last = bulk->joinable;
-    bool joins = !target.array_wire.empty() && last.read >= 0 && last.type == type &&
-                 last.next_element == target.element && last.array_wire == target.array_wire;
-    if (joins)
+// From the innermost outward: is all of a structure fewer bytes than what was asked for in it?
+// Both directions count. A tenth is no real difference, and then the smaller reads win.
+static void weigh_structures(BulkPlan& plan)
+{
+    for (size_t i = plan.structures.size(); i-- > 0;) // one inside another comes after it
     {
-        const BulkRead& read = bulk->next.reads[last.read];
-        joins = bulk->next.rates[read.rate].period_ms == period_ms &&
-                read.elements < MAX_ELEMENTS &&
-                read.bytes + size <= (uint32_t)(bulk->limit - DATA_OVERHEAD);
+        BulkStructure& structure = plan.structures[i];
+        int64_t all = ASK_READ + (int64_t)structure.path.size() + ANSWER_READ + 2 + structure.size;
+        structure.whole = all * 10 < structure.cost * 9;
+        if (structure.around >= 0)
+        {
+            plan.structures[structure.around].cost += structure.whole ? all : structure.cost;
+        }
     }
+    for (size_t i = 0; i < plan.structures.size(); i++)
+    {
+        BulkStructure& structure = plan.structures[i];
+        int around = structure.around;
+        if (around >= 0 && plan.structures[around].top >= 0)
+        {
+            structure.top = plan.structures[around].top;
+            structure.top_offset = plan.structures[around].top_offset + structure.offset;
+        }
+        else if (structure.whole)
+        {
+            structure.top = (int)i;
+        }
+    }
+}
 
-    BulkIntegerPlace place;
-    if (joins)
+// A read for a structure that is read whole by itself, or a place behind the element before it.
+static void place_structure(Bulk* bulk, BulkStructure& structure)
+{
+    std::vector<BulkStructure>& structures = bulk->plan.structures;
+    if (structure.top < 0 || &structures[structure.top] != &structure)
     {
-        BulkRead& read = bulk->next.reads[last.read];
-        place.read = last.read;
-        place.offset = read.bytes;
-        bulk->slot_read = last.read;
-        if (!add_slot(bulk, request, target.name, slot_type, place.offset + inside, bit, 0))
+        return;
+    }
+    if (structure.previous >= 0)
+    {
+        const BulkStructure& previous = structures[structure.previous];
+        if (previous.read >= 0 && previous.definition == structure.definition &&
+            grow_read(bulk, previous.read, previous.read_offset + previous.size, structure.size))
         {
+            structure.read = previous.read;
+            structure.read_offset = previous.read_offset + previous.size;
             return;
         }
-        read.elements++;
-        read.bytes += size;
-        last.next_element++;
     }
-    else
+    structure.read =
+        new_read(bulk, structure.path, structure.rate, structure.handle, structure.size);
+    bulk->next.reads[structure.read].structure = true;
+    bulk->next.reads[structure.read].definition = structure.definition;
+}
+
+static void place_single(Bulk* bulk, size_t index)
+{
+    std::vector<BulkSingle>& singles = bulk->plan.singles;
+    BulkSingle& single = singles[index];
+    if (single.structure >= 0 && bulk->plan.structures[single.structure].top >= 0)
     {
-        place.read = add_read(bulk, request, target.wire, type, 1, size);
-        if (place.read < 0 || !add_slot(bulk, request, target.name, slot_type, inside, bit, 0))
+        return; // it comes with the structure
+    }
+    if (single.follows)
+    {
+        const BulkSingle& previous = singles[index - 1];
+        if (previous.read >= 0 && previous.type == single.type &&
+            grow_read(bulk, previous.read, previous.read_offset + previous.size, single.size))
         {
-            if (place.read >= 0)
-            {
-                finish_read(bulk, place.read);
-            }
+            single.read = previous.read;
+            single.read_offset = previous.read_offset + previous.size;
             return;
         }
-        finish_read(bulk, place.read);
-        last = BulkJoinable();
-        if (!target.array_wire.empty())
-        {
-            last.array_wire = target.array_wire;
-            last.type = type;
-            last.next_element = target.element + 1;
-            last.read = place.read;
-        }
     }
-    if (integer)
+    single.read = new_read(bulk, single.path, single.rate, single.type, single.size);
+    bulk->next.reads[single.read].structure = single.text;
+    bulk->next.reads[single.read].definition = single.definition;
+    bulk->next.reads[single.read].fragmented =
+        single.size > (uint32_t)(bulk->limit - DATA_OVERHEAD);
+}
+
+static void place_slot(Bulk* bulk, BulkSlot& slot)
+{
+    if (slot.single < 0)
     {
-        bulk->integers.emplace(std::move(key), place);
+        return;
     }
+    const BulkSingle& single = bulk->plan.singles[slot.single];
+    if (single.read >= 0)
+    {
+        slot.read = single.read;
+        slot.offset += single.read_offset;
+        return;
+    }
+    const BulkStructure& inner = bulk->plan.structures[single.structure];
+    const BulkStructure& top = bulk->plan.structures[inner.top];
+    slot.read = top.read;
+    slot.offset += top.read_offset + inner.top_offset + single.offset;
+    if (single.packed >= 0) // asked for by itself it is a byte, in the structure a bit
+    {
+        slot.offset += (uint32_t)single.packed / 8;
+        slot.bit = (uint8_t)(single.packed % 8);
+    }
+}
+
+static int new_read(Bulk* bulk, const std::string& path, int rate, uint16_t type, uint32_t bytes)
+{
+    BulkRead read;
+    read.path = path;
+    read.rate = rate;
+    read.bytes = bytes;
+    read.elements = 1;
+    read.type = type;
+    int index = (int)bulk->next.reads.size();
+    bulk->next.reads.push_back(std::move(read));
+    bulk->next.rates[rate].reads.push_back(index);
+    return index;
+}
+
+// Adds the next element to a read, if the read ends at end and a message still holds it.
+static bool grow_read(Bulk* bulk, int index, uint32_t end, uint32_t size)
+{
+    BulkRead& read = bulk->next.reads[index];
+    if (read.bytes != end || read.elements >= MAX_ELEMENTS ||
+        read.bytes + size > (uint32_t)(bulk->limit - DATA_OVERHEAD))
+    {
+        return false;
+    }
+    read.elements++;
+    read.bytes += size;
+    return true;
 }
 
 static void expand_whole(Bulk* bulk, int request, const BulkTarget& target,
@@ -2354,6 +2702,7 @@ static bool add_slot(Bulk* bulk, int request, const std::string& name, uint8_t t
     slot.text_size = text_size;
     slot.leaf = leaf;
     slot.read = bulk->slot_read;
+    slot.single = bulk->slot_single;
     slot.type = type;
     slot.bit = bit;
     bulk->next.slots.push_back(slot);
@@ -2364,31 +2713,61 @@ static bool add_slot(Bulk* bulk, int request, const std::string& name, uint8_t t
 static int add_read(Bulk* bulk, int request, const std::string& wire, uint16_t type,
                     uint32_t elements, uint32_t bytes)
 {
+    BulkRead read;
+    if (!make_path(bulk, request, wire, read.path))
+    {
+        return -1;
+    }
+    read.rate = find_rate(bulk, bulk->next.requests[request].period_ms);
+    read.first_slot = (int)bulk->next.slots.size();
+    read.bytes = bytes;
+    read.elements = (uint16_t)elements;
+    read.type = type;
+    bulk->next.reads.push_back(read);
+    bulk->plan_reads++;
+    bulk->slot_read = (int)bulk->next.reads.size() - 1;
+    bulk->slot_single = -1;
+    return bulk->slot_read;
+}
+
+// The bytes of the request path. False if it can't be sent; the request, if there is one, is told.
+static bool make_path(Bulk* bulk, int request, const std::string& wire, std::string& sent)
+{
     unsigned char path[2 * MAX_NAME + 8];
     int length = abcip_build_tag_path(wire.c_str(), path, (int)sizeof(path));
     if (length < 0)
     {
-        note(bulk, request, plc_last_error());
-        return -1;
+        if (request >= 0)
+        {
+            note(bulk, request, plc_last_error());
+        }
+        return false;
     }
 
-    std::vector<uint8_t> sent;
+    std::vector<uint8_t> number;
     int skip = 0;
     if (bulk->plan_by_number)
     {
-        put_instance_path(sent, 0x6B, bulk->plan_instance);
+        put_instance_path(number, 0x6B, bulk->plan_instance);
         skip = 2 + path[1] + (path[1] & 1); // the tag's own name
     }
-    sent.insert(sent.end(), path + skip, path + length);
-    int asked = ASK_BASE + 2 + (int)sizeof(ASK_MARKERS) + 2 + (int)sizeof(ASK_IDENTITY) + 2 + 4 +
-                (int)sent.size() + 4;
+    sent.assign(number.begin(), number.end());
+    sent.append((const char*)path + skip, (size_t)(length - skip));
+    int asked = ASK_BASE + 2 + (int)sizeof(ASK_MARKERS) + 2 + (int)sizeof(ASK_IDENTITY) +
+                ASK_READ + (int)sent.size();
     if (asked > bulk->limit || sent.size() > 510)
     {
-        note(bulk, request, wire + ": the name is too long for this connection");
-        return -1;
+        if (request >= 0)
+        {
+            note(bulk, request, wire + ": the name is too long for this connection");
+        }
+        return false;
     }
+    return true;
+}
 
-    int period_ms = bulk->next.requests[request].period_ms;
+static int find_rate(Bulk* bulk, int period_ms)
+{
     std::vector<BulkRate>& rates = bulk->next.rates;
     size_t rate = 0;
     while (rate < rates.size() && rates[rate].period_ms != period_ms)
@@ -2400,18 +2779,7 @@ static int add_read(Bulk* bulk, int request, const std::string& wire, uint16_t t
         rates.emplace_back();
         rates.back().period_ms = period_ms;
     }
-
-    BulkRead read;
-    read.path.assign(sent.begin(), sent.end());
-    read.rate = (int)rate;
-    read.first_slot = (int)bulk->next.slots.size();
-    read.bytes = bytes;
-    read.elements = (uint16_t)elements;
-    read.type = type;
-    bulk->next.reads.push_back(read);
-    bulk->plan_reads++;
-    bulk->slot_read = (int)bulk->next.reads.size() - 1;
-    return (int)bulk->next.reads.size() - 1;
+    return (int)rate;
 }
 
 static void finish_read(Bulk* bulk, int index)
@@ -2841,7 +3209,7 @@ static void take_read(Bulk* bulk, int index, int status, unsigned ext, const uin
             return;
         }
         bool was_good = bulk->now.leaves[bulk->now.slots[read.first_slot].leaf].value.good;
-        fail_read(bulk, index, text);
+        fail_read(bulk, index, status_problem(status, ext), text);
         if (bulk->status.by_name && gone && was_good)
         {
             bulk->want_lookup = true;
@@ -2853,7 +3221,8 @@ static void take_read(Bulk* bulk, int index, int status, unsigned ext, const uin
     const char* wrong = check_answer(read, data, size, header);
     if (wrong != nullptr || (uint32_t)(size - header) != read.bytes)
     {
-        fail_read(bulk, index, wrong != nullptr ? wrong : "the answer has the wrong length");
+        fail_read(bulk, index, BulkProblem::UNUSABLE,
+                  wrong != nullptr ? wrong : "the answer has the wrong length");
         if (plc_monotonic_ms() - bulk->lookup_done_ms > RELOOK_MS)
         {
             bulk->want_lookup = true;
@@ -2912,7 +3281,7 @@ static void take_fragment(Bulk* bulk, int status, unsigned ext, const uint8_t* d
     if (wrong != nullptr)
     {
         bulk->large_read = -1;
-        fail_read(bulk, index, wrong);
+        fail_read(bulk, index, BulkProblem::UNUSABLE, wrong);
         if (plc_monotonic_ms() - bulk->lookup_done_ms > RELOOK_MS)
         {
             bulk->want_lookup = true;
@@ -3017,7 +3386,33 @@ static void store_value(BulkValue& value, const BulkSlot& slot, const uint8_t* d
     }
 }
 
-static void fail_read(Bulk* bulk, int index, const std::string& reason)
+// What a CIP status says about the tag. Anything not known to be something else is a refusal: the
+// PLC understood, and did not answer with a value.
+static BulkProblem status_problem(int status, unsigned ext)
+{
+    switch (status)
+    {
+        case STATUS_SEGMENT:
+        case STATUS_UNKNOWN_PATH:
+        case 0x16: // object does not exist
+            return BulkProblem::NOT_FOUND;
+        case STATUS_MORE:
+        case STATUS_TOO_LARGE:
+        case STATUS_ROUTE_TOO_LARGE:
+        case 0x08: // service not supported
+        case 0x13: // not enough data, too much data, and a path or parameter it can't take
+        case 0x15:
+        case 0x1A:
+        case 0x20:
+        case 0x26:
+            return BulkProblem::UNUSABLE;
+        case 0xFF: // past the end of the tag, or else a type or size that does not suit
+            return ext == 0x2104 || ext == 0x2105 ? BulkProblem::NOT_FOUND : BulkProblem::UNUSABLE;
+    }
+    return BulkProblem::REFUSED;
+}
+
+static void fail_read(Bulk* bulk, int index, BulkProblem problem, const std::string& reason)
 {
     const BulkRead& read = bulk->now.reads[index];
     for (int i = 0; i < read.slot_count; i++)
@@ -3029,6 +3424,7 @@ static void fail_read(Bulk* bulk, int index, const std::string& reason)
         {
             state.failed = true;
             bulk->now.requests[leaf.request].error = leaf.name + ": " + reason;
+            bulk->now.requests[leaf.request].problem = problem;
         }
     }
     done_read(bulk, index);
@@ -3054,6 +3450,7 @@ static void done_read(Bulk* bulk, int index)
             if (!state.failed)
             {
                 bulk->now.requests[request].error.clear();
+                bulk->now.requests[request].problem = BulkProblem::NONE;
             }
             tell(bulk, BulkEventKind::UPDATED, request);
         }

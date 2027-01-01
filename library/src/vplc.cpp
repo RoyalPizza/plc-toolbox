@@ -193,7 +193,8 @@ struct VplcTag
     int type;
     int count;
     bool read_only;
-    Bytes data; // as it goes over the wire, but a BOOL is 0 or 1
+    bool secret; // no reading it either
+    Bytes data;  // as it goes over the wire, but a BOOL is 0 or 1
 };
 
 // What a browse lists: every controller tag once, and "Station" for all of Station.xxx.
@@ -459,6 +460,14 @@ void vplc_set_secret_member(Vplc* vplc, int type)
     if (index >= 0 && index < (int)vplc->types.size())
     {
         vplc->types[index].has_secret = true;
+    }
+}
+
+void vplc_set_secret_tag(Vplc* vplc, int tag, bool secret)
+{
+    if (tag >= 0 && tag < (int)vplc->tags.size())
+    {
+        vplc->tags[tag].secret = secret;
     }
 }
 
@@ -2393,7 +2402,7 @@ static void answer_read(const Vplc* vplc, const VplcPlace& place, unsigned servi
         put_status(out, service, NOT_ENOUGH_DATA, -1);
         return;
     }
-    if (structure != nullptr && never_whole(vplc, place.type))
+    if (vplc->tags[place.tag].secret || (structure != nullptr && never_whole(vplc, place.type)))
     {
         put_status(out, service, PRIVILEGE_VIOLATION, -1);
         return;
