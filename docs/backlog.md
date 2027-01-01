@@ -161,7 +161,6 @@ Agreed so far:
 
 Proposed, the owner has not answered yet:
 
-- A screen says which tags it needs, gets them all once, and then only what changes.
 - The service does only what must never stop or needs the PLC: PLCs, live values, alarms, history, writes.
   The editor, the setup app and reports are programs of their own.
 - The service also hands out the screens: one folder with a version; clients keep a copy.
@@ -191,3 +190,13 @@ screen, a lost connection and a restart need nothing special. Only if a network 
 megabit with every tag on every screen, a VPN): send what changed since a number the screen gives, each
 change taking the next number.
 Times are 64-bit milliseconds in UTC, for people to read, never for keeping in step.
+
+**What is sent** (design talk; the owner's preference). Every screen gets *all* values and all active alarms,
+every second, whatever it is showing, like an immediate mode UI. So every screen gets the same bytes, packed
+once, and there are no subscriptions. On connecting it gets the list of tags with their types, once; after
+that only value and status (9 bytes for a number), in the order of the list. Each message says which list it
+goes by and how many values it has; a screen that finds a difference asks for the list again. History and
+reports are asked for separately.
+
+Recommended for a site: gigabit at the service's computer, and two network ports, one for the PLCs and one for
+the screens.
