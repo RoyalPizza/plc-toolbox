@@ -2,7 +2,7 @@
 
 What was settled while designing and building, and what is still open.
 
-Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
+Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12, §14, §15, §16 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
 
 ---
 
@@ -358,3 +358,16 @@ Raised by the implementation and still open. None of them block milestone 2:
   `enet-tool` moved there. Names, versions and release tags did not change.
 - **The library is for every way of talking to a PLC**, being a device in its I/O tree included
   (§13.4). Dividing it by vendor waits for Siemens.
+
+**Settled 2027-01-01 (the library under an app):**
+
+- **One library, not two** (§5.1). The plan was to split it into a communications part and a project
+  part. The linker already leaves out what an app does not use, so the headers were separated instead.
+- **Apps use live tags** (§14): one call per pass of the app's loop, no thread, no waiting.
+- **Writes are sent without waiting for the answer** (§5.4), by the engine too.
+- **A write is never sent again after a reconnect** (§14.2).
+- **No simulators in Python.** The library has a virtual PLC in C++ (§15), and each app ships its own
+  simulator on it: a program for one purpose, not a general one with settings for everybody.
+
+**Settled 2027-01-01 (the data logger):** in `datalogger-design.md`. D10 there has the routes not taken, and
+which choices were ours to make and may change.

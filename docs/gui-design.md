@@ -3,7 +3,7 @@
 Suii (推移, "change over time"): `suii.exe`, the Dear ImGui app. Until 0.5.0 it was called PLC Toolbox,
 `plcgui.exe`.
 
-Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
+Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12, §14, §15, §16 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
 
 ---
 
@@ -326,7 +326,7 @@ equivalent comes with the Linux build; the call sites are two functions,
 **Stress mode** (`stress.cpp`, debug builds only): `--stress <seed> --delay <ms>` is a careless user at
 full speed. It clicks, drags, types nonsense, pastes, resizes, records, writes, and loses the graphics
 device; the same seed makes the same moves. It only ever dials 127.0.0.x, so run
-`test/library/tools/fake_logix.py` beside it, and only on a copy of a project. Its log says what it
+`test/library/bin/library-sim.exe` beside it, and only on a copy of a project. Its log says what it
 got done. For memory errors, add `/fsanitize=address` to the debug flags of `setup_msvc.bat` in a copy
 of the repo.
 

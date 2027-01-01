@@ -2,7 +2,7 @@
 
 The static library: types, protocol table, engine, project storage, Allen-Bradley.
 
-Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
+Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12, §14, §15, §16 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
 
 ---
 
@@ -17,16 +17,23 @@ Flat, under `library/src/`.
 
 | File | Contents |
 | --- | --- |
-| `plc.hpp` / `.cpp` | Every shared type, enum, and limit. Clocks, error buffer, value compare, value to and from text. |
-| `project.hpp` / `.cpp` | SQLite: create, open, schema, config CRUD, value insert, history queries. |
+| `plc.hpp` / `.cpp` | The types, enums and limits everything shares: `Plc`, `Tag`, `Value`. Clocks, error buffer, value compare, value to and from text. |
+| `project.hpp` / `.cpp` | `Project`, `Group` and `Chart`. SQLite: create, open, schema, config CRUD, value insert, history queries. |
 | `engine.hpp` / `.cpp` | Start, tick, stop. Connection ownership. Change detection. Also the one-shot `plc_read_all`, `plc_browse` and `plc_health_check` (§5.8). |
+| `live.hpp` / `.cpp` | Live tags for an app with a screen (§14). |
 | `protocol.hpp` / `.cpp` | The surface every protocol shares (§5.4), as one `switch` per operation. |
 | `sim.hpp` / `.cpp` | Simulated PLC. |
 | `abcip.hpp` / `.cpp` | Allen-Bradley (§12). |
-| `net.hpp` / `.cpp` | Sockets. Nothing else includes the platform's socket headers. |
+| `bulk.hpp` / `.cpp` | Reading a great many tags, for a data logger (§16). |
+| `vplc.hpp` / `.cpp` | The virtual PLC (§15). |
+| `net.hpp` / `.cpp` | Sockets. Besides it, only `vplc.cpp` includes the platform's socket headers, for UDP discovery. |
 | `log.hpp` / `.cpp` | Messages to stderr and a log file; results to stdout. |
 | `utf8.hpp` / `.cpp` | UTF-8 to and from Windows' UTF-16, at the edges only. |
 | `version.hpp` | The version of library, CLI and GUI together. |
+
+It is one library with two halves. `project` and `engine` are for recording and need SQLite; the rest
+knows nothing about them. The linker takes only what an app uses, so one that records nothing carries
+no SQLite. Keep it so: nothing outside `project` and `engine` may include `project.hpp`.
 
 ### 5.2 Error reporting
 
@@ -142,7 +149,10 @@ virtual classes, no function pointers, no registration.
 `protocol_connect_begin` and `protocol_connect_poll` return `1` connected, `0` still trying,
 `-1` failed. `protocol_poll_begin` fires a request; `protocol_poll_read` returns `0` not ready,
 `1` filled, `-1` the connection is no good. Neither waits, which is what lets one thread hold
-several PLCs. `protocol_write` tells a refusal (`WRITE_REFUSED`, the connection is fine) from a
+several PLCs. Writing is split the same way: `protocol_write_begin` sends, `protocol_write_poll`
+returns `0` not yet, `1` written. `protocol_write` does both and waits, for the one-shots; the engine and
+live tags never do. A write
+tells a refusal (`WRITE_REFUSED`, the connection is fine) from a
 broken connection (`WRITE_BROKEN`). `protocol_idle` keeps an idle connection alive (§12.10).
 
 A protocol with no code yet fails with a plain message, and `protocol_is_supported` says so in
@@ -849,10 +859,16 @@ are best-effort — a failure is ignored, since the socket close achieves the sa
 the Forward Close is worth attempting: a Logix processor has a bounded connection pool, and
 connections left open sit there until their watchdog expires `[proto §4.3]`.
 
+It waits up to half a second for the answer, so it is for stopping and for the one-shots. Inside a
+loop a connection that went wrong is dropped with `protocol_drop`: the Forward Close is sent when the
+connection still works, and nothing is waited for.
+
 **The poll timeout** — the item open in §10 since task 7, which §5.7 has never had.
 
-`poll_begin` stamps `deadline_ms = now + 2000`. `poll_read` checks it before anything else
-and returns `-1` when it has passed. The 2 seconds matches the one-shot spin already
+Every packet of a poll gets `deadline_ms = now + 2000` when it is sent; a poll of many packets may
+take longer than that. `poll_read` checks it before anything else, the answer included, and returns
+`-1` when it has passed. So an answer picked up late, after the computer slept or the loop was held
+up, is never given out as a fresh value. The 2 seconds matches the one-shot spin already
 specified in §5.8, so there is one timeout number in the library, not two.
 
 The engine's step 5 (§5.7) needs no change at all, which this section originally assumed it
@@ -904,8 +920,8 @@ would write a `good = 0` row for every tag and reconnect on every cycle, forever
 
 ### 12.11 Writes
 
-`write` sends one Write Tag `[proto §7.3]` on the connection — a single request, not
-batched. Writes come off the queue one at a time (§5.7) and are rare enough that batching
+`write_begin` sends one Write Tag `[proto §7.3]` on the connection — a single request, not
+batched — and `write_poll` looks for its answer, for up to 2 seconds. Writes come off the queue one at a time (§5.7) and are rare enough that batching
 them would be machinery without a customer.
 
 The type code is built from the tag's declared type using §12.8's table in reverse:
@@ -961,6 +977,10 @@ would have looked like more assurance than it was, which is the wrong thing for 
 file to carry. Milestone 4 is therefore verified by the harness above and by nothing else,
 and says so.
 
+Since 2027-01-01 the library has a virtual PLC of its own (§15), and the tests run against that. The
+same caution holds: it was written from the same reading of the protocol as this driver, so a mistake
+in that reading passes.
+
 **Not checkable until there is hardware:** Forward Open negotiation and the large-to-standard
 fallback, real status and extended-status codes, browse against a real tag database and the
 filters in §12.9, real packet-size limits and the multi-packet path, and the timeout and
@@ -970,3 +990,190 @@ So 10c is finished to the limit of what a machine with no PLC on it can show, an
 against a real processor stays genuinely open — tracked in §10 and in `tasks.md`, not quietly
 folded into "done". Until that pass happens, every claim about this protocol file is a claim
 about its encoders, not about its behavior against Rockwell hardware.
+
+---
+
+## 14. Design — Live tags
+
+`live.hpp`. What an app with a screen uses: an operator station, a test app. A few tags on one PLC,
+what changed since the last look, and writes that report back. Recording is the engine's job (§5.7);
+tens of thousands of tags is a third style, not designed yet.
+
+### 14.1 The loop
+
+The app calls `live_tick` once per pass of its own loop, about every 10 ms. It never waits. It moves the
+connection along, takes an answer if one has arrived, sends the next request if one is due, and leaves
+what happened in `live.events`. The app reads that array before the next tick. There is no thread and no
+callback: the app's flow is a `switch` it can step through.
+
+| Event | When |
+| --- | --- |
+| `LIVE_CONNECTED` | The PLC is there. Values follow with the first poll. |
+| `LIVE_CONNECT_FAILED` | It is not. Said once; it keeps trying every 5 seconds. |
+| `LIVE_LOST` | The connection dropped. Every tag then changes to a bad value. |
+| `LIVE_CHANGED` | A tag's value or quality changed. |
+| `LIVE_WRITTEN`, `LIVE_WRITE_FAILED` | What became of a write. |
+
+A connection carries one request at a time (§5.4). Writes go first, in order, then the poll when it is
+due. A finished write makes the next poll due at once, so the screen shows its effect.
+
+### 14.2 Writes and lost connections
+
+A button pressed while the PLC was away must not act when it comes back. So `live_write` is refused
+without a connection, and everything still queued fails when the connection drops. Nothing is sent
+again by itself. A write that was sent and never answered fails as **not confirmed**: it may have
+landed, and only the app knows whether that matters.
+
+### 14.3 What it leaves to the app
+
+What a value means, whether a state should be written again after a reconnect, and heartbeats. The
+station (`test/station`) does all three and is the example to copy.
+
+---
+
+## 15. Design — Virtual PLC
+
+`vplc.hpp`. A server that speaks EtherNet/IP as a Logix processor does, on TCP 44818. An app connects to
+it exactly as to a real one, with nothing in the app that knows the difference.
+
+### 15.1 Simulators are programs
+
+The library gives the PLC and its tags. What the PLC *does* is different for every app: one watches a
+heartbeat, another answers a clear. So each app ships its own simulator, a small program for that one
+purpose, with the PLC's side written as plain code between ticks, the way a processor scans its ladder:
+
+```c
+while (running)
+{
+    vplc_tick(plc);             // takes clients and answers them; never waits
+    ... vplc_get, vplc_set ...  // the PLC's program
+    net_sleep(1);
+}
+```
+
+One program may hold several PLCs, each on a loopback address of its own. They share nothing.
+
+| Simulator | For | Addresses |
+| --- | --- | --- |
+| `test/library/src/sim` (`library-sim`) | The library tests, and Suii's stress mode | 127.0.0.21 to .24 |
+| `test/station/src/plc` (`station-plc`) | The station | 127.0.0.25 |
+| `test/plcspeed/src/sim` (`plcspeed-sim`) | The speed test | 127.0.0.31 to .34 |
+
+There are no simulators in Python.
+
+### 15.2 What it answers
+
+Sessions, ListIdentity, Forward Open large and small, Forward Close, Read and Write Tag, the Multiple
+Service Packet, and the symbol list for browsing. It holds abandoned connections until they time out
+and runs out of them, as a processor does. For tests it can go silent, go quiet after so many requests,
+refuse a large connection, and drop its clients.
+
+### 15.3 What it does not do
+
+- It is not proof. It agrees with our reading of `[proto]`, and a real processor may not.
+- It is not as slow as a processor. Its speed says nothing.
+- No arrays of two or three dimensions, no I/O connections (being in the I/O tree), no other slot than 0.
+
+The simulated protocol `PROTO_SIM` (§5.5) is something else: made-up values inside the app, with no
+network at all. Suii keeps it for trying the app out.
+
+---
+
+## 16. Design — Bulk reading
+
+`bulk.hpp`, for programs that poll a great many tags all day: the data logger
+(`datalogger-design.md`). It gives the values; what they mean is the caller's. Never writes, never
+waits, no threads. One connection to a PLC, and one message on it at a time.
+
+The bytes come from Rockwell's own manual, 1756-PM020D *Logix5000 Data Access*, cited in the source by
+page. They were written from that and not from the virtual PLC, so that one misreading does not sit on
+both sides.
+
+### 16.1 Use
+
+`bulk_add` a tag, an array, an element, a member or a whole UDT, each with a period. Call `bulk_tick`,
+look at `bulk_events`, then `bulk_wait`, which sleeps until an answer is in or something is due.
+
+What was asked for is a **request**; each value in it is a **leaf** (`Pump1.Motor.Speed`). `LAYOUT` says
+the leaves were made anew and old indexes are void. `UPDATED` says all of one request was read, or went
+bad. A request that can't be read at all has an error and no leaves. A request with something left out
+has a note.
+
+Adding a tag while it runs makes it look everything up again.
+
+### 16.2 The lookup
+
+At every connect, after every change in the PLC, and never stored:
+
+1. The PLC's **change markers**: class `0xAC`, attributes 1, 2, 3, 4 and 10 [PM 54].
+2. The list of tags, from which only the wanted ones are kept, with number, type and array size. It
+   stops early when all are found.
+3. The definitions of their UDTs, and of the UDTs inside those.
+4. The markers again. Different: start over.
+
+Only the programs somebody asked about are listed. Their tags are read by name: the manual gives numbers
+for controller tags only.
+
+### 16.3 Never another tag's value
+
+- The markers are the first thing asked for in every message of reads. If they differ, or say a download
+  is running (`0x05`), the whole message is thrown away.
+- A structure larger than a message comes in pieces, and is held back until a later message says that
+  nothing changed.
+- Type and length of every answer are checked, and a UDT's handle, which is a checksum of its
+  definition.
+- Under CPU Lock the markers answer `0x10`, and nothing can change [PM 56].
+- Firmware before v21, or a PLC that refuses the markers: everything is read by name. Nothing then
+  tells of a new tag or program, so it looks everything up again every 30 s while a tag has an error,
+  else every 5 minutes, and never spends more than a twentieth of its time on that.
+- "Path unknown" from the markers means a download, however long it takes. After 30 s it is checked
+  whether the tags can be listed all the same; only then are they read by name, and the markers asked
+  for again every 30 s.
+- An answer more than 2 s old is thrown away, and everything is looked up again.
+- **Nothing read for 5 s, for whatever reason: every value goes bad**, and is read again at the first
+  chance.
+
+### 16.4 What is read whole
+
+A UDT of the user's own is read in one piece and taken apart with its definition. Rockwell says not to do
+that with timers and other predefined types, Add-On Instructions and module tags, nor with a UDT that has
+one of them inside [PM 33, 39]. Those are read member by member. So is a UDT the PLC refuses to give whole,
+because one of its members allows no access.
+
+STRING is predefined as well, but every client reads it whole, and so does this.
+
+Elements of one array that are asked for one after another become one read. An array of BOOL is 32 to an
+element, and each BOOL is a leaf.
+
+A request gives 50,000 values at most, and takes 10,000 reads at most, which matters for the kinds
+that are read member by member.
+
+Leaves are spelled as the PLC spells them, whatever case was asked for. `\Main.Count` becomes
+`Program:Main.Count`.
+
+`bulk_list` gives a person every tag to choose from. It connects by itself and waits for all of it, so
+it is not for use in a loop.
+
+### 16.5 Not certain until a real PLC has been asked
+
+- **The mode.** Bits 4 to 7 of the Identity status: 6 running, 7 program mode, 5 or bits 10 and 11
+  faulted. 6 and 7 are CIP's "I/O connection in run mode" and "all in idle mode"; that a Logix processor
+  uses them for its own mode is how others' software reads it, not in a Rockwell manual. Anything else is
+  UNKNOWN. `test/plcspeed` prints the word.
+- **What a PLC answers** for a UDT with a member it will not show. Any refusal is taken for that.
+- **Array sizes** are asked for together with the names (attribute 8 in service `0x55`). If a PLC refuses,
+  it goes on without, and then a whole array can't be asked for.
+
+### 16.6 Measured
+
+On loopback, against the virtual PLC, release build. Only the computer's side of the work: a real PLC
+takes milliseconds to answer each message.
+
+| Tags | Messages | Lookup | Longest tick, lookup | Longest tick, reading | Memory |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | 4 | 1 ms | 0.9 ms | 0.2 ms | 0.7 MB |
+| 10,000 | 31 | 14 ms | 2 ms | 0.2 ms | 5 MB |
+| 30,000 | 93 | 46 ms | 7 ms | 0.2 ms | 16 MB |
+
+`test/bulk` runs program downloads and online edits at every moment of the reading and compares every
+value with the tag it is meant to be.

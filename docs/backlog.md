@@ -1,0 +1,77 @@
+# Backlog
+
+What the owner asked for, in the order it came in, and who is on it. Ideas land here first. Once one
+is settled it moves to its design doc and `tasks.md`, and its entry here goes.
+
+Status: **idea** (talk first), **ready** (clear enough to build), **building**, **review** (built, the
+owner has not seen it), **done**.
+
+| # | What | Status |
+| --- | --- | --- |
+| 1 | Library usable without the database, and writes that do not wait | review |
+| 2 | Station test app | review |
+| 3 | Speed test for the real PLC (Monday 2027-01-04) | review |
+| 4 | Bulk reading for the data logger: tens of thousands of tags, UDTs (`library/src/bulk.hpp`) | review |
+| 6 | Virtual PLC in C++, and a simulator for each app | review |
+| 5a | Data logger, with its own simulator of six PLCs (`datalogger-design.md`) | review |
+| 5 | SCADA: counters, colours, editor, runtime | idea, the owner will explain |
+
+## 1. The library under an app
+
+- The library gives the protocol, with as little in between as possible. What a value means belongs to
+  whoever uses it.
+- **App style:** a few tags, "this changed" events, writes that report back. No thread per request and
+  no waiting: the screen must not freeze on the network.
+- **Bulk style** (item 4): constant polling of a great many tags, for services.
+- An app that records nothing must not carry SQLite.
+
+## 2. Station test app
+
+A single-purpose operator station, to prove the app style. Real ones are like a baggage station at an
+airport: hard-coded for one flow.
+
+- Top right: an **Enable / Disable** button. Enabled means an operator is there. Written to the PLC.
+- **Heartbeat** from the moment the app runs, enabled or not. The app only writes: true, false, true,
+  every 3 to 5 seconds. The PLC decides the app is gone when it has not changed for a while. No
+  handshake, so no timer trouble in the PLC.
+- The PLC gives a **DINT**. Zero means there is nothing.
+  - Disabled: the number shows, and nothing can be done about it.
+  - Enabled with no number: "waiting on data".
+  - Enabled with a number: it shows, with a **Clear** button.
+- **Clear** writes `.Clear` true. The PLC sets `.Clear` back to false and the number back to 0, and the
+  screen follows.
+- One UDT for all of it.
+
+## 3. Speed test
+
+Reads more and more tags from a real processor and reports the rate, one tag at a time and as whole
+arrays. Never writes. Its numbers decide how item 4 is designed.
+
+## 6. Virtual PLC
+
+- **No simulator in Python.** Not one.
+- The library holds a virtual PLC: a server that speaks the real Allen-Bradley protocol, so an app
+  connects to it as to a processor.
+- **No generic simulator and no settings file.** The library supports simulating; each simulator is a
+  small C++ program written for one purpose, with the PLC's side of it in code: watch a heartbeat, set
+  a bool back.
+- One for each tool that talks to something, one for the station, and several for the SCADA, one per
+  thing being tested. One program can run several PLCs: a data logger against six.
+- The Python fakes are all gone.
+
+Order of work:
+
+1. The virtual PLC module in the library, tested with six in one program. *done*
+2. Simulators for the speed test and the station. *done*
+3. The library tests move onto it; `fake_logix.py` goes. *done*
+4. `enip-scan` simulator: devices with port counters, ring state, connection counters and POINT I/O, and
+   the adapter web pages. Its Python fakes go. *done*
+5. `enet-tool` keeps its own C++ fake device: the library's serves tags, and this tool needs address
+   setup. Its gaps are filled. *done*
+6. `abb-plc`: `ac500-sim.exe`, with PROFINET and ARP frames over loopback in place of a network card.
+   *done*
+7. SCADA simulators, as its parts get designed.
+
+## 5a. Data logger
+
+Moved to `datalogger-design.md`, with the choices that were ours and the other routes.

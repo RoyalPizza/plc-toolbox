@@ -19,12 +19,16 @@ All milestones are built (v1 M0–M4, v2 G0–G6, the trace file and T1). What's
 
 ## From the code review (2026-12-24)
 
-Found by reading, not reproduced. Nothing here is fixed yet.
+Found by reading, not reproduced. The open ones were read again on 2027-01-01 and are real.
 
 High:
 
-- [ ] Automatic "disable DHCP" goes to the assigned IP without checking the device's MAC, so a
-      duplicate IP would change the wrong device (`commission.cpp`, `cip.cpp`).
+- [x] Automatic "disable DHCP" goes to the assigned IP without checking the device's MAC, so a
+      duplicate IP would change the wrong device (`commission.cpp`, `cip.cpp`). Checks the MAC first now;
+      a device that won't give its MAC is still changed.
+- [ ] Before a release: compare the MAC of `tcpip --ip` with the BOOTP MAC on a real 1734-AENTR, 1756-EN2TR and
+      843ES. If a two-port device reports a port's MAC, the new check wrongly refuses the automatic disable
+      (it fails safe: nothing is written).
 - [ ] CIP connections are not bound to the chosen network adapter (`net.cpp`, `cip.cpp`).
 - [ ] Disable goes ahead when the device's IP settings can't be read (`cip.cpp`, step 1).
 - [ ] Dragging the window stalls the network code, then ARP requests go out in a burst
@@ -32,15 +36,16 @@ High:
 
 Medium:
 
-- [ ] One failed send stops the BOOTP server (`bootp.cpp`).
-- [ ] Impossible subnet masks and IPs are accepted (`cli.cpp`, `gui_bootp.cpp`).
-- [ ] `enetprobe` overruns a buffer on a PC with very many adapters (`enetprobe.cpp`).
+- [x] One failed send stops the BOOTP server (`bootp.cpp`).
+- [x] Impossible subnet masks and IPs are accepted (`cli.cpp`, `gui_bootp.cpp`).
+- [x] `enetprobe` overruns a buffer on a PC with very many adapters (`enetprobe.cpp`).
 - [ ] ARP probe mode can look like an address conflict to other devices (`arp.cpp`).
 
 Low:
 
-- [ ] Full tables drop entries silently; long adapter names can lose their terminator
-      (`net.cpp`); a failed `net_init()` is ignored (`gui.cpp`).
+- [ ] Full tables drop entries silently.
+- [x] Long adapter names can lose their terminator (`net.cpp`); a failed `net_init()` is ignored
+      (`gui.cpp`).
 - [ ] dev-standards: C++17, no `/WX`, `g_` globals, static locals, long functions, redraws while
       idle.
 

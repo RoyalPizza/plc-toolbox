@@ -383,16 +383,21 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
     `tools/enip-scan/TASKS.md`.
   - [x] **13a-3. One-off tools under `tools/`.** `enip-scan`, `abb-plc` and `enet-tool` moved there,
     listed in `tools/README.md`.
-  - [ ] **13b. Design the library split.** Which files go in the communications part and
-    which in the project part, and what the two are called. `overview.md` §13 records it.
-    No code. **STOP for human review.**
-  - [ ] **13c. Split the library.** Do 13b. CLI and GUI still build and behave the same.
-  - [ ] **13d. Tag tool.** A new small app: connect, browse, read, write. Links only the
-    communications part.
+  - [x] **13b, 13c. Split the library.** Done by separating the headers; it stays one library
+    (`library-design.md` §5.1). An app that records nothing links no SQLite.
+  - [x] **13c-2. Live tags.** `live.hpp` (§14), for apps with a screen, and `test/station` on it.
+    Not tried on a real processor yet.
+  - [x] **13c-3. Virtual PLC.** `vplc.hpp` (§15), tested by `test/vplc`. The library tests, the station
+    and `test/plcspeed` each have a simulator on it; `fake_logix.py` is gone.
+  - [x] **13c-5. Bulk reading.** `bulk.hpp` (§16): by symbol ID, UDTs taken apart, program changes
+    noticed. Tested by `test/bulk`.
+  - [x] **13c-6. Data logger.** `scada/data-logger`, `datalogger-design.md`.
+  - [ ] **13c-4. All of it on a real processor.** The steps are in `handoff.md`.
+  - [ ] **13d. Tag tool.** A new small app: connect, browse, read, write. On live tags
+    (§14).
   - [ ] **13e. One copy of EtherNet/IP.** `enet-tool` uses the library's CIP code instead
     of its own. **STOP for human review** before deleting either copy.
-  - [ ] **13f. SCADA on the library.** `scada/` gets its tag values through the shared
-    communications part.
+  - [ ] **13f. SCADA on the library.** `scada/` gets its tag values through the library.
 
 ---
 

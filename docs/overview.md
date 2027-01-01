@@ -2,7 +2,7 @@
 
 What this repo is, the rules, the requirements, the layout, and the plan.
 
-Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
+Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12, §14, §15, §16 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
 
 ---
 
@@ -229,11 +229,10 @@ Four apps on one communications library:
 | SCADA      | The full HMI in `scada/`.                                     |
 | Enet tool  | Find and commission EtherNet/IP devices.                      |
 
-Today's `library/` is more than communications: it also holds the engine and the SQLite
-project file. The tag tool needs neither. So the library splits in two — a communications
-part every app links (protocols and sockets), and a project part only trend and SCADA link
-(engine, storage, SQLite). Today's `gui/` becomes the trend app. `scada/` and `tools/enet-tool/`
-move onto the shared communications code instead of their own.
+All of them use one `library/`. Its recording half (engine, storage, SQLite) is only linked into the
+apps that record; the rest get the protocols, the sockets and live tags (§5.1, §14). Today's `gui/` is
+the trend app. `scada/` and `tools/enet-tool/` move onto the library's communications code instead of
+their own.
 
 ### 13.3 Known mismatches
 
@@ -251,9 +250,10 @@ Everything ever needed to talk to a PLC. Allen-Bradley first:
 
 | Way of talking | For | Today |
 | -------------- | --- | ----- |
-| Reading and writing tags (CIP explicit messaging) | Suii, the tag tool, SCADA | `library/src/abcip.cpp` |
+| Reading and writing tags (CIP explicit messaging) | Suii, apps with a screen | `abcip.cpp`, `live.cpp` |
+| Bulk reading by symbol ID, UDTs included | The data logger, SCADA | `bulk.cpp` |
+| Playing a PLC, for simulators | Testing everything | `vplc.cpp` |
 | Diagnostics: identity, port and connection counters | tools | Only inside `tools/enip-scan` and `tools/enet-tool` |
-| Fast polling for SCADA, perhaps raw TCP | SCADA | Not designed. Needs a real PLC to try against |
 | Being a device in the PLC's I/O tree, with our own EDS file (implicit messaging, UDP 2222) | Not decided | Not designed |
 
 The last one is a different kind of thing: the PLC opens the connection to us and expects data on a

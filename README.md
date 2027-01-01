@@ -81,9 +81,16 @@ plc browse line.plcproj Press
 
 ## Tests
 
-`test\library\build.bat` builds and runs the library tests, including the Allen-Bradley driver
-against fake processors on loopback addresses. `test\abprobe` is a read-only check of a real
-processor.
+Each folder in `test` has a `build.bat`; build `library` first, in the same configuration.
+
+| | |
+| --- | --- |
+| `test\library` | The library's tests, the Allen-Bradley driver included, against virtual PLCs on loopback addresses. Needs Python 3. |
+| `test\vplc` | Tests of the virtual PLC itself. |
+| `test\bulk` | Tests and measurements of the bulk reader, for programs that poll tens of thousands of tags. |
+| [`test\station`](test/station/README.md) | A small operator station that shows how an app uses the library, with a simulated PLC. |
+| [`test\plcspeed`](test/plcspeed/README.md) | How fast a real processor hands over tags. Only reads. |
+| `test\abprobe` | A read-only check of a real processor. |
 
 ## Docs
 

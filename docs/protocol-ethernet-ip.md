@@ -732,9 +732,10 @@ address. There is no path segment for "bit 3 of this DINT". Two options exist:
   mask atomically inside the processor. This is the only correct way to set one bit
   without racing the program logic.
 
-A `BOOL` array is different: it is stored as an array of 32-bit words, and the element
-index in a member segment addresses the bit, not the word. `Flags[37]` reads bit 5 of word
-1 and comes back as one byte, `0x00` or `0xFF`.
+A `BOOL` array is different: it is stored as an array of 32-bit words ("implemented as a DWORD
+array", 1756-PM020D). **Unsettled: what the index in a member segment picks.** PM020 reads as if it is
+the word, so `Flags[37]` is bit 5 of element 1, masked by the client. An earlier version of this text
+said it is the bit. Check it on a real processor before relying on either.
 
 ### 5.6 Symbol instance addressing
 
@@ -787,14 +788,34 @@ the Identity Object (§13.1, attribute 4) is the check — major revision ≥ 21
 that wants to work against older processors needs the symbolic path as a fallback anyway.
 
 **Stability, and how it breaks.** Instance IDs are assigned by the controller and are
-stable for as long as the program in it is. A program download reassigns them. Nothing
-notifies a client that this happened, and there is no documented "tag database has changed"
-attribute to poll. What a client sees instead is that a previously good instance-addressed
+stable for as long as the program in it is. A program download can reassign them, and so can
+creating or deleting tags. Nothing notifies a client that this happened; it has to ask, as below.
+What a client that does not ask sees is that a previously good instance-addressed
 read starts returning general status `0x04` or `0x05` — path segment error, or path
 destination unknown — for a tag that certainly still exists, or, worse, quietly returns the
 *wrong tag's* value if the ID was reused by something else during the download.
 
 That last possibility is the reason instance IDs must never be persisted across a session.
+**Asking whether anything changed.** Rockwell documents it in 1756-PM020, chapter 2, step 5 (read in
+revision D, June 2016). `Get_Attribute_List` (`0x03`) of attributes 1, 2, 3, 4 and 10 on class
+`0xAC`, instance 1:
+
+```
+03 03 20 AC 25 00 01 00  05 00  01 00 02 00 03 00 04 00 0A 00
+```
+
+Attributes 1 and 2 are 2 bytes each, 3, 4 and 10 are 4 bytes. What they mean does not matter: if any
+differs from the last time, list the tags and templates again.
+
+- The check can ride in the same Multiple Service Packet as the reads. If it changed, or answers
+  `0x05` (a download is in progress), throw that packet's values away.
+- Never put it in one packet with a write: the write would happen before the answer is seen. Check
+  first, then write.
+- A controller locked with CPU Lock answers `0x10`. Its tags cannot change while it is locked.
+- Refresh after every reconnect as well.
+
+Not tried on a real processor yet.
+
 The safe pattern is: browse on connect, hold the IDs in memory for the life of the
 connection, discard them on any disconnect or reconnect, and treat `0x04`/`0x05` from an
 instance-addressed read as "re-browse", not as "no such tag". A client that wants to be
@@ -1008,6 +1029,10 @@ word, and the structure as a whole padded out to the alignment of its largest me
 packing between firmware revisions, and a UDT that contains another UDT inherits the inner
 one's alignment.
 
+**Which structures may be read whole.** 1756-PM020D says only plain user-defined ones. Timers, Add-On
+Instruction and module types are to be read member by member. Which error a processor gives for the
+others is not known here yet.
+
 ### 8.3 The Logix STRING
 
 `STRING` is a predefined structure, not an atomic type:
@@ -1210,9 +1235,8 @@ that this is `0x4C` on the *Template class*, not Read Tag.
 | 0 | 4 | UDINT | Byte offset into the template definition |
 | 4 | 2 | UINT | Number of bytes to read |
 
-The total to read is `(attribute 4 × 4) − 23`. That constant is not derived from anything
-documented; it is what Rockwell's own tools use and what every working implementation
-uses. Reading more returns an error, reading less truncates the names.
+The total to read is `(attribute 4 × 4) − 23`. The constant is given in
+1756-PM020D, chapter 2. Reading more returns an error, reading less truncates the names.
 
 Status `0x06` means partial; continue with the offset advanced.
 
@@ -1245,7 +1269,7 @@ fully means walking it.
 | Alias resolution | An alias tag appears in the list, but which tag it points at is project-file information. |
 | Ladder, routines, program structure | Only the tag database is exposed this way. |
 | I/O module tag semantics | Module-defined tags appear as ordinary structures; what the bits mean comes from the module's documentation. |
-| A change notification | Nothing tells a client the tag database was re-downloaded. See §5.6. |
+| A change notification | Nothing tells a client the tag database changed. It has to ask: class `0xAC`, §5.6. |
 
 Two more practical limits worth knowing before designing around a browse:
 
@@ -1430,7 +1454,7 @@ longer than `RPI × multiplier`.
 
 | Code | Meaning |
 | ---- | ------- |
-| `0x2104` | Offset is beyond the end of the requested tag |
+| `0x2104` | Offset is beyond the end of the requested tag (PM020D lists it for fragmented writes; for reads it gives `0x2105` for this too) |
 | `0x2105` | The number of elements extends beyond the end of the requested tag |
 | `0x2106` | Insufficient packet space for the response |
 | `0x2107` | The data type in the request does not match the tag's data type |

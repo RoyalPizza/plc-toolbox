@@ -23,11 +23,15 @@ other build system or package manager.
 
 **No libplctag.** Protocols are implemented directly in this repo.
 
+**No simulators in Python.** Each app gets its own small C++ simulator on the library's virtual PLC
+(`library/src/vplc.hpp`, `docs/library-design.md` §15).
+
 **Public repo: no site information.** No plant, customer, tag, rack or device names, no real IPs
 or MACs, no logs, projects or screenshots from a site. The owner's photos and projects show real
 ones: never copy them into code, tests, docs, screenshots or release notes. Make names up.
 
-**Do not commit or push unless asked.**
+**Commit, push and release when the work is ready**, without asking (owner, 2027-01-01). Ready means it
+builds and its tests pass. What is not proven on real hardware says so in the release notes.
 
 ---
 
@@ -47,7 +51,7 @@ ones: never copy them into code, tests, docs, screenshots or release notes. Make
   status returns where 0 is success and -1 is failure, plain enums, fixed `char[]` names, and
   `.pdb` in `obj/`. `tools/enip-scan/` and `tools/abb-plc/` follow it too.
   `scada/` and `tools/enet-tool/` predate it.
-- `test/library/build.bat` builds and runs the library tests, with a fake Logix processor.
+- `test/library/build.bat` builds and runs the library tests, against virtual PLCs.
   Run it after any change to `library/`.
 
 ---
@@ -99,7 +103,9 @@ gui/                     Dear ImGui executable.
   third-party/implot/    ImPlot submodule, charts only. Compiled like ImGui.
   third-party/fontawesome/  Icon font, a resource in the exe (src/icons.hpp names the icons).
   assets/                App icon.
-scada/                   SCADA HMI. Own build scripts (build_config.bat, not setup_msvc).
+scada/                   The SCADA. Own build scripts (build_config.bat, not setup_msvc).
+  data-logger/           Data logger, on the library (setup_msvc). docs/datalogger-design.md.
+  hmi-*/                 2D HMI: editor, runtimes, CLI. Stubs so far.
 tools/                   One-off tools, a folder each, with own build script and CLAUDE.md.
   README.md              The list of them. A new tool gets a line here and in build.bat.
   enet-tool/             EtherNet/IP commissioning tool.
@@ -107,8 +113,12 @@ tools/                   One-off tools, a folder each, with own build script and
   abb-plc/               ABB AC500 SD card reader and PLC finder.
 test/                    Test tools, one folder each, each with its own build.bat.
   abprobe/               Read-only probe of a real AB processor (task 10d).
-  library/               Library tests and a fake Logix processor to run them against.
+  library/               Library tests, and library-sim, the virtual PLCs they run against.
+  vplc/                  Tests of the library's virtual PLC.
+  bulk/                  Tests and measurements of the bulk reader.
+  plcspeed/              Read-only speed test for a real AB processor, with its simulator.
   enetprobe/             Read-only probe of EtherNet/IP discovery, on enet-tool's library.
+  station/               Operator station: a test app on live tags, with its simulated PLC.
 ```
 
 This is the one repo for all the owner's controls software (`docs/overview.md` §13). Work inside a
