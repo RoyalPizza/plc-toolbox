@@ -22,8 +22,8 @@ Not made by ABB.
 
 ## Status
 
-The card reader is tested on made-up cards only. The PROFINET and ARP code is tested on made-up
-frames, not yet on a real PLC.
+The card reader is tested on made-up cards only. The network scan is tested
+against a simulator, not yet on a real PLC.
 
 ## Download
 
@@ -54,6 +54,10 @@ A card in a reader opens by itself. The log is in `%LOCALAPPDATA%\ac500-card`.
 ## Tests
 
 `bin\ac500-card-tests.exe`, run from this folder.
+
+`bin\ac500-sim.exe` is a pretend network with PLCs on it, on this PC only. While it runs,
+`bin\ac500-card-tests.exe --simulator` checks the whole scan, and `bin\ac500-card.exe --simulator`
+shows it.
 
 ## Docs
 

@@ -7,6 +7,7 @@
 //   --find-versions       search the card for versions straight away
 //   --search <text>       what to look for in the guide
 //   --scan                start a network scan straight away
+//   --simulator           scan bin\ac500-sim.exe on this PC instead of a real network
 //   --screenshot <out.bmp> [--delay <ms>]
 //                         save the window after the delay and quit (for checking the UI)
 #include "card.hpp"
@@ -509,6 +510,10 @@ static bool read_command_line(std::string& folder)
         {
             guide_view_search(gui.guide, next);
             i++;
+        }
+        else if (argument == "--simulator")
+        {
+            gui.network.simulator = true;
         }
         else if (argument == "--scan")
         {

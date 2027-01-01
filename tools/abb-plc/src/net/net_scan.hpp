@@ -60,6 +60,9 @@ struct NetScan
 // Every connected Ethernet and Wi-Fi adapter, real ones before virtual, wired before Wi-Fi.
 void net_scan_list_adapters(std::vector<NetAdapter>& out);
 
+// The simulator's adapter (ac500-sim.exe), on this PC's loopback addresses.
+NetAdapter net_scan_simulator_adapter();
+
 // Starts a scan in the background, or returns false if one is running or it can't start.
 bool net_scan_start(NetScan& scan, const NetAdapter& adapter, HWND hwnd, UINT message);
 

@@ -2,6 +2,7 @@
 
 #include "log.hpp"
 
+#include <winsock2.h>
 #include <windows.h>
 
 #include <algorithm>
@@ -37,6 +38,7 @@ typedef void (*PcapClose)(void* pcap);
 struct RawEthernet
 {
     void* pcap = nullptr;
+    SOCKET simulator = INVALID_SOCKET; // in place of pcap
 };
 
 // Npcap's functions, once loaded. The DLL stays loaded until the program ends.
@@ -62,7 +64,15 @@ constexpr const wchar_t* PCAP_DLL = L"\\Npcap\\wpcap.dll";
 
 static Pcap pcap;
 
-bool raw_ethernet_available()
+static bool load_pcap();
+static RawEthernet* open_simulator(std::string& error);
+
+bool raw_ethernet_available(const std::string& adapter_guid)
+{
+    return adapter_guid == RAW_SIMULATOR_GUID || load_pcap();
+}
+
+static bool load_pcap()
 {
     if (pcap.dll != nullptr)
     {
@@ -107,7 +117,11 @@ bool raw_ethernet_available()
 RawEthernet* raw_ethernet_create(const std::string& adapter_guid, const char* filter,
                                  std::string& error)
 {
-    if (!raw_ethernet_available())
+    if (adapter_guid == RAW_SIMULATOR_GUID)
+    {
+        return open_simulator(error);
+    }
+    if (!load_pcap())
     {
         error = "Npcap is not installed";
         return nullptr;
@@ -145,15 +159,28 @@ RawEthernet* raw_ethernet_create(const std::string& adapter_guid, const char* fi
 
 void raw_ethernet_destroy(RawEthernet* raw)
 {
-    if (raw != nullptr)
+    if (raw == nullptr)
+    {
+        return;
+    }
+    if (raw->simulator != INVALID_SOCKET)
+    {
+        closesocket(raw->simulator);
+    }
+    else
     {
         pcap.close(raw->pcap);
-        delete raw;
     }
+    delete raw;
 }
 
 int raw_ethernet_receive(RawEthernet* raw, uint8_t* buffer, int capacity)
 {
+    if (raw->simulator != INVALID_SOCKET)
+    {
+        int got = recv(raw->simulator, (char*)buffer, capacity, 0);
+        return got > 0 ? got : 0; // nothing waiting, or no simulator running
+    }
     PcapHeader* header = nullptr;
     const uint8_t* data = nullptr;
     int result = pcap.next_ex(raw->pcap, &header, &data);
@@ -168,5 +195,31 @@ int raw_ethernet_receive(RawEthernet* raw, uint8_t* buffer, int capacity)
 
 bool raw_ethernet_send(RawEthernet* raw, const uint8_t* frame, int len)
 {
+    if (raw->simulator != INVALID_SOCKET)
+    {
+        // Fails once after each frame that no simulator took; that is an empty network.
+        send(raw->simulator, (const char*)frame, len, 0);
+        return true;
+    }
     return pcap.send_packet(raw->pcap, frame, len) == 0;
+}
+
+static RawEthernet* open_simulator(std::string& error)
+{
+    SOCKET wire = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(RAW_SIMULATOR_PORT);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    u_long nonblocking = 1;
+    if (wire == INVALID_SOCKET || ioctlsocket(wire, FIONBIO, &nonblocking) != 0 ||
+        connect(wire, (const sockaddr*)&address, sizeof(address)) != 0)
+    {
+        error = "can't open the simulator's socket";
+        closesocket(wire);
+        return nullptr;
+    }
+    RawEthernet* raw = new RawEthernet;
+    raw->simulator = wire;
+    return raw;
 }

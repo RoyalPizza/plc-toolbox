@@ -37,6 +37,7 @@ constexpr uint16_t ARP_REQUEST = 1;
 static const uint8_t* payload_of(const uint8_t* frame, int len, uint16_t type, int& payload_len);
 static void read_dcp_block(uint8_t option, uint8_t suboption, const uint8_t* data, int len,
                            DcpDevice& out);
+static std::string text_of(const uint8_t* data, int len);
 static void put_header(uint8_t* frame, const MacAddress& target, const MacAddress& source,
                        uint16_t type);
 static void put16(uint8_t* at, uint16_t value);
@@ -208,11 +209,11 @@ static void read_dcp_block(uint8_t option, uint8_t suboption, const uint8_t* dat
     switch (suboption)
     {
         case SUBOPTION_TYPE:
-            out.type.assign((const char*)value, (size_t)value_len);
+            out.type = text_of(value, value_len);
             break;
 
         case SUBOPTION_NAME:
-            out.station_name.assign((const char*)value, (size_t)value_len);
+            out.station_name = text_of(value, value_len);
             break;
 
         case SUBOPTION_DEVICE_ID:
@@ -231,6 +232,13 @@ static void read_dcp_block(uint8_t option, uint8_t suboption, const uint8_t* dat
         default:
             break;
     }
+}
+
+// Some devices fill the rest of a name with zeros, which would hide everything shown after it.
+static std::string text_of(const uint8_t* data, int len)
+{
+    std::string text((const char*)data, (size_t)len);
+    return text.substr(0, text.find('\0'));
 }
 
 static void put_header(uint8_t* frame, const MacAddress& target, const MacAddress& source,

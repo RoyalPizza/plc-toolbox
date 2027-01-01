@@ -110,6 +110,17 @@ void net_scan_list_adapters(std::vector<NetAdapter>& out)
     std::stable_sort(out.begin(), out.end(), real_first);
 }
 
+NetAdapter net_scan_simulator_adapter()
+{
+    NetAdapter adapter;
+    adapter.name = "Simulator";
+    adapter.guid = RAW_SIMULATOR_GUID;
+    adapter.mac = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
+    adapter.ip = 0x7F000001;
+    adapter.mask = SMALL_SUBNET;
+    return adapter;
+}
+
 bool net_scan_start(NetScan& scan, const NetAdapter& adapter, HWND hwnd, UINT message)
 {
     AcquireSRWLockExclusive(&scan.lock);
@@ -236,11 +247,12 @@ std::string net_scan_switch_setting(const std::string& station_name)
 static DWORD WINAPI scan_thread(LPVOID parameter)
 {
     NetScan& scan = *(NetScan*)parameter;
-    log_info("scan started on %s, Npcap %s", scan.adapter.name.c_str(),
-             raw_ethernet_available() ? "found" : "not found");
+    bool can_send = raw_ethernet_available(scan.adapter.guid);
+    log_info("scan started on %s, whole frames %s", scan.adapter.name.c_str(),
+             can_send ? "possible" : "not possible: no Npcap");
 
     RawEthernet* raw = nullptr;
-    if (raw_ethernet_available())
+    if (can_send)
     {
         std::string error;
         raw = raw_ethernet_create(scan.adapter.guid, CAPTURE_FILTER, error);

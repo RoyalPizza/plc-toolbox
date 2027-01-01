@@ -23,7 +23,7 @@ void network_view_init(NetworkView& view, HWND hwnd, UINT message)
 {
     view.hwnd = hwnd;
     view.message = message;
-    view.has_npcap = raw_ethernet_available();
+    view.has_npcap = raw_ethernet_available(view.simulator ? RAW_SIMULATOR_GUID : "");
     refresh_adapters(view);
 }
 
@@ -136,7 +136,9 @@ static std::string profinet_text(const NetDevice& device)
         return "";
     }
     const DcpDevice& profinet = device.profinet;
-    std::string text = profinet.type;
+    std::string text = profinet.ip_conflict ? "IP CONFLICT" : ""; // first: the column may cut it
+    text += text.empty() || profinet.type.empty() ? "" : ", ";
+    text += profinet.type;
     std::string role = frame_dcp_role_text(profinet.role);
     text += text.empty() || role.empty() ? role : ", " + role;
     if (profinet.has_device_id)
@@ -148,14 +150,20 @@ static std::string profinet_text(const NetDevice& device)
     }
     std::string switches = net_scan_switch_setting(profinet.station_name);
     text += switches.empty() ? "" : ", switches " + switches;
-    text += profinet.ip_conflict ? ", IP CONFLICT" : "";
     return text;
 }
 
 static void refresh_adapters(NetworkView& view)
 {
     std::string guid = view.adapters.empty() ? "" : view.adapters[(size_t)view.selected].guid;
-    net_scan_list_adapters(view.adapters);
+    if (view.simulator)
+    {
+        view.adapters.assign(1, net_scan_simulator_adapter());
+    }
+    else
+    {
+        net_scan_list_adapters(view.adapters);
+    }
     view.selected = 0;
     for (size_t i = 0; i < view.adapters.size(); i++)
     {
@@ -227,5 +235,10 @@ static void draw_devices(const NetworkView& view)
 static void cell(const std::string& text)
 {
     ImGui::TableNextColumn();
+    float room = ImGui::GetContentRegionAvail().x;
     ImGui::TextUnformatted(text.c_str());
+    if (ImGui::CalcTextSize(text.c_str()).x > room)
+    {
+        ImGui::SetItemTooltip("%s", text.c_str());
+    }
 }

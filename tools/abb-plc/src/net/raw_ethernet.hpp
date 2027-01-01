@@ -8,8 +8,14 @@
 
 struct RawEthernet; // one open network adapter
 
-// Loads Npcap. Returns false if it isn't installed. Safe to call again.
-bool raw_ethernet_available();
+// The adapter GUID of the simulator's pretend cable: frames go to ac500-sim.exe, as UDP on
+// 127.0.0.1, and never to a real network. Needs no Npcap.
+constexpr const char* RAW_SIMULATOR_GUID = "simulator";
+constexpr uint16_t RAW_SIMULATOR_PORT = 34999;
+
+// Whether frames can be sent on this adapter. Loads Npcap; false if it isn't installed. Safe to
+// call again.
+bool raw_ethernet_available(const std::string& adapter_guid);
 
 // Opens an adapter by its GUID ("{...}") for frames matching a capture filter. Returns nullptr
 // and sets error if it can't. Pair with raw_ethernet_destroy.

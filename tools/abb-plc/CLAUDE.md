@@ -20,12 +20,19 @@ the PLC on the network.
 
 ## Layout and checks
 - `src/card`: reads and checks a card. `src/net/`: frames, Npcap, the scan. `src/gui/`: the app.
+- `src/sim/`: `ac500-sim.exe`, pretend PLCs for the network page. The frames go over UDP on 127.0.0.1
+  instead of Npcap (`raw_ethernet`), and the PLC's ports are on a loopback address. Everything above
+  that is the app's own scan. Never try the scan on a real adapter of the dev machine.
 - `samples/`: made-up cards for tests and screenshots.
 - `docs/guide.md`: the facts, with manual pages, for people at the panel. Built into the exe as the
   Guide page (`src/guide`), which reads only headings, paragraphs, lists and tables. Cite the page
   for any new fact.
 - `build.bat [release]`, then `bin\ac500-card-tests.exe` from this folder, after every change.
-- Look at the window: `bin\ac500-card.exe samples\bad-card --screenshot out.bmp`.
+- After a change to the network code: start `bin\ac500-sim.exe`, then
+  `bin\ac500-card-tests.exe --simulator`.
+- Look at the window: `bin\ac500-card.exe samples\bad-card --screenshot out.bmp`, and with the
+  simulator running, `bin\ac500-card.exe --simulator --page network --scan --screenshot out.bmp
+  --delay 21000`.
 - No real PLC is reachable from the dev machine. The owner runs it on site and sends the report.
 
 ## Releases

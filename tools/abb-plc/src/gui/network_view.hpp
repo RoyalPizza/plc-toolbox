@@ -14,6 +14,7 @@ struct NetworkView
     std::vector<NetAdapter> adapters;
     int selected = 0;
     bool has_npcap = false;
+    bool simulator = false; // set before network_view_init: ac500-sim.exe instead of a network
     // Copies from the scan, refreshed by network_view_update.
     std::vector<NetDevice> devices;
     std::string status;

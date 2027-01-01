@@ -1,5 +1,7 @@
 // Checks for the card reader and the network frames. Run from the repo root; prints each failure
 // and exits non-zero if there is any.
+//
+//   --simulator   scan bin\ac500-sim.exe, which must be running, and check what is found
 #include "card.hpp"
 #include "card_tree.hpp"
 #include "file.hpp"
@@ -12,6 +14,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+constexpr ULONGLONG SIMULATOR_WAIT_MS = 40000;
 
 static int failures = 0;
 
@@ -30,9 +34,16 @@ static void test_guide();
 static void test_several_cards();
 static void test_tree();
 static void test_version_search();
+static void test_simulator();
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc > 1 && strcmp(argv[1], "--simulator") == 0)
+    {
+        test_simulator();
+        log_output(failures == 0 ? "simulator: all tests passed" : "%d failed", failures);
+        return failures == 0 ? 0 : 1;
+    }
     test_versions();
     test_good_card();
     test_program_only();
@@ -181,6 +192,11 @@ static void test_dcp()
     check(frame_ip_text(device.ip) == "192.168.1.20", "DCP address");
     check(frame_dcp_role_text(device.role) == "IO device", "DCP role");
     check(net_scan_switch_setting(device.station_name) == "01", "rotary switches from the name");
+    std::vector<uint8_t> padded(response, response + whole);
+    padded[48] = 0; // the name's last character
+    check(frame_parse_dcp_response(padded.data(), whole, device) &&
+              device.station_name == "cm589-pnio-0",
+          "DCP name without the zeros after it");
     for (int len = 0; len < whole; len++)
     {
         std::vector<uint8_t> cut(response, response + len); // its own block: overreads show
@@ -215,6 +231,66 @@ static void test_guess()
     device.mac = { 0x00, 0x24, 0x59, 0x01, 0x02, 0x03 };
     check(net_scan_guess(device) == "AC500 CPU", "ABB address and programming port");
     check(net_scan_ports_text(device) == "11740 programming, 502 Modbus", "ports as text");
+}
+
+static const NetDevice* device_at(const std::vector<NetDevice>& devices, const char* ip,
+                                  const char* station_name)
+{
+    for (const NetDevice& device : devices)
+    {
+        if (frame_ip_text(device.ip) == ip && device.profinet.station_name == station_name)
+        {
+            return &device;
+        }
+    }
+    return nullptr;
+}
+
+// The whole scan, from the questions on the wire to the list on the page.
+static void test_simulator()
+{
+    WSADATA wsa;
+    check(WSAStartup(MAKEWORD(2, 2), &wsa) == 0, "Winsock starts");
+    NetScan scan;
+    check(net_scan_start(scan, net_scan_simulator_adapter(), nullptr, 0), "the scan starts");
+
+    std::vector<NetDevice> devices;
+    std::string status;
+    const NetDevice* late = nullptr;
+    ULONGLONG start = GetTickCount64();
+    while (late == nullptr && GetTickCount64() - start < SIMULATOR_WAIT_MS)
+    {
+        Sleep(200);
+        net_scan_read(scan, devices, status);
+        late = device_at(devices, "192.168.1.10", "");
+    }
+    check(late != nullptr && late->has_mac, "a PLC switched on during the scan is found");
+
+    const NetDevice* module = device_at(devices, "0.0.0.0", "cm589-pnio-01");
+    check(module != nullptr && net_scan_guess(*module) == "CM589 PROFINET module" &&
+              module->profinet.type == "CM589-PNIO",
+          "the CM589, with no address yet");
+    const NetDevice* factory = device_at(devices, "192.168.0.10", "");
+    check(factory != nullptr && net_scan_guess(*factory) == "ABB, maybe the AC500 CPU",
+          "a CPU at its factory address, on another subnet");
+    const NetDevice* cpu = device_at(devices, "127.0.0.10", "");
+    check(cpu != nullptr && net_scan_guess(*cpu) == "AC500 CPU" &&
+              net_scan_ports_text(*cpu) ==
+                  "11740 programming, 1217 gateway, 502 Modbus, 4840 OPC UA",
+          "a CPU on this subnet, with its ports");
+    const NetDevice* drive = device_at(devices, "127.0.0.30", "conveyor-drive");
+    check(drive != nullptr && drive->profinet.ip_conflict && net_scan_guess(*drive).empty(),
+          "another maker's drive, with an address conflict");
+    const NetDevice* computer = device_at(devices, "127.0.0.20", "");
+    check(computer != nullptr && net_scan_guess(*computer).empty(), "another computer");
+    check(devices.size() == 6, "and nothing else, damaged frames included");
+
+    ULONGLONG stop = GetTickCount64();
+    net_scan_shutdown(scan);
+    check(GetTickCount64() - stop < 2000, "the scan stops quickly");
+    check(!net_scan_read(scan, devices, status) && status == "Scan finished. 6 found.",
+          "the last status");
+    WSACleanup();
 }
 
 static void test_guide()
