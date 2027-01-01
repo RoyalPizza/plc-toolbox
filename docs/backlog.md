@@ -14,6 +14,7 @@ owner has not seen it), **done**.
 | 4 | Bulk reading for the data logger: tens of thousands of tags, UDTs (`library/src/bulk.hpp`) | review |
 | 6 | Virtual PLC in C++, and a simulator for each app | review |
 | 5a | Data logger, with its own simulator of six PLCs (`datalogger-design.md`) | review |
+| 7 | Alarms on the bits of packed DINTs, and loading thousands of alarms from a list | building |
 | 5 | SCADA: counters, colours, editor, runtime | idea, the owner will explain |
 
 ## 1. The library under an app
@@ -75,3 +76,13 @@ Order of work:
 ## 5a. Data logger
 
 Moved to `datalogger-design.md`, with the choices that were ours and the other routes.
+
+## 7. Packed alarms
+
+One of the owner's projects has about 70,000 alarms over three PLCs, most of them bits packed into DINTs.
+
+- The logger reads the DINT once and takes the bits apart itself.
+- An alarm is written as in Studio, `Faults[12].3`. In the file the bit has a column of its own, beside the
+  name of the DINT, so that nothing has to parse names.
+- Arrays: add `Faults` and the whole array is read in blocks; each element is a value of its own,
+  `Faults[12]`.
