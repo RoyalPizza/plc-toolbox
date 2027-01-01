@@ -449,7 +449,7 @@ static void step_broadcast(void)
 
 // ---------------------------------------------------------------------------
 //  Step: the same request to the subnet's own broadcast address, e.g.
-//  172.24.169.255. Some networks and some Windows setups treat the two
+//  192.168.1.255. Some networks and some Windows setups treat the two
 //  differently, so it is worth knowing whether either one works.
 // ---------------------------------------------------------------------------
 

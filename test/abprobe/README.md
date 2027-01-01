@@ -24,7 +24,7 @@ to send CIP:
 
 | # | Step | On the wire |
 |---|------|-------------|
-| 0 | Address | Nothing sent. `172.24.169.10/1/0` → IP, then the route: port 1 (backplane), slot 0. |
+| 0 | Address | Nothing sent. `192.168.1.10/1/0` → IP, then the route: port 1 (backplane), slot 0. |
 | 1 | ListIdentity | New TCP socket, encapsulation `0x63`, no session. The **Ethernet module** says who it is. Socket closed. |
 | 2 | Connect | TCP → `RegisterSession` (`0x65`), which returns a session handle → **Forward Open** (unconnected, routed through the backplane to slot 0). Tries Large Forward Open (`0x5B`, 4000-byte packets) first, then standard (`0x54`, 500 bytes). The reply gives the connection ID that every later request carries. |
 | 3 | Processor identity | `Get_Attributes_All` (`0x01`) on the Identity object. Now it's the **CPU** answering, which confirms the route reached the L8. |

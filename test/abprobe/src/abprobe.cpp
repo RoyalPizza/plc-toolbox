@@ -442,7 +442,7 @@ static char* trim(char* s)
 static int load_config(const char* path, Config* c)
 {
     memset(c, 0, sizeof(*c));
-    snprintf(c->address, sizeof(c->address), "172.24.169.10/1/0");
+    snprintf(c->address, sizeof(c->address), "192.168.1.10/1/0");
     c->poll_seconds = 30;
     c->poll_period_ms = 100;
     c->idle_seconds = 90;

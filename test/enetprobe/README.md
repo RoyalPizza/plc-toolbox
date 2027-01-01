@@ -21,7 +21,7 @@ why a home network shows nothing.
 | 0 | This PC | Nothing sent. Captures `ipconfig /all` and the Windows Firewall state into the log. |
 | 1 | Adapters | Nothing sent. Lists the network adapters and picks which to use (`nic` in the ini). Says whether each target is on an adapter's subnet. |
 | 2 | Broadcast | UDP ListIdentity to `255.255.255.255:44818` from each chosen adapter, using the enet-tool's own discovery code. Every EtherNet/IP device on that wire should answer, each after a random delay up to `max_delay_ms`. Repeated `broadcasts` times. |
-| 3 | Subnet broadcast | The same request to the subnet's own broadcast address, e.g. `172.24.169.255`. |
+| 3 | Subnet broadcast | The same request to the subnet's own broadcast address, e.g. `192.168.1.255`. |
 | 4 | Direct | ListIdentity to each target's IP, first over UDP, then over TCP (connect to 44818, send, read, close). No broadcast involved. |
 | 5 | TCP/IP settings | For each target: TCP connect → `RegisterSession` → CIP `Get_Attribute_Single` reads of the TCP/IP object (IP, mask, gateway, BOOTP/DHCP/static, host name) and the MAC → `UnRegisterSession`. Reads only. |
 | — | Report | A table of every device heard from, marking which of the four ways reached it, then a plain-words verdict per target. |
