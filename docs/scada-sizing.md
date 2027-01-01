@@ -67,8 +67,8 @@ written is far more than what is kept:
 | | |
 | --- | --- |
 | M | The live table, 30,000 tags, rewritten every second: about 90 GB a day, whether a tenth or all of them change |
-| M | History of 3,000 changes a second on a file of 30 million rows: 140 GB a day, most of it from sorting it by tag |
-| ? | The same with the live table saved once a minute, and the history sorted less often |
+| M | History of 3,000 changes a second on a file of 30 million rows: about 42 GB a day, as it is sorted by tag once an hour (121 when sorted every ten minutes) |
+| ? | The same with the live table saved once a minute |
 
 The drive itself knows how worn it is (percentage used, spare left); CrystalDiskInfo shows it.
 

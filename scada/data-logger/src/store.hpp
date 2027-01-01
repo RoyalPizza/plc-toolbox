@@ -250,16 +250,17 @@ bool store_add_alarm(Store& store, int64_t plc_id, const Alarm& alarm, int64_t& 
 // A list, all or none. One whose name has an alarm already changes that one, and leaves its delay
 // and deadband; where a name has several, those with the same condition belong together.
 bool store_add_alarms(Store& store, const Config& config, int plc,
-                      const std::vector<Alarm>& alarms, int& added, int& changed);
-bool store_remove_plc(Store& store, int64_t plc_id); // and everything logged from it
-bool store_remove_group(Store& store, int64_t group_id);
-bool store_remove_tag(Store& store, int64_t tag_id);
+                      const std::vector<Alarm>& alarms, int64_t now_ms, int& added, int& changed);
+// And everything logged from it, in steps. If that is broken off, the next one to open the file to
+// change it or to log goes on with it.
+bool store_remove_plc(Store& store, int64_t plc_id);
+// With the end of the alarms that were on for something in it.
+bool store_remove_group(Store& store, int64_t group_id, int64_t now_ms);
+bool store_remove_tag(Store& store, int64_t tag_id, int64_t now_ms);
 // Adds it when its id is 0. Two can't have one name.
 bool store_put_severity(Store& store, const AlarmSeverity& severity);
 bool store_remove_severity(Store& store, int64_t id); // not while an alarm has it
 bool store_remove_alarm(Store& store, int64_t alarm_id, int64_t now_ms);
-// Ends the alarms that are on for something that no tag asks for any more.
-bool store_end_unwatched_alarms(Store& store, int64_t now_ms);
 
 // Looking back. Newest last.
 struct HistoryRow
@@ -288,9 +289,17 @@ struct PlcNow
     int busy_percent = 0;
 };
 bool store_history(Store& store, const Point& point, int count, std::vector<HistoryRow>& rows);
-// How far a counter went up in a span of time. A drop is a reset, after which it counts from 0.
-// What held at from_ms is where it starts.
-bool store_count_up(Store& store, int64_t point_id, int64_t from_ms, int64_t to_ms, int64_t& up);
+// How far a counter went up in a span of time. One that runs over its highest number goes on from
+// there; any other drop is a reset, after which it counts from 0. It starts from the last good
+// value before from_ms, so that spans next to each other add up.
+struct CountUp
+{
+    int values = 0; // good ones, the one it starts from too; with fewer than one nothing is known
+    bool whole = true;
+    int64_t integer = 0;
+    double real = 0.0; // when it is not whole
+};
+bool store_count_up(Store& store, int64_t point_id, int64_t from_ms, int64_t to_ms, CountUp& up);
 bool store_active_alarms(Store& store, int count, std::vector<AlarmRow>& rows); // newest last
 bool store_past_alarms(Store& store, int count, std::vector<AlarmRow>& rows);   // by their end
 // The alarms that are on, by the name of their severity, the last one in the list first.

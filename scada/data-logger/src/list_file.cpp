@@ -28,7 +28,8 @@ struct ListRow
 
 static std::string to_utf8(const std::string& bytes);
 static std::vector<ListRow> split_rows(const std::string& text);
-static char divider_of(const std::string& text);
+static char divider_of(const std::string& text, size_t& at);
+static std::string with_plain_ends(const std::string& text);
 static std::string trim(const std::string& text);
 static std::vector<std::string> split_words(const std::string& text);
 static std::string read_alarm_row(const ListRow& row, const int columns[COLUMNS],
@@ -170,7 +171,7 @@ bool list_condition(const std::vector<std::string>& words, size_t& at, Alarm& al
     {
         alarm.kind = AlarmKind::OUTSIDE;
         bool ok = list_number(words[at++], alarm.low);
-        at += words[at] == "to" ? 1 : 0; // as it is shown
+        at += decide_fold(words[at]) == "to" ? 1 : 0; // as it is shown
         return ok && at < words.size() && list_number(words[at++], alarm.high) &&
                alarm.low <= alarm.high;
     }
@@ -280,12 +281,13 @@ static std::string to_utf8(const std::string& bytes)
 
 // As Excel writes it: a field in quotes may hold dividers, line ends, and quotes written twice.
 // Rows with nothing in them are left out.
-static std::vector<ListRow> split_rows(const std::string& text)
+static std::vector<ListRow> split_rows(const std::string& raw)
 {
     std::vector<ListRow> rows;
-    char divider = divider_of(text);
-    int line = 1;
+    std::string text = with_plain_ends(raw);
     size_t at = 0;
+    char divider = divider_of(text, at);
+    int line = 1 + (int)std::count(text.begin(), text.begin() + at, '\n');
     while (at < text.size())
     {
         ListRow row;
@@ -335,19 +337,52 @@ static std::vector<ListRow> split_rows(const std::string& text)
     return rows;
 }
 
-// Whichever the heading has. Excel writes semicolons where the comma is for decimals.
-static char divider_of(const std::string& text)
+// Whichever the heading has, which is the first line with something in it. Excel writes semicolons
+// where the comma is for decimals, and "sep=;" before the heading says so outright. Sets at to the
+// heading.
+static char divider_of(const std::string& text, size_t& at)
 {
-    size_t end = text.find('\n');
-    std::string heading = text.substr(0, end);
-    for (char divider : { '\t', ';' })
+    at = 0;
+    while (at < text.size())
     {
-        if (heading.find(divider) != std::string::npos)
+        size_t end = std::min(text.find('\n', at), text.size());
+        std::string line = text.substr(at, end - at);
+        if (line.find_first_not_of(" \t,;") == std::string::npos)
         {
-            return divider;
+            at = std::min(end + 1, text.size()); // nothing in it
+            continue;
         }
+        std::string folded = decide_fold(trim(line));
+        if (folded.size() == 5 && folded.compare(0, 4, "sep=") == 0)
+        {
+            at = std::min(end + 1, text.size());
+            return folded[4];
+        }
+        for (char divider : { '\t', ';' })
+        {
+            if (line.find(divider) != std::string::npos)
+            {
+                return divider;
+            }
+        }
+        return ',';
     }
     return ',';
+}
+
+// Lines end in CR LF, in LF, or in CR alone, as old programs on a Mac write them.
+static std::string with_plain_ends(const std::string& text)
+{
+    std::string plain;
+    for (size_t i = 0; i < text.size(); i++)
+    {
+        bool pair = text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n';
+        if (!pair)
+        {
+            plain += text[i] == '\r' ? '\n' : text[i];
+        }
+    }
+    return plain;
 }
 
 static std::string trim(const std::string& text)

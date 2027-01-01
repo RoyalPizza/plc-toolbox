@@ -14,6 +14,7 @@ constexpr long MAX_LOG_BYTES = 5 * 1024 * 1024;
 static std::wstring log_path; // empty until log_open_file
 
 static void write_message(const char* prefix, const char* format, va_list args);
+static void begin_anew_if_full(long size);
 
 bool log_open_file(const char* path)
 {
@@ -26,13 +27,18 @@ bool log_open_file(const char* path)
     fseek(file, 0, SEEK_END);
     long size = ftell(file);
     fclose(file);
+    log_path = wide_path;
+    begin_anew_if_full(size);
+    return true;
+}
 
+// The full file becomes the old one, in place of the one there was.
+static void begin_anew_if_full(long size)
+{
     if (size > MAX_LOG_BYTES)
     {
-        DeleteFileW(wide_path.c_str());
+        MoveFileExW(log_path.c_str(), (log_path + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
     }
-    log_path = wide_path;
-    return true;
 }
 
 void log_info(const char* format, ...)
@@ -87,5 +93,7 @@ static void write_message(const char* prefix, const char* format, va_list args)
     GetLocalTime(&now);
     fprintf(file, "%04d-%02d-%02d %02d:%02d:%02d.%03d %s%s\n", now.wYear, now.wMonth, now.wDay,
             now.wHour, now.wMinute, now.wSecond, now.wMilliseconds, prefix, message);
+    long size = ftell(file);
     fclose(file);
+    begin_anew_if_full(size);
 }

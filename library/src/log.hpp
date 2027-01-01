@@ -4,7 +4,8 @@
 // results to stdout. Every function but log_output_part appends a newline.
 
 // Also writes every message to the file at path (UTF-8), each line with the local date and
-// time. An existing file over 5 MB is started again. Returns false if it can't be written.
+// time. At 5 MB it is renamed to path.old, in place of the one before, and a new one begun.
+// Returns false if it can't be written.
 bool log_open_file(const char* path);
 
 // Prefixed "info: ".

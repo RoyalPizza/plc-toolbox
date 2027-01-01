@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <algorithm>
 #include <unordered_map>
@@ -246,6 +247,12 @@ static void* take_lock(const char* path);
 static bool check_kind(Store& store, const char* path, StoreUse use);
 static bool write_status_codes(Store& store);
 static bool upgrade_from_2(Store& store);
+static bool make_titles(Store& store);
+static bool go_on_removing(Store& store);
+static bool remove_in_steps(Store& store, const char* sql, int64_t plc_id);
+static bool tidy_names(Store& store);
+static bool merge_names(Store& store, const char* select, const char* change);
+static bool end_unwatched_alarms(Store& store, int64_t now_ms);
 static bool write_alarm(Store& store, sqlite3_stmt* statement, int64_t id, const Alarm& alarm);
 static int take_match(const Config& config, std::vector<int>& same_name, const Alarm& alarm,
                       int looseness);
@@ -303,6 +310,11 @@ bool store_open(Store& store, const char* path, StoreUse use)
     sqlite3_busy_timeout(store.db, READ_BUSY_MS);
     if (!check_kind(store, path, use) || !execute(store, "PRAGMA foreign_keys = ON") ||
         !execute(store, "PRAGMA synchronous = NORMAL"))
+    {
+        store_close(store);
+        return false;
+    }
+    if (use != StoreUse::READ && (!go_on_removing(store) || !tidy_names(store)))
     {
         store_close(store);
         return false;
@@ -940,7 +952,7 @@ bool store_add_tags(Store& store, const Config& config, int group,
             continue;
         }
         sqlite3_bind_int64(statement, 1, config.groups[group].id);
-        bind_text(statement, 2, names[i]);
+        bind_text(statement, 2, decide_plain(names[i]));
         ok = sqlite3_step(statement) == SQLITE_DONE;
         sqlite3_reset(statement);
     }
@@ -976,7 +988,7 @@ static bool set_history_part(Store& store, const char* sql, int64_t plc_id,
 {
     sqlite3_stmt* statement = prepare(store, sql);
     sqlite3_bind_int64(statement, 1, plc_id);
-    bind_text(statement, 2, name);
+    bind_text(statement, 2, decide_plain(name));
     sqlite3_bind_null(statement, 3);
     if (value >= 0)
     {
@@ -994,7 +1006,7 @@ bool store_set_deadband(Store& store, int64_t plc_id, const std::string& name, d
                               "VALUES (?1, ?2, ?3)"
                             : "DELETE FROM deadbands WHERE plc_id = ?1 AND name = ?2 AND ?3 <= 0");
     sqlite3_bind_int64(statement, 1, plc_id);
-    bind_text(statement, 2, name);
+    bind_text(statement, 2, decide_plain(name));
     sqlite3_bind_double(statement, 3, amount);
     sqlite3_step(statement);
     return finish(store, statement);
@@ -1045,7 +1057,7 @@ static int take_match(const Config& config, std::vector<int>& same_name, const A
 }
 
 bool store_add_alarms(Store& store, const Config& config, int plc,
-                      const std::vector<Alarm>& alarms, int& added, int& changed)
+                      const std::vector<Alarm>& alarms, int64_t now_ms, int& added, int& changed)
 {
     added = 0;
     changed = 0;
@@ -1096,18 +1108,24 @@ bool store_add_alarms(Store& store, const Config& config, int plc,
         alarm.delay_ms = old.delay_ms;
         alarm.deadband = old.deadband;
         alarm.severity_id = alarm.severity_id != 0 ? alarm.severity_id : old.severity_id;
-        alarm.title = alarm.title.empty() ? old.title : alarm.title;
+        // A title that was made from the condition is made anew.
+        bool made = old.title == decide_title(old);
+        alarm.title = !alarm.title.empty() ? alarm.title : made ? decide_title(alarm) : old.title;
         alarm.description = alarm.description_given ? alarm.description : old.description;
         if (!decide_alarm_fault(alarm).empty())
         {
             alarm.deadband = 0.0; // too wide for the new limits
         }
-        bool same = alarm.name == old.name && alarm.kind == old.kind && alarm.low == old.low &&
-                    alarm.high == old.high && alarm.severity_id == old.severity_id &&
-                    alarm.title == old.title && alarm.description == old.description;
+        bool same_condition =
+            alarm.kind == old.kind && alarm.low == old.low && alarm.high == old.high;
+        bool same = decide_plain(alarm.name) == old.name && same_condition &&
+                    alarm.severity_id == old.severity_id && alarm.title == old.title &&
+                    alarm.description == old.description;
         if (!same)
         {
-            ok = write_alarm(store, update, old.id, alarm);
+            // One that is on was raised for another reason, so that one is over.
+            ok = write_alarm(store, update, old.id, alarm) &&
+                 (same_condition || end_alarm(store, old.id, now_ms));
             changed++;
         }
     }
@@ -1123,41 +1141,90 @@ bool store_add_alarms(Store& store, const Config& config, int plc,
 
 bool store_remove_plc(Store& store, int64_t plc_id)
 {
-    if (!run_with_id(store,
-                     "DELETE FROM tag_values_recent WHERE point_id IN "
-                     "(SELECT id FROM points WHERE plc_id = ?1)",
-                     plc_id))
+    // From the first step on it asks for nothing and raises nothing, whatever happens after.
+    bool ok = execute(store, "BEGIN IMMEDIATE");
+    ok = ok && set_meta(store, "removing_plc", (int)plc_id) &&
+         run_with_id(store, "DELETE FROM groups WHERE plc_id = ?1", plc_id) &&
+         run_with_id(store, "DELETE FROM alarms WHERE plc_id = ?1", plc_id) &&
+         run_with_id(store,
+                     "DELETE FROM alarms_active WHERE plc = "
+                     "(SELECT name FROM plcs WHERE id = ?1) COLLATE NOCASE",
+                     plc_id);
+    return commit(store, ok) && go_on_removing(store);
+}
+
+static bool go_on_removing(Store& store)
+{
+    int64_t plc_id = 0;
+    sqlite3_stmt* statement = prepare(store, "SELECT value FROM meta WHERE key = 'removing_plc'");
+    if (statement == nullptr || !ask_number(statement, plc_id) || !finish(store, statement))
     {
-        return false;
+        return fail_db(store);
     }
-    return run_with_id(store,
-                       "DELETE FROM alarms_active WHERE plc = "
-                       "(SELECT name FROM plcs WHERE id = ?1) COLLATE NOCASE",
-                       plc_id) &&
-           run_with_id(store,
-                       "DELETE FROM alarm_history WHERE plc = "
-                       "(SELECT name FROM plcs WHERE id = ?1) COLLATE NOCASE",
-                       plc_id) &&
-           run_with_id(store, "DELETE FROM plcs WHERE id = ?1", plc_id);
+    if (plc_id == 0)
+    {
+        return true;
+    }
+
+    const char* STEPS[] = {
+        "DELETE FROM tag_values_recent WHERE id IN (SELECT r.id FROM tag_values_recent r "
+        "JOIN points p ON p.id = r.point_id WHERE p.plc_id = ?1 LIMIT 50000)",
+        "DELETE FROM tag_values_history WHERE (point_id, t) IN (SELECT v.point_id, v.t FROM "
+        "points p "
+        "CROSS JOIN tag_values_history v ON v.point_id = p.id WHERE p.plc_id = ?1 LIMIT 50000)",
+        "DELETE FROM alarm_history WHERE id IN (SELECT id FROM alarm_history WHERE plc = "
+        "(SELECT name FROM plcs WHERE id = ?1) COLLATE NOCASE LIMIT 50000)",
+        "DELETE FROM points WHERE id IN (SELECT id FROM points WHERE plc_id = ?1 LIMIT 5000)",
+    };
+    for (const char* sql : STEPS)
+    {
+        if (!remove_in_steps(store, sql, plc_id))
+        {
+            return false;
+        }
+    }
+    bool ok = execute(store, "BEGIN IMMEDIATE");
+    ok = ok && run_with_id(store, "DELETE FROM plcs WHERE id = ?1", plc_id) &&
+         execute(store, "DELETE FROM meta WHERE key = 'removing_plc'");
+    return commit(store, ok);
 }
 
-bool store_remove_group(Store& store, int64_t group_id)
+// Each step is a transaction of its own, until one finds nothing more.
+static bool remove_in_steps(Store& store, const char* sql, int64_t plc_id)
 {
-    return run_with_id(store, "DELETE FROM groups WHERE id = ?1", group_id) &&
-           execute(store, FORGET_POINTS);
+    do
+    {
+        if (!run_with_id(store, sql, plc_id))
+        {
+            return false;
+        }
+    } while (sqlite3_changes(store.db) > 0);
+    return true;
 }
 
-bool store_remove_tag(Store& store, int64_t tag_id)
+bool store_remove_group(Store& store, int64_t group_id, int64_t now_ms)
 {
-    return run_with_id(store, "DELETE FROM tags WHERE id = ?1", tag_id) &&
-           execute(store, FORGET_POINTS);
+    bool ok = execute(store, "BEGIN IMMEDIATE");
+    ok = ok && run_with_id(store, "DELETE FROM groups WHERE id = ?1", group_id) &&
+         execute(store, FORGET_POINTS) && end_unwatched_alarms(store, now_ms);
+    return commit(store, ok);
+}
+
+bool store_remove_tag(Store& store, int64_t tag_id, int64_t now_ms)
+{
+    bool ok = execute(store, "BEGIN IMMEDIATE");
+    ok = ok && run_with_id(store, "DELETE FROM tags WHERE id = ?1", tag_id) &&
+         execute(store, FORGET_POINTS) && end_unwatched_alarms(store, now_ms);
+    return commit(store, ok);
 }
 
 // What it recorded stays.
 bool store_remove_alarm(Store& store, int64_t alarm_id, int64_t now_ms)
 {
-    return end_alarm(store, alarm_id, now_ms) &&
-           run_with_id(store, "DELETE FROM alarms WHERE id = ?1", alarm_id);
+    bool ok = execute(store, "BEGIN IMMEDIATE");
+    ok = ok && end_alarm(store, alarm_id, now_ms) &&
+         run_with_id(store, "DELETE FROM alarms WHERE id = ?1", alarm_id);
+    return commit(store, ok);
 }
 
 bool store_put_severity(Store& store, const AlarmSeverity& severity)
@@ -1181,7 +1248,8 @@ bool store_remove_severity(Store& store, int64_t id)
     return run_with_id(store, "DELETE FROM alarm_severities WHERE id = ?1", id);
 }
 
-bool store_end_unwatched_alarms(Store& store, int64_t now_ms)
+// Those that are on for something that no tag asks for any more.
+static bool end_unwatched_alarms(Store& store, int64_t now_ms)
 {
     Config config;
     std::vector<OpenAlarm> open_alarms;
@@ -1200,10 +1268,6 @@ bool store_end_unwatched_alarms(Store& store, int64_t now_ms)
         tags[config.groups[tag.group].plc].insert(decide_fold(tag.name));
     }
 
-    if (!execute(store, "BEGIN IMMEDIATE"))
-    {
-        return false;
-    }
     bool ok = true;
     for (const OpenAlarm& open : open_alarms)
     {
@@ -1222,7 +1286,7 @@ bool store_end_unwatched_alarms(Store& store, int64_t now_ms)
         }
         ok = ok && (!part.empty() || end_alarm(store, alarm.id, now_ms));
     }
-    return commit(store, ok);
+    return ok;
 }
 
 bool store_history(Store& store, const Point& point, int count, std::vector<HistoryRow>& rows)
@@ -1264,23 +1328,40 @@ static void read_event(sqlite3_stmt* statement, AlarmRow& row)
     column_value(statement, 9, row.value);
 }
 
-bool store_count_up(Store& store, int64_t point_id, int64_t from_ms, int64_t to_ms, int64_t& up)
+bool store_count_up(Store& store, int64_t point_id, int64_t from_ms, int64_t to_ms, CountUp& up)
 {
+    // The same as in docs/datalogger-design.md D6, for reports.
     sqlite3_stmt* statement = prepare(
         store,
         "WITH span AS ("
-        "  SELECT t, value, status FROM (SELECT t, value, status FROM tag_values"
-        "    WHERE point_id = ?1 AND t <= ?2 ORDER BY t DESC LIMIT 1)"
+        "  SELECT t, value FROM (SELECT t, value FROM tag_values"
+        "    WHERE point_id = ?1 AND status = 1 AND value IS NOT NULL AND t <= ?2 ORDER BY t DESC "
+        "LIMIT 1)"
         "  UNION ALL"
-        "  SELECT t, value, status FROM tag_values WHERE point_id = ?1 AND t > ?2 AND t <= ?3),"
-        "steps AS ("
-        "  SELECT value, LAG(value) OVER (ORDER BY t) AS before FROM span WHERE status = 1)"
-        "SELECT COALESCE(SUM(CASE WHEN value >= before THEN value - before ELSE value END), 0) "
-        "FROM steps WHERE before IS NOT NULL");
+        "  SELECT t, value FROM tag_values"
+        "    WHERE point_id = ?1 AND status = 1 AND value IS NOT NULL AND t > ?2 AND t <= ?3),"
+        "steps AS (SELECT value, LAG(value) OVER (ORDER BY t) AS before FROM span)"
+        "SELECT COUNT(*), SUM(CASE"
+        "  WHEN before IS NULL THEN 0"
+        "  WHEN value >= before THEN value - before"
+        "  WHEN value >= 0 OR typeof(value) = 'real' THEN value"
+        "  WHEN before < 0 THEN 0"
+        "  WHEN before < 128 AND value >= -128 THEN value - before + 256"
+        "  WHEN before < 32768 AND value >= -32768 THEN value - before + 65536"
+        "  WHEN before < 2147483648 AND value >= -2147483648 THEN value - before + 4294967296"
+        "  ELSE (value + 9223372036854775807) + (9223372036854775807 - before) + 2 END) "
+        "FROM steps");
     sqlite3_bind_int64(statement, 1, point_id);
     sqlite3_bind_int64(statement, 2, from_ms);
     sqlite3_bind_int64(statement, 3, to_ms);
-    up = sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int64(statement, 0) : 0;
+    up = CountUp();
+    if (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        up.values = sqlite3_column_int(statement, 0);
+        up.whole = sqlite3_column_type(statement, 1) != SQLITE_FLOAT;
+        up.integer = sqlite3_column_int64(statement, 1);
+        up.real = sqlite3_column_double(statement, 1);
+    }
     return finish(store, statement);
 }
 
@@ -1501,7 +1582,7 @@ static void read_alarm(sqlite3_stmt* statement, int column, Alarm& alarm)
 static bool write_alarm(Store& store, sqlite3_stmt* statement, int64_t id, const Alarm& alarm)
 {
     sqlite3_bind_int64(statement, 1, id);
-    bind_text(statement, 2, alarm.name);
+    bind_text(statement, 2, decide_plain(alarm.name));
     sqlite3_bind_null(statement, 3);
     if (alarm.bit >= 0)
     {
@@ -1728,6 +1809,108 @@ static bool write_status_codes(Store& store)
 // Its alarms have a title, a severity from a table, and events that stand by themselves. It also
 // has alarms on bits. An earlier one could only have them on a tag for the bit by itself, and such
 // an alarm goes on working.
+// For the alarms without one.
+static bool make_titles(Store& store)
+{
+    std::vector<Alarm> alarms;
+    sqlite3_stmt* statement = prepare(
+        store, "SELECT id, tag, bit, kind, low, high, deadband, delay_ms, severity_id, title, "
+               "description FROM alarms WHERE title = ''");
+    while (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        Alarm alarm;
+        read_alarm(statement, 0, alarm);
+        alarms.push_back(alarm);
+    }
+    bool ok = finish(store, statement);
+    statement = prepare(store, "UPDATE alarms SET title = ?2 WHERE id = ?1");
+    for (size_t i = 0; ok && i < alarms.size(); i++)
+    {
+        sqlite3_bind_int64(statement, 1, alarms[i].id);
+        bind_text(statement, 2, decide_title(alarms[i]));
+        ok = step_once(statement);
+    }
+    return finish(store, statement) && ok;
+}
+
+static bool tidy_names(Store& store)
+{
+    bool ok = execute(store, "BEGIN IMMEDIATE");
+    // Where a name is there in both forms: the longer time, a history rather than none, and the
+    // smaller deadband, so that nothing is lost by it.
+    ok = ok &&
+         merge_names(store,
+                     "SELECT plc_id, name FROM history_names WHERE name LIKE '\\%' OR "
+                     "name LIKE '%[0%' OR name LIKE '%,0%'",
+                     "INSERT INTO history_names (plc_id, name, history, keep_days) "
+                     "SELECT plc_id, ?3, history, keep_days FROM history_names "
+                     "WHERE plc_id = ?1 AND name = ?2 "
+                     "ON CONFLICT (plc_id, name) DO UPDATE SET "
+                     "history = CASE WHEN history IS NULL THEN excluded.history "
+                     "  WHEN excluded.history IS NULL THEN history "
+                     "  ELSE MAX(history, excluded.history) END, "
+                     "keep_days = CASE WHEN keep_days IS NULL THEN excluded.keep_days "
+                     "  WHEN excluded.keep_days IS NULL THEN keep_days "
+                     "  WHEN 0 IN (keep_days, excluded.keep_days) THEN 0 "
+                     "  ELSE MAX(keep_days, excluded.keep_days) END; "
+                     "DELETE FROM history_names WHERE plc_id = ?1 AND name = ?2") &&
+         merge_names(
+             store,
+             "SELECT plc_id, name FROM deadbands WHERE name LIKE '\\%' OR "
+             "name LIKE '%[0%' OR name LIKE '%,0%'",
+             "INSERT INTO deadbands (plc_id, name, amount) "
+             "SELECT plc_id, ?3, amount FROM deadbands WHERE plc_id = ?1 AND name = ?2 "
+             "ON CONFLICT (plc_id, name) DO UPDATE SET amount = MIN(amount, excluded.amount); "
+             "DELETE FROM deadbands WHERE plc_id = ?1 AND name = ?2") &&
+         merge_names(
+             store,
+             "SELECT plc_id, tag FROM alarms WHERE tag LIKE '\\%' OR tag LIKE '%[0%' OR "
+             "tag LIKE '%,0%' GROUP BY plc_id, tag",
+             "UPDATE alarms SET tag = ?3, title = CASE WHEN substr(title, 1, length(?2)) = ?2 "
+             "THEN ?3 || substr(title, length(?2) + 1) ELSE title END "
+             "WHERE plc_id = ?1 AND tag = ?2") &&
+         merge_names(store,
+                     "SELECT id, name FROM tags WHERE name LIKE '\\%' OR name LIKE '%[0%' OR "
+                     "name LIKE '%,0%'",
+                     "UPDATE tags SET name = ?3 WHERE id = ?1 AND name = ?2");
+    return commit(store, ok);
+}
+
+// For every name that select finds and that is not in its plain form: change, one or two
+// statements, with ?1 the number selected, ?2 the name as it is and ?3 as it should be.
+static bool merge_names(Store& store, const char* select, const char* change)
+{
+    struct Name
+    {
+        int64_t id = 0;
+        std::string name;
+    };
+    std::vector<Name> names;
+    sqlite3_stmt* statement = prepare(store, select);
+    while (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        names.push_back({ sqlite3_column_int64(statement, 0), column_text(statement, 1) });
+    }
+    bool ok = finish(store, statement);
+    for (size_t i = 0; ok && i < names.size(); i++)
+    {
+        std::string plain = decide_plain(names[i].name);
+        const char* rest = plain == names[i].name ? "" : change; // "List[0]" is as it should be
+        while (ok && *rest != 0)
+        {
+            sqlite3_stmt* step = nullptr;
+            sqlite3_prepare_v2(store.db, rest, -1, &step, &rest);
+            sqlite3_bind_int64(step, 1, names[i].id);
+            bind_text(step, 2, names[i].name);
+            sqlite3_bind_text(step, 3, plain.c_str(), -1, SQLITE_TRANSIENT); // not in all of them
+            sqlite3_step(step);
+            ok = finish(store, step);
+            rest += strspn(rest, " ");
+        }
+    }
+    return ok;
+}
+
 static bool upgrade_from_2(Store& store)
 {
     if (!execute(store, "BEGIN IMMEDIATE"))
@@ -1800,13 +1983,17 @@ static bool upgrade_from_2(Store& store)
         "DROP INDEX alarm_events_on",
         "ALTER TABLE alarms RENAME TO old_alarms",
         "ALTER TABLE alarm_events RENAME TO old_events",
+        // One alarm can't be on twice. The newest stays, and another was over by the next.
+        "UPDATE old_events SET end_seen = 0, ended = (SELECT MIN(n.began) FROM old_events n "
+        "WHERE n.alarm_id = old_events.alarm_id AND n.began > old_events.began) "
+        "WHERE ended IS NULL AND EXISTS (SELECT 1 FROM old_events n WHERE n.ended IS NULL AND "
+        "n.alarm_id = old_events.alarm_id AND n.began > old_events.began)",
         ALARM_SCHEMA,
         "INSERT INTO alarms SELECT id, plc_id, name, bit, kind, low, high, deadband, delay_ms, "
-        "severity + 1, CASE WHEN message <> '' THEN message ELSE name || "
-        "CASE WHEN bit IS NULL THEN '' ELSE '.' || bit END || ' ' || CASE kind WHEN 0 THEN 'true' "
-        "WHEN 1 THEN 'false' WHEN 2 THEN printf('above %g', high) WHEN 3 THEN "
-        "printf('below %g', low) ELSE printf('outside %g to %g', low, high) END END, '', problem "
+        "severity + 1, message, '', problem "
         "FROM old_alarms",
+    };
+    const char* EVENT_SQL[] = {
         "INSERT INTO alarms_active (alarm_id, began, plc, tag, bit, title, description, severity, "
         "color, value, value_type) SELECT e.alarm_id, e.began, p.name, a.tag, a.bit, a.title, '', "
         "s.name, s.color, e.value, "
@@ -1825,6 +2012,11 @@ static bool upgrade_from_2(Store& store)
         "DROP TABLE old_alarms",
     };
     for (const char* sql : ALARM_SQL)
+    {
+        ok = ok && execute(store, sql);
+    }
+    ok = ok && make_titles(store);
+    for (const char* sql : EVENT_SQL)
     {
         ok = ok && execute(store, sql);
     }

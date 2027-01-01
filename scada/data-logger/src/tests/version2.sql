@@ -30,9 +30,12 @@ INSERT INTO point_values VALUES (1, 2000, 1, 1, 7), (1, 3000, 1, 0, NULL), (1, 4
 INSERT INTO recent_values VALUES (1, 1, 20001, 1, 0, NULL);
 -- Alarm 4 was removed, and its event kept.
 INSERT INTO alarms VALUES (1, 1, 'Word', 2, 0, 5, 1, 250, 2, 'Too much', '', 0),
+                          (5, 1, 'Word', 2, 0, 1234567.5, 0, 0, 1, '', '', 0),
                           (2, 1, 'Own.4', 0, 0, 0, 0, 0, 0, '', '', 0),
                           (3, 1, 'Pump.Speed', 4, 2, 8, 0, 0, 1, 'Speed', 'nothing by that name', 0),
                           (4, 1, 'Old', 0, 0, 0, 0, 0, 1, 'Was removed', '', 1);
-INSERT INTO alarm_events VALUES (1, 4000, 8, 1, NULL, NULL), (1, 2000, 7, 1, 3500, 1),
+-- Two open ones of alarm 2, which version 2 could leave behind.
+INSERT INTO alarm_events VALUES (2, 4100, 1, 0, NULL, NULL), (2, 4200, 1, 0, NULL, NULL),
+                                (1, 4000, 8, 1, NULL, NULL), (1, 2000, 7, 1, 3500, 1),
                                 (4, 2500, 1, 0, 2600, 0);
 INSERT INTO plc_states VALUES (1, 1000, 1, 1, ''), (1, 3000, 0, 0, 'no cable');

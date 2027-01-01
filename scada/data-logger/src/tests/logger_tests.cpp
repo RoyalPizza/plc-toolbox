@@ -3,6 +3,9 @@
 //
 //     data-logger-tests big <million rows>    what logging costs on a file with so many already
 //     data-logger-tests big <million rows> delete     and while all of them are deleted
+//     data-logger-tests moves <s> <min>       what is written to disk when a value changes every
+//                                             <s> seconds and rows are moved after <min> minutes
+//
 // The program itself is tested against data-logger-sim by end_to_end.cpp.
 
 #include "decide.hpp"
@@ -65,8 +68,15 @@ static void test_saving_live();
 static void test_keep_by_name();
 static void test_alarm_moves();
 static void test_counting();
+static void test_two_spellings();
+static void test_lost_endings();
+static void test_log_file();
+static void test_changed_conditions();
+static void test_removing_a_plc();
+static void test_away_is_offline();
 static void test_many_members();
 static int measure_big(int million_rows, bool delete_old);
+static int measure_moves(int every_s, int minutes);
 static void measure_deleting(Logger& logger, Bulk* bulk);
 
 int main(int argc, char** argv)
@@ -78,6 +88,10 @@ int main(int argc, char** argv)
     if (argc == 4 && strcmp(argv[1], "big") == 0 && strcmp(argv[3], "delete") == 0)
     {
         return measure_big(atoi(argv[2]), true);
+    }
+    if (argc == 4 && strcmp(argv[1], "moves") == 0)
+    {
+        return measure_moves(atoi(argv[2]), atoi(argv[3]));
     }
     test_changed();
     test_alarms();
@@ -111,6 +125,12 @@ int main(int argc, char** argv)
     test_keep_by_name();
     test_alarm_moves();
     test_counting();
+    test_two_spellings();
+    test_lost_endings();
+    test_log_file();
+    test_changed_conditions();
+    test_removing_a_plc();
+    test_away_is_offline();
     test_many_members();
     log_output("%d checks, %d failed", checks, failures);
     return failures > 0 ? 1 : 0;
@@ -891,8 +911,8 @@ static void test_alarm_without_tag()
           "an alarm on a member that is gone is over");
 
     Store store;
-    check(store_open(store, PATH, StoreUse::CONFIGURE) && store_remove_tag(store, 1) &&
-              store_end_unwatched_alarms(store, plc_wall_ms()),
+    check(store_open(store, PATH, StoreUse::CONFIGURE) &&
+              store_remove_tag(store, 1, plc_wall_ms()),
           "remove the other's tag");
     store_close(store);
     check(ask("SELECT COUNT(*) FROM alarm_events WHERE ended IS NULL") == 0, "so is that one");
@@ -1253,6 +1273,22 @@ static void test_alarm_list()
         check(errors[i].find("line " + std::to_string(wrong[i]) + ":") == 0, "with its number");
     }
     errors.clear();
+    alarms = list_alarms("\r\n\r\nsep=;\r\nname;condition\r\nA,1;above 12345678.9\r\n", SEVERITIES,
+                         errors);
+    check(errors.empty() && alarms.size() == 1 && alarms[0].name == "A,1" &&
+              alarms[0].high == 12345678.9 &&
+              decide_condition_text(alarms[0]) == "above 12345678.9",
+          "empty lines first, sep=, and a limit with all its digits");
+    alarms = list_alarms("name,condition\rA,above 0.1\r\rB,maybe\r", SEVERITIES, errors);
+    check(alarms.size() == 1 && decide_condition_text(alarms[0]) == "above 0.1" &&
+              errors.size() == 1 && errors[0].find("line 4:") == 0,
+          "lines that end in CR alone, counted right");
+    errors.clear();
+    alarms =
+        list_alarms("name,condition\nA,above 1000000.1\nA,above 1000000.2\n", SEVERITIES, errors);
+    check(errors.empty() && alarms.size() == 2,
+          "two limits that differ in the eighth digit are two");
+    errors.clear();
     list_alarms("Faults.1,true\n", SEVERITIES, errors);
     check(!errors.empty(), "a list without a heading is refused");
     errors.clear();
@@ -1268,7 +1304,7 @@ static bool load_alarms(const char* text, int& added, int& changed)
     Config config;
     bool ok = errors.empty() && store_open(store, PATH, StoreUse::CONFIGURE) &&
               store_load_config(store, config) &&
-              store_add_alarms(store, config, 0, alarms, added, changed);
+              store_add_alarms(store, config, 0, alarms, plc_wall_ms(), added, changed);
     store_close(store);
     return ok;
 }
@@ -1334,27 +1370,32 @@ static void test_upgrade()
         ask("SELECT value = 9 AND changed = 9500 AND status_changed = 20001 FROM tag_values_live "
             "WHERE point_id = 1") == 1,
         "the last good value is how it is now");
-    check(ask("SELECT COUNT(*) FROM alarms_active") == 1 &&
-              ask("SELECT COUNT(*) FROM alarm_history") == 2,
-          "an alarm that is on, and two that are over");
+    check(ask("SELECT COUNT(*) FROM alarms_active") == 2 &&
+              ask("SELECT COUNT(*) FROM alarm_history") == 3,
+          "two alarms that are on, and three that are over");
+    check(ask("SELECT began FROM alarms_active WHERE alarm_id = 2") == 4200 &&
+              ask("SELECT ended = 4200 AND end_seen = 0 FROM alarm_history WHERE alarm_id = 2") ==
+                  1,
+          "of two open ones of one alarm the newest stays");
     check(ask("SELECT COUNT(*) FROM status_codes") == STATUS_COUNT, "the numbers are explained");
 
-    check(config.alarms.size() == 3 && config.alarms[0].bit == -1 &&
+    check(config.alarms.size() == 4 && config.alarms[0].bit == -1 &&
+              config.alarms[3].title == "Word above 1234567.5" &&
               config.alarms[0].title == "Too much" && config.alarms[0].severity_id == 3 &&
               config.alarms[0].delay_ms == 250 && config.alarms[1].name == "Own" &&
               config.alarms[1].bit == 4 && config.alarms[1].title == "Own.4 true" &&
               config.alarms[2].title == "Speed",
           "messages are titles, and one without got one");
-    check(ask("SELECT COUNT(*) FROM alarm_events") == 3 &&
+    check(ask("SELECT COUNT(*) FROM alarm_events") == 5 &&
               ask("SELECT title = 'Too much' AND plc = 'P' AND tag = 'Word' AND severity = 'High' "
-                  "AND value = 8 FROM alarm_events WHERE ended IS NULL") == 1 &&
+                  "AND value = 8 FROM alarm_events WHERE alarm_id = 1 AND ended IS NULL") == 1 &&
               ask("SELECT title = 'Was removed' AND end_seen = 0 FROM alarm_events "
                   "WHERE alarm_id = 4") == 1,
           "events have what they need, that of a removed alarm too");
     check(store_open(store, PATH, StoreUse::CONFIGURE), "open");
     int64_t id = 0;
     Alarm alarm = config.alarms[0];
-    check(store_add_alarm(store, 1, alarm, id) && id == 5, "and its number is not used again");
+    check(store_add_alarm(store, 1, alarm, id) && id == 6, "and its number is not used again");
     store_close(store);
 
     Logger logger;
@@ -1365,7 +1406,8 @@ static void test_upgrade()
     fake_bulk_set(bulk, "Word", whole(9));
     pass(logger);
     flush(logger);
-    check(is_alarm(2, 1, 1), "one on a bit that is a tag by itself goes on working");
+    check(ask("SELECT COUNT(*) FROM alarms_active WHERE alarm_id = 2") == 1,
+          "one on a bit that is a tag by itself goes on working");
     check(ask("SELECT began FROM alarms_active WHERE alarm_id = 1") == 4000,
           "and one that was on is still the same one");
     logger_stop(logger);
@@ -1896,14 +1938,33 @@ static void test_alarm_moves()
     store_close(store);
 }
 
-static int64_t count_up(int64_t from, int64_t to)
+static CountUp count_of(int64_t from, int64_t to)
 {
     Store store;
-    int64_t up = -1;
+    CountUp up;
     store_open(store, PATH, StoreUse::READ);
     store_count_up(store, 1, from, to, up);
     store_close(store);
     return up;
+}
+
+static int64_t count_up(int64_t from, int64_t to)
+{
+    return count_of(from, to).integer;
+}
+
+// A history of these whole numbers, one a second.
+static void set_numbers(const char* numbers)
+{
+    std::string sql = "DELETE FROM tag_values_history; DELETE FROM tag_values_recent;"
+                      "INSERT INTO tag_values_history SELECT 1, 1000 * (key + 1), 1, 1, value "
+                      "FROM json_each('[";
+    sqlite3* db = nullptr;
+    sqlite3_open(PATH, &db);
+    check(sqlite3_exec(db, (sql + numbers + "]')").c_str(), nullptr, nullptr, nullptr) ==
+              SQLITE_OK,
+          "set a history");
+    sqlite3_close(db);
 }
 
 static void test_counting()
@@ -1926,10 +1987,33 @@ static void test_counting()
     check(count_up(1000, 2000) == 10 && count_up(1500, 2500) == 10,
           "what held at the start counts first");
     check(count_up(2000, 4000) == 20, "what was made while nobody looked");
-    check(count_up(3500, 6000) == 4 + 5, "nothing is known at the start: the first good value is");
+    check(count_up(3500, 6000) == 20 + 4 + 5,
+          "nobody looked at the start: the last one known counts");
+    for (int64_t at = 500; at <= 9500; at += 500)
+    {
+        check(count_up(0, at) + count_up(at, 10000) == count_up(0, 10000),
+              "two shifts are the whole");
+    }
+    check(count_of(0, 500).values == 0 && count_of(0, 1500).values == 1,
+          "what is not known is told");
+
     check(count_up(4500, 5500) == 4 && count_up(6500, 9000) == 0 + 1 + 5, "over a reset");
     check(count_up(1100, 1900) == 0 && count_up(0, 500) == 0 && count_up(20000, 30000) == 0,
           "a span in which nothing changed");
+
+    set_numbers("32760, 32767, -32768, -32760");
+    check(count_up(0, 9000) == 7 + 1 + 8, "an INT that runs over goes on");
+    set_numbers("2147483640, -2147483640, 5");
+    check(count_up(0, 9000) == 16 + 2147483645LL, "so does a DINT");
+    set_numbers("9223372036854775800, -9223372036854775800, -9223372036854775799");
+    check(count_up(0, 9000) == 16 + 1, "and a LINT, to the last digit");
+    set_numbers("120, -120");
+    check(count_up(0, 9000) == 16, "and a SINT");
+    set_numbers("32000, 3");
+    check(count_up(0, 9000) == 3, "a drop to above 0 is a reset");
+    set_numbers("1.5, 2.25, 0.5, 0.75");
+    CountUp real = count_of(0, 9000);
+    check(!real.whole && real.real == 0.75 + 0.5 + 0.25, "a REAL keeps its fraction");
 
     sqlite3_open(PATH, &db);
     sqlite3_exec(
@@ -1948,6 +2032,250 @@ static void test_counting()
     check(month == 2592000 - 1 - 25 && shift == 28800, "a count every second for 30 days");
     log_output("  a counter that changes every second: %d ms over 30 days, %d ms over 8 hours",
                month_ms, shift_ms);
+}
+
+static void run_sql(const char* sql)
+{
+    sqlite3* db = nullptr;
+    sqlite3_open(PATH, &db);
+    if (sqlite3_exec(db, sql, nullptr, nullptr, nullptr) != SQLITE_OK)
+    {
+        check(false, sqlite3_errmsg(db));
+    }
+    sqlite3_close(db);
+}
+
+static void test_two_spellings()
+{
+    check(make_file({ "\\Main.Count", "List[007]" }), "make a file");
+    check(ask("SELECT COUNT(*) FROM tags WHERE name IN ('Program:Main.Count', 'List[7]')") == 2,
+          "names are kept in one form");
+    Store store;
+    check(store_open(store, PATH, StoreUse::CONFIGURE) &&
+              store_set_days(store, 1, "\\Main.Count", 5) &&
+              store_set_days(store, 1, "program:MAIN.Count", 0) &&
+              store_set_deadband(store, 1, "List[007]", 1) &&
+              store_set_deadband(store, 1, "list[7]", 2),
+          "set twice, in two spellings");
+    store_close(store);
+    check(ask("SELECT COUNT(*) FROM history_names") == 1 &&
+              ask("SELECT keep_days FROM history_names") == 0 &&
+              ask("SELECT COUNT(*) FROM deadbands") == 1 &&
+              ask("SELECT amount FROM deadbands") == 2,
+          "one row, and the last setting counts");
+
+    // A file from before that, which has both.
+    run_sql(
+        "DELETE FROM history_names; DELETE FROM deadbands;"
+        "INSERT INTO history_names (plc_id, name, history, keep_days) VALUES "
+        "(1, '\\Main.Count', 0, 5), (1, 'Program:Main.Count', NULL, 0), (1, 'List[007]', 1, 60), "
+        "(1, 'List[7]', NULL, 10), (1, 'List[0]', NULL, 7), (1, 'M[1,02]', NULL, 8);"
+        "INSERT INTO deadbands (plc_id, name, amount) VALUES (1, 'List[07]', 1), (1, 'List[7]', "
+        "3);"
+        "INSERT INTO alarms (plc_id, tag, kind, low, high, deadband, delay_ms, severity_id, "
+        "title) "
+        "VALUES (1, '\\Main.Count', 0, 0, 0, 0, 0, 2, 'x');"
+        "UPDATE tags SET name = '\\Main.Count' WHERE id = 1");
+    check(store_open(store, PATH, StoreUse::CONFIGURE), "open it");
+    store_close(store);
+    check(ask("SELECT COUNT(*) FROM history_names") == 4, "both became one");
+    check(ask("SELECT keep_days = 0 AND history = 0 FROM history_names "
+              "WHERE name = 'Program:Main.Count'") == 1 &&
+              ask("SELECT keep_days = 60 AND history = 1 FROM history_names WHERE name = "
+                  "'List[7]'") == 1 &&
+              ask("SELECT keep_days FROM history_names WHERE name = 'List[0]'") == 7 &&
+              ask("SELECT keep_days FROM history_names WHERE name = 'M[1,2]'") == 8,
+          "the longer time wins");
+    check(ask("SELECT COUNT(*) FROM deadbands") == 1 && ask("SELECT amount FROM deadbands") == 1,
+          "and the smaller deadband");
+    check(ask("SELECT COUNT(*) FROM alarms WHERE tag = 'Program:Main.Count'") == 1 &&
+              ask("SELECT COUNT(*) FROM tags WHERE name = 'Program:Main.Count'") == 1,
+          "alarms and tags have the one form as well");
+}
+
+// The file can't be written for long, and the end of an alarm that is in it is among what is lost.
+static void test_lost_endings()
+{
+    check(make_file({ "Filed", "Busy" }), "make a file");
+    int64_t filed = add_alarm("Filed", AlarmKind::ON_TRUE, 0);
+    add_alarm("Busy", AlarmKind::ON_TRUE, 0);
+    Logger logger;
+    logger_start(logger, PATH);
+    logger.max_pending = 30000;
+    Bulk* bulk = fake_bulk_find("P");
+    fake_bulk_layout(bulk, { leaf("Filed", whole(0)), leaf("Busy", whole(0)) });
+    fake_bulk_set(bulk, "Filed", whole(1));
+    pass(logger);
+    flush(logger);
+    check(is_alarm(filed, 1, 1), "it is on, and in the file");
+
+    sqlite3* other = nullptr;
+    sqlite3_open(PATH, &other);
+    sqlite3_exec(other, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr);
+    fake_bulk_set(bulk, "Filed", whole(0)); // over, and then far more than is kept
+    logger.next_write_ms = INT64_MAX;
+    logger_tick(logger);
+    for (int i = 0; i < 40000; i++)
+    {
+        fake_bulk_set(bulk, "Busy", whole(i % 2 == 0 ? 1 : 0));
+        logger_tick(logger);
+    }
+    logger.next_write_ms = 0;
+    logger_tick(logger);
+    check(logger.pending.size() < 30000, "most is given up");
+    sqlite3_exec(other, "COMMIT", nullptr, nullptr, nullptr);
+    sqlite3_close(other);
+    while (logger_waiting_rows(logger) > 0)
+    {
+        flush(logger);
+    }
+    check(ask("SELECT COUNT(*) FROM alarms_active") == 0 && is_alarm(filed, 1, 0),
+          "the end of the one in the file is not");
+    logger_stop(logger);
+}
+
+static int64_t size_of(const char* path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA data = {};
+    return GetFileAttributesExA(path, GetFileExInfoStandard, &data)
+               ? ((int64_t)data.nFileSizeHigh << 32) + data.nFileSizeLow
+               : -1;
+}
+
+static void test_log_file()
+{
+    constexpr const char* LOG = "obj\\tests.log";
+    constexpr const char* OLD = "obj\\tests.log.old";
+    constexpr int64_t LIMIT = 5 * 1024 * 1024;
+    DeleteFileA(OLD);
+    FILE* file = fopen(LOG, "wb");
+    std::string filling(1024 * 1024, '.');
+    for (int i = 0; i < 5; i++)
+    {
+        fwrite(filling.data(), 1, filling.size(), file);
+    }
+    fclose(file);
+    check(log_open_file(LOG) && size_of(LOG) == LIMIT && size_of(OLD) == -1,
+          "a log that is just not full");
+    log_info("a line that makes it so");
+    check(size_of(OLD) > LIMIT && size_of(LOG) == -1, "is put away while the program runs");
+    log_info("the first of the next");
+    check(size_of(LOG) > 0 && size_of(LOG) < 200, "and a new one begun");
+    log_open_file("obj\\tests-rest.log"); // what comes after does not belong here
+    DeleteFileA(OLD);
+}
+
+static void test_changed_conditions()
+{
+    check(make_file({ "Temp", "Word" }), "make a file");
+    int added = 0;
+    int changed = 0;
+    check(load_alarms("name,condition,title\nTemp,above 80,\nWord.1,true,Jam\nWord.2,true,\n",
+                      added, changed),
+          "three alarms");
+    {
+        Logger logger;
+        logger_start(logger, PATH);
+        Bulk* bulk = fake_bulk_find("P");
+        fake_bulk_layout(bulk, { leaf("Temp", real(0)), integer_leaf("Word", 32) });
+        fake_bulk_set(bulk, "Temp", real(90));
+        fake_bulk_set(bulk, "Word", whole(6));
+        pass(logger);
+        logger_stop(logger);
+    }
+    check(ask("SELECT COUNT(*) FROM alarms_active") == 3, "all on");
+    check(
+        load_alarms("name,condition,title\nTemp,above 85.25,\nWord.1,false,\nWord.2,true,Other\n",
+                    added, changed) &&
+            changed == 3,
+        "changed");
+    check(ask("SELECT title = 'Temp above 85.25' FROM alarms WHERE tag = 'Temp'") == 1 &&
+              ask("SELECT title = 'Jam' FROM alarms WHERE bit = 1") == 1,
+          "a title that was made from the limit follows it, one that was given does not");
+    check(ask("SELECT COUNT(*) FROM alarms_active") == 1 &&
+              ask("SELECT COUNT(*) FROM alarms_active WHERE bit = 2") == 1,
+          "one with another condition is over, one with another title is not");
+    check(ask("SELECT COUNT(*) FROM alarm_history WHERE end_seen = 0") == 2 &&
+              ask("SELECT title = 'Temp above 80' FROM alarm_history WHERE tag = 'Temp'") == 1,
+          "nobody saw it end, and it is kept as it was");
+
+    check(load_alarms("name,condition\n\\Main.Level[01],above 5\n", added, changed) &&
+              added == 1 &&
+              load_alarms("name,condition\n\\Main.Level[01],above 6\n", added, changed) &&
+              changed == 1,
+          "one with a name in the other spelling");
+    check(ask("SELECT title = 'Program:Main.Level[1] above 6' FROM alarms "
+              "WHERE tag = 'Program:Main.Level[1]'") == 1,
+          "its title follows too");
+    run_sql("UPDATE alarms SET tag = '\\Main.Level[1]', title = '\\Main.Level[1] above 6' "
+            "WHERE tag = 'Program:Main.Level[1]'");
+    check(load_alarms("name,condition\n\\Main.Level[1],above 7\n", added, changed) &&
+              ask("SELECT title = 'Program:Main.Level[1] above 7' FROM alarms "
+                  "WHERE tag = 'Program:Main.Level[1]'") == 1,
+          "also in a file from before names had one form");
+}
+
+static void test_removing_a_plc()
+{
+    check(make_file({ "A", "B" }), "make a file");
+    add_alarm("A", AlarmKind::ON_TRUE, 0);
+    std::string fill =
+        "INSERT INTO plcs (name, address) VALUES ('Q', 'nowhere');"
+        "INSERT INTO points (id, plc_id, name, type) VALUES (1, 1, 'A', 1), (2, 1, 'B', 1), "
+        "(3, 2, 'C', 1);"
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000) "
+        "INSERT INTO tag_values_history SELECT p.id, n.i, 1, 1, 0 FROM points p CROSS JOIN n;"
+        "INSERT INTO tag_values_recent VALUES (1, 1, 70000, 1, 1, 0), (2, 3, 70000, 1, 1, 0);"
+        "INSERT INTO tag_values_live VALUES (1, 0, 1, 1, 1), (3, 0, 1, 1, 1);"
+        "INSERT INTO alarms_active VALUES (1, 5, 'P', 'A', NULL, '', '', '', '', 1, 0);"
+        "INSERT INTO alarm_history VALUES (1, 1, 1, 2, 1, 'p', 'A', NULL, '', '', '', '', 1, 0), "
+        "(2, 9, 1, 2, 1, 'Q', 'C', NULL, '', '', '', '', 1, 0);";
+    run_sql(fill.c_str());
+    Store store;
+    // Broken off after the first step: what was there is there still, and the next goes on.
+    run_sql("INSERT INTO meta VALUES ('removing_plc', 1); DELETE FROM groups WHERE plc_id = 1");
+    check(store_open(store, PATH, StoreUse::READ), "looking changes nothing");
+    store_close(store);
+    check(ask("SELECT COUNT(*) FROM plcs") == 2, "both are there");
+    check(store_open(store, PATH, StoreUse::CONFIGURE), "the next that may goes on with it");
+    store_close(store);
+    check(ask("SELECT COUNT(*) FROM plcs") == 1 && ask("SELECT COUNT(*) FROM points") == 1 &&
+              ask("SELECT COUNT(*) FROM tag_values") == 60001 &&
+              ask("SELECT COUNT(*) FROM tag_values_live") == 1 &&
+              ask("SELECT COUNT(*) FROM alarm_history") == 1 &&
+              ask("SELECT COUNT(*) FROM meta WHERE key = 'removing_plc'") == 0,
+          "and only the other PLC is left");
+    check(store_open(store, PATH, StoreUse::CONFIGURE) && store_remove_plc(store, 2),
+          "remove that too");
+    store_close(store);
+    check(ask("SELECT COUNT(*) FROM tag_values") == 0 && ask("SELECT COUNT(*) FROM plcs") == 0 &&
+              ask("SELECT COUNT(*) FROM alarm_history") == 0,
+          "nothing is left");
+}
+
+static void test_away_is_offline()
+{
+    check(make_file({ "Pump" }), "make a file");
+    Logger logger;
+    logger_start(logger, PATH);
+    Bulk* bulk = fake_bulk_find("P");
+    fake_bulk_state(bulk, BulkState::READING, BulkMode::RUN, "");
+    fake_bulk_layout(bulk, { leaf("Pump.Good", whole(0)), leaf("Pump.Locked", whole(0)) });
+    fake_bulk_problem(bulk, "Pump", BulkProblem::REFUSED, "Pump.Locked: no access");
+    fake_bulk_set(bulk, "Pump.Good", whole(1));
+    pass(logger);
+    flush(logger);
+    check(point_status("Pump.Good") == 1 && point_status("Pump.Locked") == 4 &&
+              tag_status("Pump") == 4,
+          "one member is refused");
+    fake_bulk_state(bulk, BulkState::DOWN, BulkMode::UNKNOWN, "no cable");
+    fake_bulk_all_bad(bulk);
+    pass(logger);
+    flush(logger);
+    check(point_status("Pump.Good") == 2 && point_status("Pump.Locked") == 2 &&
+              tag_status("Pump") == 2,
+          "then the PLC is away, and that is so for both");
+    logger_stop(logger);
 }
 
 // A tag for every member, which is how a setup app makes them.
@@ -2004,21 +2332,10 @@ static void test_many_members()
         add_ms, start_ms[0], start_ms[1], first_ms[0], first_ms[1], stop_ms[0], stop_ms[1]);
 }
 
-// 30,000 values of which a tenth change every second, 20 minutes of it as fast as it goes, on a
-// file with years in it. The second ten minutes are measured: by then rows are moved as well as
-// written.
-static int measure_big(int million_rows, bool delete_old)
+// 30,000 values with so many million rows of years ago.
+static void fill_big(const std::vector<std::string>& names, int million_rows)
 {
     constexpr int TAGS = 30000;
-    constexpr int SECONDS = 600;
-    constexpr int WRITES_A_SECOND = 4;
-    std::vector<std::string> names;
-    std::vector<BulkLeaf> leaves;
-    for (int i = 0; i < TAGS; i++)
-    {
-        names.push_back("Tag_" + std::to_string(100000 + i));
-        leaves.push_back(leaf(names.back().c_str(), whole(0)));
-    }
     make_file(names);
     sqlite3* db = nullptr;
     sqlite3_open(PATH, &db);
@@ -2033,6 +2350,24 @@ static int measure_big(int million_rows, bool delete_old)
         "COMMIT; PRAGMA wal_checkpoint(TRUNCATE)";
     sqlite3_exec(db, fill.c_str(), nullptr, nullptr, nullptr);
     sqlite3_close(db);
+}
+
+// 30,000 values of which a tenth change every second, 20 minutes of it as fast as it goes, on a
+// file with years in it. The second ten minutes are measured: by then rows are moved as well as
+// written.
+static int measure_big(int million_rows, bool delete_old)
+{
+    constexpr int TAGS = 30000;
+    constexpr int SECONDS = 3600; // as long as rows wait to be moved
+    constexpr int WRITES_A_SECOND = 4;
+    std::vector<std::string> names;
+    std::vector<BulkLeaf> leaves;
+    for (int i = 0; i < TAGS; i++)
+    {
+        names.push_back("Tag_" + std::to_string(100000 + i));
+        leaves.push_back(leaf(names.back().c_str(), whole(0)));
+    }
+    fill_big(names, million_rows);
 
     Logger logger;
     int64_t start = plc_monotonic_ms();
@@ -2049,6 +2384,7 @@ static int measure_big(int million_rows, bool delete_old)
     }
     IO_COUNTERS before = {};
     int64_t total_ms = 0;
+    int slow_writes = 0;
     for (int second = 0; second < 2 * SECONDS; second++)
     {
         if (second == SECONDS)
@@ -2056,6 +2392,7 @@ static int measure_big(int million_rows, bool delete_old)
             GetProcessIoCounters(GetCurrentProcess(), &before);
             logger.counts = LoggerCounts();
             total_ms = 0;
+            slow_writes = 0;
         }
         int64_t from = plc_monotonic_ms();
         for (int part = 0; part < WRITES_A_SECOND; part++)
@@ -2064,7 +2401,9 @@ static int measure_big(int million_rows, bool delete_old)
             {
                 fake_bulk_set_leaf(bulk, i, whole(second));
             }
+            int64_t write_from = plc_monotonic_ms();
             flush(logger);
+            slow_writes += plc_monotonic_ms() - write_from > 100 ? 1 : 0;
         }
         int took_ms = (int)(plc_monotonic_ms() - from);
         total_ms += took_ms;
@@ -2078,10 +2417,11 @@ static int measure_big(int million_rows, bool delete_old)
     GetProcessIoCounters(GetCurrentProcess(), &after);
     GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory));
     double written = (double)(after.WriteTransferCount - before.WriteTransferCount);
-    log_output("%lld rows in %d s of logging: %.1f ms a write, longest %d ms, memory %.0f MB",
+    log_output("%lld rows in %d s of logging: %.1f ms a write, longest %d ms, %d of %d over 100 "
+               "ms, memory %.0f MB",
                (long long)logger.counts.changes, SECONDS,
                (double)total_ms / SECONDS / WRITES_A_SECOND, logger.counts.longest_write_ms,
-               (double)memory.PeakWorkingSetSize / 1e6);
+               slow_writes, SECONDS * WRITES_A_SECOND, (double)memory.PeakWorkingSetSize / 1e6);
     log_output("written to disk: %.1f KB a second, %.0f GB a day", written / SECONDS / 1e3,
                written / SECONDS * 86400.0 / 1e9);
     logger_stop(logger);
@@ -2175,4 +2515,99 @@ static void measure_deleting(Logger& logger, Bulk* bulk)
     log_output("the file: %lld pages, %lld of them free. After 10 min more: %lld",
                (long long)pages, (long long)ask("PRAGMA freelist_count"),
                (long long)ask("PRAGMA page_count"));
+}
+
+// 30,000 values of which one in so many changes each second, on a file with 30 million rows, run
+// for twice the time after which rows are moved. Of the second half: what was written.
+static int measure_moves(int every_s, int minutes)
+{
+    constexpr int TAGS = 30000;
+    std::vector<std::string> names;
+    std::vector<BulkLeaf> leaves;
+    for (int i = 0; i < TAGS; i++)
+    {
+        names.push_back("Tag_" + std::to_string(100000 + i));
+        leaves.push_back(leaf(names.back().c_str(), whole(0)));
+    }
+    fill_big(names, 30);
+
+    enum
+    {
+        LIVE_ONLY,
+        UNMOVED,
+        MOVED,
+        RUNS
+    };
+    double gb[RUNS] = {};
+    for (int run = 0; run < RUNS; run++)
+    {
+        int half_s = run == MOVED ? minutes * 60 : 300;
+        Logger logger;
+        logger_start(logger, PATH);
+        logger.move_after_ms = run == MOVED ? minutes * 60000 : INT_MAX;
+        Bulk* bulk = fake_bulk_find("P");
+        fake_bulk_layout(bulk, leaves);
+        for (Point& point : logger.points)
+        {
+            point.history = run != LIVE_ONLY;
+        }
+        IO_COUNTERS before = {};
+        for (int second = 0; second < 2 * half_s; second++)
+        {
+            if (second == half_s)
+            {
+                GetProcessIoCounters(GetCurrentProcess(), &before);
+            }
+            int64_t from = plc_monotonic_ms();
+            for (int i = second % every_s; i < TAGS; i += every_s)
+            {
+                fake_bulk_set_leaf(bulk, i, whole(second));
+            }
+            logger.next_write_ms = INT64_MAX;
+            logger_tick(logger);
+            if (run != LIVE_ONLY)
+            {
+                for (int index : logger.dirty)
+                {
+                    logger.points[index].dirty = false;
+                }
+                logger.dirty.clear();
+            }
+            flush(logger);
+            int64_t rest = std::max<int64_t>(0, 1000 - (plc_monotonic_ms() - from));
+            for (LoggerRecent& recent : logger.recent) // as if the whole second had gone by
+            {
+                recent.since_ms -= rest;
+            }
+        }
+        IO_COUNTERS after = {};
+        GetProcessIoCounters(GetCurrentProcess(), &after);
+        gb[run] = (double)(after.WriteTransferCount - before.WriteTransferCount) / half_s *
+                  86400.0 / 1e9;
+        logger_stop(logger);
+        if (run == UNMOVED) // or the next run would have these to move as well
+        {
+            run_sql("DELETE FROM tag_values_recent");
+        }
+    }
+
+    PROCESS_MEMORY_COUNTERS memory = {};
+    GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory));
+    int64_t start = plc_monotonic_ms();
+    Logger again;
+    logger_start(again, PATH);
+    int start_ms = (int)(plc_monotonic_ms() - start);
+    start = plc_monotonic_ms();
+    std::vector<HistoryRow> rows;
+    store_history(again.store, again.points[TAGS / 2], 100, rows);
+    int history_ms = (int)(plc_monotonic_ms() - start);
+    logger_stop(again);
+    log_output(
+        "%d rows a second, moved after %d min: GB a day: live table %.0f, recent table %.0f, "
+        "move %.0f, all %.0f; memory at most %.0f MB, %.1f million recent rows, started again "
+        "in %d ms, one history read in %d ms",
+        TAGS / every_s, minutes, gb[LIVE_ONLY], gb[UNMOVED], gb[MOVED] - gb[UNMOVED],
+        gb[LIVE_ONLY] + gb[MOVED], (double)memory.PeakWorkingSetSize / 1e6,
+        (double)ask("SELECT COUNT(*) FROM tag_values_recent") / 1e6, start_ms, history_ms);
+    return 0;
 }

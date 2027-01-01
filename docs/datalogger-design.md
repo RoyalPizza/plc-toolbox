@@ -104,15 +104,16 @@ screen polls.
   was held up for five seconds or more. Otherwise a flat line would claim something nobody saw.
   A clean stop writes it at once. After a kill the next start does, from when the logger was last alive.
 
-**Written in two steps, on purpose.** A value first goes to the end of a small table, `tag_values_recent`. Ten
-minutes later a point's rows are moved together into `tag_values_history`, which is kept in order of point and
+**Written in two steps, on purpose.** A value first goes to the end of a small table, `tag_values_recent`. An
+hour later a point's rows are moved together into `tag_values_history`, which is kept in order of point and
 time. Writing straight into that one meant a 4 KB page for every 20-byte row: about 2 TB a day at 3,000 rows a
 second, enough to wear out an SSD. One value's history is still read in one piece. The move is a little with
-every write, so nothing stands still for it.
+every write, so nothing stands still for it. An hour and not ten minutes, because that writes a third less in all;
+four hours save nothing more and make reading slower (numbers in `scada/data-logger/README.md`).
 
 **What writing over in place costs.** With 30,000 values the live table is about 1 MB, and as soon as a tenth of
-them change most of its pages do. So it is written whole every second: some 90 GB a day, as much as all the
-rest. It makes no difference whether a tenth change or all of them (86 GB), so small wobbles of analog values cost
+them change most of its pages do. So it is written whole every second: some 90 to 110 GB a day, more than
+all the rest. It makes no difference whether a tenth change or all of them (86 GB), so small wobbles of analog values cost
 nothing extra there. Values that arrive spread over the second cost up to four times that, one write for each
 quarter.
 
@@ -133,24 +134,40 @@ reads the PLCs: the history has everything, and no gap or change is lost by it. 
   wants `--yes`. A file from version 2 keeps the setting it had.
 - The limit goes by the computer's clock. One that is set years ahead while the logger runs deletes too much.
 
-**Counters** are logged as they are: no table of their own and no differences. The report works it out. Up adds
-the difference, and a drop is a reset, which adds the new value. What held at the start of the span is where it
-starts; if nothing was known then, the first good value is. `datalogger count` does this:
+**Counters** are logged as they are: no table of their own and no differences. The report works it out:
+
+- Up adds the difference.
+- One that runs over its highest number goes on from there: a drop from above 0 to below 0, by the size of a SINT,
+  INT, DINT or LINT. Any other drop is a reset, which adds the new value.
+- A span starts from the last good value before it, however old. So shifts next to each other add up to the whole,
+  and what was made while nobody looked counts when the next value comes.
+- A REAL total keeps its fraction. Without any value up to the end of the span nothing is known, which is not 0:
+  `known` is 0 then.
+
+`datalogger count` does this:
 
 ```sql
 WITH span AS (
-  SELECT t, value, status FROM (SELECT t, value, status FROM tag_values
-    WHERE point_id = :point AND t <= :from ORDER BY t DESC LIMIT 1)
+  SELECT t, value FROM (SELECT t, value FROM tag_values
+    WHERE point_id = :point AND status = 1 AND value IS NOT NULL AND t <= :from ORDER BY t DESC LIMIT 1)
   UNION ALL
-  SELECT t, value, status FROM tag_values WHERE point_id = :point AND t > :from AND t <= :to),
+  SELECT t, value FROM tag_values
+    WHERE point_id = :point AND status = 1 AND value IS NOT NULL AND t > :from AND t <= :to),
 steps AS (
-  SELECT value, LAG(value) OVER (ORDER BY t) AS before FROM span WHERE status = 1)
-SELECT SUM(CASE WHEN value >= before THEN value - before ELSE value END)
-FROM steps WHERE before IS NOT NULL;
+  SELECT value, LAG(value) OVER (ORDER BY t) AS before FROM span)
+SELECT COUNT(*) AS known, SUM(CASE
+  WHEN before IS NULL THEN 0
+  WHEN value >= before THEN value - before
+  WHEN value >= 0 OR typeof(value) = 'real' THEN value
+  WHEN before < 0 THEN 0
+  WHEN before < 128 AND value >= -128 THEN value - before + 256
+  WHEN before < 32768 AND value >= -32768 THEN value - before + 65536
+  WHEN before < 2147483648 AND value >= -2147483648 THEN value - before + 4294967296
+  ELSE (value + 9223372036854775807) + (9223372036854775807 - before) + 2 END) AS up
+FROM steps;
 ```
 
-What was made while nobody looked is counted when the next value comes. Whether a counter may also count down is
-still open: this takes that for a reset.
+Whether a counter may also count down is still open: this takes that for a reset.
 
 ## D7. Status, and the state of a PLC
 
@@ -161,7 +178,7 @@ file itself.
 | ---: | --- | --- |
 | 0 | never read | It was added, and no logger has tried yet. |
 | 1 | good | Read from the PLC. |
-| 2 | PLC offline | The PLC does not answer. Why is in `plc_states`. |
+| 2 | PLC offline | The PLC does not answer, which goes for all its values. Why is in `plc_states`. |
 | 3 | not found | The PLC answers, and has nothing by this name. A tag with External Access None shows as this too. |
 | 4 | refused | The PLC has it, but does not let it be read. |
 | 5 | can't be used | It is of a kind or size that can't be logged. |
@@ -173,7 +190,7 @@ file itself.
 
 ```sql
 SELECT c.name AS plc, p.name, v.value, v.changed,
-       CASE WHEN (SELECT MAX(alive) FROM runs) < :now_ms - 5000 THEN 6 ELSE v.status END AS status
+       CASE WHEN (SELECT alive FROM runs ORDER BY id DESC LIMIT 1) < :now_ms - 5000 THEN 6 ELSE v.status END AS status
 FROM tag_values_live v JOIN points p ON p.id = v.point_id JOIN plcs c ON c.id = p.plc_id
 WHERE p.tag_id IS NOT NULL;
 ```
@@ -207,7 +224,7 @@ Preferred: the PLC decides, and sets a bool.
 - When many come on at once, the first 20 in a second are printed, the rest as a number. All are recorded.
 - A tag can have several, which is how "high" and "very high" are done.
 - Each has a **title**, short, which is what an alarm screen shows, and a **description**, which may be empty.
-  Without a title it gets one from its tag and condition.
+  Without a title it gets one from its tag and condition, which follows when the condition is changed.
 - Each has a **severity** from the table `alarm_severities`: Low, Medium and High to begin with, each with a
   color. They can be added, renamed and recolored; one that an alarm has can't be removed.
 - Optional, off by default, because nearly every SCADA has them and a noisy value is unusable without: a
@@ -223,6 +240,7 @@ Preferred: the PLC decides, and sets a bool.
 - On startup, an alarm that is still on carries on as the same alarm. One that ended while the logger was
   off, or while the value was bad, ends when that is seen, and is marked so.
 - Removing an alarm keeps what it recorded.
+- Changing the condition of one that is on ends it, marked as not seen: it came on for another reason.
 - An alarm that is on ends, marked as not seen, when its tag is removed or its member is gone from the PLC:
   nothing could ever end it.
 - **An alarm or deadband that does nothing says so**, in the log and in `status`: its name matches nothing
@@ -265,7 +283,7 @@ SQLite in WAL mode, so that others can read it while the logger writes. Times ar
 | `tags` | group, the name as it was added, its `type` as last seen in the PLC (`DINT`, `DINT[200]`, a UDT's name; the logger fills it in), its `status`, and the `error` with it. |
 | `points` | Every value: PLC, `tag_id` (null when no tag asks for it any more), full name (`Pump1.Motor.Speed`), type (0 bool, 1 integer, 2 real, 3 string), and whether a history is kept. |
 | `tag_values_live` | `point_id`, `value`, `status`, `changed`, `status_changed`. |
-| `tag_values` | **The history, as a view**: `point_id`, `t`, `type`, `status`, `value`. Of `tag_values_history`, key `(point_id, t)` without a rowid, and `tag_values_recent`, the last ten to twenty minutes in the order written. |
+| `tag_values` | **The history, as a view**: `point_id`, `t`, `type`, `status`, `value`. Of `tag_values_history`, key `(point_id, t)` without a rowid, and `tag_values_recent`, the last hour in the order written. |
 | `status_codes` | The number, name and meaning of each status. |
 | `deadbands` | PLC, name, amount, and `problem`: why it does nothing, or empty. For that name and everything under it; the longest name wins. |
 | `history_names` | The same for what was set by hand: `history` (1, 0, or null) and `keep_days` (0 for ever, or null). |
@@ -278,10 +296,13 @@ SQLite in WAL mode, so that others can read it while the logger writes. Times ar
 
 - A file of version 2 is changed to version 3 when it is first opened, and an older program can't open it after
   that. Bad values become 6 where no run covers their time, and 2 otherwise; messages become titles.
+- A name that is set is kept in one form: `\Main.X` as `Program:Main.X`, `List[007]` as `List[7]`. Where a file has
+  both, they become one when it is next opened: the longer time and the smaller deadband win.
 - `status` = 1 without a value is a REAL that is not a number (NaN).
 - A point is found again by PLC and name, so its history goes on through program changes, a tag removed and
   added again, or a member that changed its type: every row has the type it was logged with.
-- Removing a tag or group keeps its history; values without one are removed with it. Removing a PLC deletes everything from it.
+- Removing a tag or group keeps its history; values without one are removed with it. Removing a PLC deletes everything from it,
+  in steps. If that is broken off, `meta` has `removing_plc`, and the next start or change of setup goes on with it.
 - If the computer's clock is set back, a point's next rows follow its last one by a millisecond each until
   the clock has caught up. Times never run backwards.
 

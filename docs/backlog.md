@@ -14,12 +14,12 @@ owner has not seen it), **done**.
 | 4 | Bulk reading for the data logger: tens of thousands of tags, UDTs (`library/src/bulk.hpp`) | review |
 | 6 | Virtual PLC in C++, and a simulator for each app | review |
 | 5a | Data logger, with its own simulator of six PLCs (`datalogger-design.md`) | review |
-| 7 | Alarms on the bits of packed DINTs, and loading thousands of alarms from a list | building |
+| 7 | Alarms on the bits of packed DINTs, and loading thousands of alarms from a list | review |
 | 9 | Members of one UDT added one by one are read as one | done |
-| 10 | A status code for every tag and value, in place of good/bad | building |
-| 11 | Alarm names, descriptions, and severities with colors | building |
-| 12 | Live and historical data kept apart | building |
-| 13 | Counters, from the history | building |
+| 10 | A status code for every tag and value, in place of good/bad | review |
+| 11 | Alarm names, descriptions, and severities with colors | review |
+| 12 | Live and historical data kept apart | review |
+| 13 | Counters, from the history | review |
 | 15 | The service reads the wear of its own SSD and raises an alarm | idea |
 | 8 | An app to set up the data logger | idea |
 | 14 | How the SCADA's programs fit together: one service, and screens that talk to it | design talk |
