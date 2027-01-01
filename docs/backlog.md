@@ -18,7 +18,8 @@ owner has not seen it), **done**.
 | 9 | Members of one UDT added one by one are read as one | building |
 | 10 | A status code for every tag and value, in place of good/bad | building |
 | 11 | Alarm names, descriptions, and severities with colors | building |
-| 12 | Short-term and long-term data | idea, the owner is explaining |
+| 12 | Live and historical data kept apart | building |
+| 13 | Counters | idea, the owner will explain |
 | 8 | An app to set up the data logger | idea |
 | 5 | SCADA: counters, colours, editor, runtime | idea, the owner will explain |
 
@@ -125,5 +126,14 @@ To find out on a real PLC: what a tag with External Access None looks like. Prob
 - The logger makes the alarms itself. A second service reading the database for that would be silly.
 - **No alarm begins unless the tag's status is good.** A lost connection gives bad status, never an alarm.
 - An alarm has a name, a description and a severity; a severity has a color. Plain tables, few joins.
-- Never two active at once: one that began and has not ended is the active one. Active and past ones are in
-  one table, as long as it is fast enough.
+- Never two active at once. Active and past ones are in two tables, see 12.
+
+## 12. Live and historical data
+
+- **Live data is one row per tag, overwritten.** It does not grow. Screens read it every second or so.
+- **Historical data is slow, for reports.** All alarms are historical. Values only where a tag is marked so;
+  off by default. Until now every change of every tag was kept.
+- **Alarms:** the active ones in one table, the cleared ones in another. An alarm moves at the moment it
+  clears, so it is always in exactly one of them and a screen never has to merge the two. The owner also
+  thought of moving them at midnight; this way there is no job that can be missed.
+- A year of data is another matter, to be thought about when it comes up.
