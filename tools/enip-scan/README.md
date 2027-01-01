@@ -122,14 +122,16 @@ adapter wants one.
 is a git submodule (`third-party/imgui`, v1.93.1): after cloning, run
 `git submodule update --init`.
 
-Without hardware: `python -I tools/fake_aentr.py` starts fake devices on 127.0.0.2-8,
-and `python -I tools/fake_aentr.py --print` prints a `devices.ini` for them.
+Without hardware: `bin\enip-scan-sim.exe devices` runs pretend devices on 127.0.0.2-8 until Ctrl+C,
+and `enip-scan-sim.exe devices --print` prints a `devices.ini` for them. `enip-scan-sim.exe web` runs
+adapter web pages (login: admin / secret). What each one does is at the top of
+`src/sim/sim_main.cpp`.
 
 ## Stress testing
 
 - `build.bat asan`: a debug build with AddressSanitizer in `bin\asan\` (memory errors stop it
   with a report).
-- `python -I tools/stress_devices.py --many 200` starts 200 healthy fake racks plus 12 hostile
+- `enip-scan-sim.exe stress --many 200` runs 200 healthy pretend racks plus 12 hostile
   devices (garbage, truncated, hanging, byte-at-a-time, corrupted, flooding replies);
   `--print` gives their `devices.ini`.
 - `enip-scan-tests.exe --fuzz 500000 [seed]` feeds random and corrupted bytes and text to every

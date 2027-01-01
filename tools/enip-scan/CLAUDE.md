@@ -58,15 +58,17 @@ src/gui/        bin\enip-scan.exe: gui_main (window, own title row as in Hanko, 
                 (the Read Web Pages window), theme
                 (Matsuri colours, network grid), app.rc
 src/tests/      bin\enip-scan-tests.exe: byte-level checks; --read, --find, --live
-tools/          fake_aentr.py: fake devices on 127.0.0.2-7 for testing without hardware;
-                fake_web.py: fake adapter web pages (--web, and the app's --test-web 8080);
-                make_icon.py: draws assets/enip-scan.ico (same logo as draw_logo)
+src/sim/        bin\enip-scan-sim.exe: pretend devices on loopback, for testing without hardware.
+                sim_device (what they hold, their CIP answers), sim_web (adapter web pages, for
+                --web and the app's --test-web 8080), sim_main (sockets, hostile devices). Shares
+                only log with the app: its own CIP code is what checks the app's
+tools/          make_icon.py: draws assets/enip-scan.ico (same logo as draw_logo)
 assets/         enip-scan.ico
 ```
 - `build.bat` or `build.bat release`. Warnings are errors.
 - `bin\enip-scan-tests.exe` after every change (exit code 1 on failure).
-- End to end without hardware: `python -I tools/fake_aentr.py` (background), then
-  `python -I tools/fake_aentr.py --print > fake.ini` and
+- End to end without hardware: `bin\enip-scan-sim.exe devices` (background), then
+  `bin\enip-scan-sim.exe devices --print > fake.ini` and
   `bin\enip-scan-tests.exe --live fake.ini <out folder>`.
 - UI check: `bin\enip-scan.exe --devices fake.ini --refresh --page devices|ports|modules
   --screenshot out.bmp --delay 2000`, plus `--sort <column> [--descending]` and

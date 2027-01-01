@@ -2,7 +2,8 @@
 setlocal enabledelayedexpansion
 
 rem Builds bin\enip-scan.exe (the app) and bin\enip-scan-tests.exe (checks, and --read/--live/
-rem --find from a console). "build.bat" for debug, "build.bat release" for optimized,
+rem --find from a console), and bin\enip-scan-sim.exe (pretend devices to test against).
+rem "build.bat" for debug, "build.bat release" for optimized,
 rem "build.bat asan" for a debug build with AddressSanitizer in bin\asan\ (stress testing).
 
 cd /d "%~dp0"
@@ -40,13 +41,16 @@ rem /we4062: a switch on an enum must handle every member.
 set OURS=%COMMON% %MODE% /W4 /WX /we4062
 set IMGUI_INCLUDE=/external:I third-party\imgui /external:I third-party\imgui\backends /external:W0
 
-rem Every .cpp under src: src\gui is the app, src\tests the test program, the rest is shared.
+rem Every .cpp under src: src\gui is the app, src\tests the test program, src\sim the simulator
+rem (which uses only log.cpp of the rest), everything else is shared.
 set SHARED=
 set SHARED_OBJ=
 set GUI=
 set GUI_OBJ=
 set TESTS=
 set TESTS_OBJ=
+set SIM=
+set SIM_OBJ=
 if exist obj\names.txt del obj\names.txt
 for /r src %%f in (*.cpp) do (
     set "FILE=%%f"
@@ -57,6 +61,9 @@ for /r src %%f in (*.cpp) do (
     ) else if not "!FILE:\src\tests\=!"=="!FILE!" (
         set TESTS=!TESTS! "%%f"
         set TESTS_OBJ=!TESTS_OBJ! obj\%%~nf.obj
+    ) else if not "!FILE:\src\sim\=!"=="!FILE!" (
+        set SIM=!SIM! "%%f"
+        set SIM_OBJ=!SIM_OBJ! obj\%%~nf.obj
     ) else (
         set SHARED=!SHARED! "%%f"
         set SHARED_OBJ=!SHARED_OBJ! obj\%%~nf.obj
@@ -83,7 +90,7 @@ rem Icon, version info and manifest. Paths in the .rc are from this folder.
 rc /nologo /I src /fo obj\app.res src\gui\app.rc
 if errorlevel 1 exit /b 1
 
-cl /c %OURS% %SHARED% %TESTS%
+cl /c %OURS% %SHARED% %TESTS% %SIM%
 if errorlevel 1 exit /b 1
 cl /c %OURS% %IMGUI_INCLUDE% %GUI%
 if errorlevel 1 exit /b 1
@@ -92,6 +99,8 @@ cl /c %COMMON% %MODE% /W0 /Ithird-party\imgui %IMGUI%
 if errorlevel 1 exit /b 1
 
 link %LINK_FLAGS% /SUBSYSTEM:CONSOLE /OUT:%OUT%\enip-scan-tests.exe %SHARED_OBJ% %TESTS_OBJ% %LIBS%
+if errorlevel 1 exit /b 1
+link %LINK_FLAGS% /SUBSYSTEM:CONSOLE /OUT:%OUT%\enip-scan-sim.exe %SIM_OBJ% obj\log.obj obj\file.obj obj\utf8.obj ws2_32.lib bcrypt.lib
 if errorlevel 1 exit /b 1
 link %LINK_FLAGS% /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:%OUT%\enip-scan.exe %SHARED_OBJ% %GUI_OBJ% %IMGUI_OBJ% obj\app.res %LIBS% gdi32.lib shell32.lib d3d11.lib dxgi.lib d3dcompiler.lib dwmapi.lib
 if errorlevel 1 exit /b 1

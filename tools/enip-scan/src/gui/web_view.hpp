@@ -42,7 +42,7 @@ void web_view_apply(const WebView& view, std::vector<DeviceReport>& reports);
 void web_view_draw(WebView& view, float dpi_scale, const std::string& snapshots_folder,
                    HWND notify, UINT message);
 
-// --test-web: opens the window ready to read tools/fake_web.py's adapters on port.
+// --test-web: opens the window ready to read enip-scan-sim's web adapters on port.
 void web_view_test(WebView& view, const std::vector<DeviceReport>& reports, int port);
 
 // Stops a running read and wipes the password (closing the program).

@@ -14,7 +14,7 @@
 //                save the window after the delay and quit (for checking the UI)
 //   --test-web <port>
 //                after a refresh, open Read Web Pages with every adapter selected and the fake
-//                login (tools/fake_web.py) filled in, on that port
+//                login (enip-scan-sim web) filled in, on that port
 //   --test-soak <count> [--snapshots <folder>]
 //                refresh count times back to back, showing a different page and opening
 //                Details each time, and log memory, handles, threads and CPU after each; then
