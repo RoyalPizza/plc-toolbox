@@ -85,7 +85,7 @@ means validating the safety functions again (S 43).
 | Button | What it does |
 | --- | --- |
 | VAL | Then arrows: time, date, battery, `d` display version, `C` CPU firmware version, CPU type (A 4975). |
-| DIAG | Shows errors. Arrows for the next one, OK for details (A 4976). |
+| DIAG | Shows how many errors. Down arrow for each one, then DIAG again for its number, then down arrow for d1 to d4 (A 4976). OK clears it, so write it down first. |
 | CFG | IP addresses and startup mode (A 4978). |
 | RUN | Starts and stops the program (A 4974). |
 | ESC | Leaves without saving. |
