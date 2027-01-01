@@ -71,7 +71,17 @@ void fake_bulk_layout(Bulk* bulk, const std::vector<BulkLeaf>& leaves)
             }
         }
         request.leaf_count = (int)bulk->leaves.size() - request.first_leaf;
-        request.error = request.leaf_count > 0 ? "" : "no such tag";
+        bool gone = request.leaf_count == 0;
+        if (gone && request.problem == BulkProblem::NONE)
+        {
+            request.problem = BulkProblem::NOT_FOUND;
+            request.error = "no such tag";
+        }
+        else if (!gone)
+        {
+            request.problem = BulkProblem::NONE;
+            request.error.clear();
+        }
     }
     bulk->coming.push_back({ BulkEventKind::LAYOUT, -1 });
 }
@@ -102,7 +112,30 @@ void fake_bulk_all_bad(Bulk* bulk)
     }
     for (size_t i = 0; i < bulk->requests.size(); i++)
     {
-        bulk->coming.push_back({ BulkEventKind::UPDATED, (int)i });
+        if (bulk->requests[i].leaf_count > 0)
+        {
+            bulk->coming.push_back({ BulkEventKind::UPDATED, (int)i });
+        }
+    }
+}
+
+void fake_bulk_problem(Bulk* bulk, const char* name, BulkProblem problem, const char* error)
+{
+    for (BulkRequest& request : bulk->requests)
+    {
+        if (request.name == name)
+        {
+            request.problem = problem;
+            request.error = error;
+        }
+    }
+}
+
+void fake_bulk_type(Bulk* bulk, const char* name, const char* type)
+{
+    for (BulkRequest& request : bulk->requests)
+    {
+        request.type = request.name == name ? type : request.type;
     }
 }
 

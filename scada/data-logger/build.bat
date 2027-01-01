@@ -38,7 +38,7 @@ echo [data-logger] src\sim
 cl %PLC_CFLAGS% %INCLUDES% src\sim\*.cpp /Foobj\sim\ /Fdobj\sim\sim.pdb
 if not "%errorlevel%"=="0" exit /b 1
 
-set "LOGGER=obj\decide.obj obj\store.obj obj\logger.obj"
+set "LOGGER=obj\decide.obj obj\store.obj obj\logger.obj obj\list_file.obj"
 link %PLC_LDFLAGS% /OUT:bin\datalogger.exe /PDB:obj\datalogger.pdb /ILK:obj\datalogger.ilk obj\main.obj %LOGGER% %LIBRARY%\obj\plc.lib winmm.lib ws2_32.lib
 if not "%errorlevel%"=="0" exit /b 1
 link %PLC_LDFLAGS% /OUT:bin\data-logger-tests.exe /PDB:obj\data-logger-tests.pdb /ILK:obj\data-logger-tests.ilk obj\tests\logger_tests.obj obj\tests\fake_bulk.obj %LOGGER% %LIBRARY%\obj\plc.lib

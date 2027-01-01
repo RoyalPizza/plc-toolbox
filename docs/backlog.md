@@ -20,6 +20,7 @@ owner has not seen it), **done**.
 | 11 | Alarm names, descriptions, and severities with colors | building |
 | 12 | Live and historical data kept apart | building |
 | 13 | Counters, from the history | building |
+| 15 | The service reads the wear of its own SSD and raises an alarm | idea |
 | 8 | An app to set up the data logger | idea |
 | 14 | How the SCADA's programs fit together: one service, and screens that talk to it | design talk |
 | 5 | SCADA: screens, colours, editor, runtime | idea, the owner will explain |
@@ -206,3 +207,6 @@ Packed alarm DINTs are sent like any other value, so a screen can colour by a st
 bits, and a site can mix both. Names and alarm texts go once, on connecting.
 
 A one-page guide to sizing a site is wanted at the end. The facts for it are collected in `scada-sizing.md`.
+
+Sizes for the benchmarks, from the owner: 20,000, 50,000, **100,000** and 300,000 tags, with 5, 20 and 50
+screens.

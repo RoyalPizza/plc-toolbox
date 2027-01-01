@@ -17,11 +17,12 @@ struct LoggerPlc
     Bulk* bulk = nullptr; // null when it has no tags
     // By folded name: a PLC takes no notice of case.
     std::unordered_map<std::string, int> points_by_name;
-    std::unordered_map<std::string, int> deadbands;    // index in the configuration
-    std::unordered_map<std::string, int> first_alarms; // the rest by next_on_point
+    std::unordered_map<std::string, int> deadbands; // index in the configuration
+    std::unordered_map<std::string, int> by_hand;   // history set on or off
+    std::unordered_map<std::string, int> days;      // how long set
     std::vector<int> tag_of_request;
+    std::unordered_map<std::string, int> requests_by_name; // folded
     std::vector<int> point_of_leaf; // -1 for one that another tag logs already
-    std::vector<std::string> request_errors;
     bool state_known = false;
     bool up = false;
     BulkMode mode = BulkMode::UNKNOWN;
@@ -42,6 +43,7 @@ struct LoggerRecent
 struct LoggerCounts
 {
     int64_t changes = 0;
+    int64_t logged = 0;
     int64_t reads = 0;
     int longest_pass_ms = 0;
     int longest_write_ms = 0;
@@ -55,8 +57,10 @@ struct Logger
     std::vector<LoggerPlc> plcs;
     std::vector<Point> points;
     std::vector<Alarm> alarms; // the configuration's, running
-    std::vector<Row> pending;  // not in the file yet, from pending_at on
+    std::unordered_map<int64_t, int> alarms_by_id;
+    std::vector<Row> pending; // not in the file yet, from pending_at on
     size_t pending_at = 0;
+    std::vector<int> dirty;           // points whose row in tag_values_live is to be written
     std::vector<LoggerRecent> recent; // from recent_at on
     size_t recent_at = 0;
     int64_t forgotten_to = 0; // recent rows before this are gone
@@ -65,15 +69,24 @@ struct Logger
     int64_t last_look_ms = 0; // when the loop was last seen to run; monotonic
     int64_t last_look_wall_ms = 0;
     int64_t next_write_ms = 0; // monotonic
+    int64_t next_alive_ms = 0; // when to say so at the latest that the logger runs
     int64_t next_busy_ms = 0;
     bool write_failed = false; // said so already
 
     // Deleting what is older than is kept: every few hours, once through all the points.
-    int64_t next_purge_ms = 0;   // monotonic
-    int64_t purge_before_ms = 0; // wall clock; 0 when no round is under way
-    size_t purge_at = 0;         // the next point
-    int64_t purged = 0;          // rows, in this round
+    int64_t next_purge_ms = 0; // monotonic
+    int64_t purge_now_ms = 0;  // wall clock; 0 when no round is under way
+    size_t purge_at = 0;       // the next point
+    int64_t purged = 0;        // rows, in this round
     LoggerCounts counts;
+
+    // Alarms in this second: the first few are told of one by one, the rest as a number.
+    int64_t told_since_ms = 0;
+    int alarms_told = 0;
+    int more_began = 0;
+    int more_ended = 0;
+    int errors_told = 0;
+    int more_errors = 0;
 
     // Changed by the tests only.
     int move_after_ms = 600000;   // from the recent table to where values stay, a point's together

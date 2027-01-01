@@ -2,18 +2,20 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static bool is_number(const BulkValue& value, double& number);
 static bool condition_holds(const Alarm& alarm, double number);
 static bool condition_is_over(const Alarm& alarm, double number);
 
-bool decide_changed(const BulkValue& last, const BulkValue& now, double deadband)
+bool decide_changed(const BulkValue& last, LogStatus last_status, const BulkValue& now,
+                    LogStatus status, double deadband)
 {
-    if (last.good != now.good)
+    if (last_status != status)
     {
         return true;
     }
-    if (!now.good)
+    if (status != LogStatus::GOOD)
     {
         return false;
     }
@@ -107,6 +109,41 @@ AlarmChange decide_alarm(Alarm& alarm, const BulkValue& value, int64_t now_ms, i
     return AlarmChange::BEGAN;
 }
 
+bool decide_split_bit(const std::string& full_name, std::string& name, int& bit)
+{
+    size_t dot = full_name.rfind('.');
+    size_t digits = dot == std::string::npos ? 0 : full_name.size() - dot - 1;
+    bool is_bit = dot != 0 && (digits == 1 || digits == 2) &&
+                  full_name.find_first_not_of("0123456789", dot + 1) == std::string::npos;
+    name = is_bit ? full_name.substr(0, dot) : full_name;
+    bit = is_bit ? atoi(full_name.c_str() + dot + 1) : -1;
+    return is_bit;
+}
+
+std::string decide_alarm_name(const Alarm& alarm)
+{
+    return alarm.bit < 0 ? alarm.name : alarm.name + "." + std::to_string(alarm.bit);
+}
+
+std::string decide_alarm_fault(const Alarm& alarm)
+{
+    bool true_or_false = alarm.kind == AlarmKind::ON_TRUE || alarm.kind == AlarmKind::ON_FALSE;
+    if (alarm.bit >= 64)
+    {
+        return "there is no bit " + std::to_string(alarm.bit) + " in any integer";
+    }
+    if (alarm.bit >= 0 && !true_or_false)
+    {
+        return "a bit is only true or false";
+    }
+    if (alarm.kind == AlarmKind::OUTSIDE &&
+        alarm.low + alarm.deadband > alarm.high - alarm.deadband)
+    {
+        return "with these limits and deadband the alarm could never end";
+    }
+    return "";
+}
+
 std::string decide_fold(const std::string& name)
 {
     bool in_program = !name.empty() && name[0] == '\\';
@@ -125,11 +162,72 @@ std::string decide_fold(const std::string& name)
     return folded;
 }
 
+int decide_longest_part(const std::unordered_map<std::string, int>& names,
+                        const std::string& folded)
+{
+    std::string part = names.empty() ? std::string() : folded;
+    while (!part.empty())
+    {
+        auto found = names.find(part);
+        if (found != names.end())
+        {
+            return found->second;
+        }
+        size_t cut = part.find_last_of(".[");
+        part.resize(cut == std::string::npos ? 0 : cut);
+    }
+    return -1;
+}
+
 bool decide_is_under(const std::string& name, const std::string& tag)
 {
     size_t length = tag.size();
     return name.compare(0, length, tag) == 0 &&
            (name.size() == length || name[length] == '.' || name[length] == '[');
+}
+
+const char* decide_status_name(LogStatus status)
+{
+    switch (status)
+    {
+        case LogStatus::NEVER_READ:
+            return "never read";
+        case LogStatus::GOOD:
+            return "good";
+        case LogStatus::OFFLINE:
+            return "PLC offline";
+        case LogStatus::NOT_FOUND:
+            return "not found";
+        case LogStatus::REFUSED:
+            return "refused";
+        case LogStatus::UNUSABLE:
+            return "can't be used";
+        case LogStatus::LOGGER_OFF:
+            return "logger was off";
+    }
+    return "?";
+}
+
+const char* decide_status_meaning(LogStatus status)
+{
+    switch (status)
+    {
+        case LogStatus::NEVER_READ:
+            return "It was added, and no logger has tried to read it yet.";
+        case LogStatus::GOOD:
+            return "Read from the PLC.";
+        case LogStatus::OFFLINE:
+            return "The PLC does not answer. Why is in plc_states.";
+        case LogStatus::NOT_FOUND:
+            return "The PLC answers, and has nothing by this name.";
+        case LogStatus::REFUSED:
+            return "The PLC has it, but does not let it be read.";
+        case LogStatus::UNUSABLE:
+            return "It is of a kind or size that can't be logged.";
+        case LogStatus::LOGGER_OFF:
+            return "No logger ran, or it was held up, so nobody looked.";
+    }
+    return "?";
 }
 
 const char* decide_kind_name(AlarmKind kind)
@@ -150,18 +248,15 @@ const char* decide_kind_name(AlarmKind kind)
     return "?";
 }
 
-const char* decide_severity_name(Severity severity)
+std::string decide_title(const Alarm& alarm)
 {
-    switch (severity)
-    {
-        case Severity::LOW:
-            return "low";
-        case Severity::MEDIUM:
-            return "medium";
-        case Severity::HIGH:
-            return "high";
-    }
-    return "?";
+    return decide_alarm_name(alarm) + " " + decide_condition_text(alarm);
+}
+
+bool decide_is_color(const std::string& text)
+{
+    return text.size() == 7 && text[0] == '#' &&
+           text.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos;
 }
 
 std::string decide_condition_text(const Alarm& alarm)
@@ -210,6 +305,11 @@ std::string decide_value_text(const BulkValue& value)
             return "\"" + value.text + "\"";
     }
     return "?";
+}
+
+std::string decide_value_text(const BulkValue& value, LogStatus status)
+{
+    return status == LogStatus::GOOD ? decide_value_text(value) : decide_status_name(status);
 }
 
 static bool is_number(const BulkValue& value, double& number)
