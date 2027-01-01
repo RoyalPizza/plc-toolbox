@@ -48,9 +48,6 @@ PLCs of `test/library`: long recordings, writes, browse, reconnecting.
 
 ## Ask the owner
 
-- Data logger: when should old values be deleted? Nothing is, yet. And is it fine to stop it to change its
-  setup?
-- Station: a bool Clear cannot say which number it clears. Add a `ClearNumber` DINT to the UDT?
 - Do the lanes work for them, or should something about them change? They called it a prototype.
 
 ## Settled by the owner (2026-12-24), do not ask again

@@ -370,4 +370,8 @@ Raised by the implementation and still open. None of them block milestone 2:
   simulator on it: a program for one purpose, not a general one with settings for everybody.
 
 **Settled 2027-01-01 (the data logger):** in `datalogger-design.md`. D10 there has the routes not taken, and
-which choices were ours to make and may change.
+which choices were ours to make and may change. The owner settled two more the same day: how long old
+values are kept is a setting in the logger's file, and stopping the logger to change its setup is fine.
+
+**Settled 2027-01-01 (the station):** Clear stays a plain bool. The PLC reads it and wipes the number, and the
+station sees that on its next read. It is a test app; no `ClearNumber`.
