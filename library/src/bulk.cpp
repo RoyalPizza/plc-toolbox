@@ -440,6 +440,8 @@ static void place_slot(Bulk* bulk, BulkSlot& slot);
 static int new_read(Bulk* bulk, const std::string& path, int rate, uint16_t type, uint32_t bytes);
 static bool grow_read(Bulk* bulk, int read, uint32_t end, uint32_t size);
 static void group_slots(BulkLayout& layout);
+static std::string atomic_name(uint16_t type, bool array);
+static std::string target_type(const Bulk* bulk, const BulkTarget& target);
 static void plan_request(Bulk* bulk, int request);
 static bool fail(BulkReason& reason, BulkProblem problem, const std::string& text);
 static bool find_target(Bulk* bulk, const std::string& name, BulkTarget& target,
@@ -830,7 +832,7 @@ static void add_listed(const std::string& scope, const BulkSymbol& entry,
     }
     if (!structure)
     {
-        listed.type = bits ? "BOOL" : abcip_cip_type_name(entry.type & 0xFF);
+        listed.type = atomic_name(entry.type, count > 0);
     }
     out.push_back(listed);
     definitions.push_back(structure ? (uint16_t)(entry.type & TYPE_ID_MASK) : (uint16_t)0);
@@ -1666,6 +1668,7 @@ static void begin_plan(Bulk* bulk)
     {
         request.first_leaf = 0;
         request.leaf_count = 0;
+        request.type.clear();
         request.error.clear();
         request.problem = BulkProblem::NONE;
         request.note.clear();
@@ -1829,6 +1832,44 @@ static void group_slots(BulkLayout& layout)
     layout.slots.swap(grouped);
 }
 
+// An array of DWORD is what the PLC makes of an array of BOOL.
+static std::string atomic_name(uint16_t type, bool array)
+{
+    return array && (type & 0xFF) == CIP_DWORD ? "BOOL" : abcip_cip_type_name(type & 0xFF);
+}
+
+// "DINT", "REAL[4,8]", or a UDT's name.
+static std::string target_type(const Bulk* bulk, const BulkTarget& target)
+{
+    if (target.bit >= 0)
+    {
+        return "BOOL";
+    }
+
+    bool array = target.dimension_count > 0;
+    bool structure = (target.type & TYPE_STRUCTURE) != 0;
+    std::string text;
+    if (structure)
+    {
+        auto entry = bulk->definitions.find(target.type & TYPE_ID_MASK);
+        bool named = entry != bulk->definitions.end() && !entry->second.name.empty();
+        text = named ? entry->second.name : "a structure";
+    }
+    else
+    {
+        text = atomic_name(target.type, array);
+    }
+    bool bits = !structure && array && (target.type & 0xFF) == CIP_DWORD;
+    for (int d = 0; d < target.dimension_count; d++)
+    {
+        uint64_t size =
+            (uint64_t)target.dimensions[d] * (bits && d == target.dimension_count - 1 ? 32 : 1);
+        text += d == 0 ? "[" : ",";
+        text += size > 0 ? std::to_string(size) : ""; // a PLC that does not tell
+    }
+    return array ? text + "]" : text;
+}
+
 static void plan_request(Bulk* bulk, int index)
 {
     BulkRequest& request = bulk->next.requests[index];
@@ -1839,6 +1880,7 @@ static void plan_request(Bulk* bulk, int index)
     BulkReason reason;
     if (find_target(bulk, request.name, target, reason))
     {
+        request.type = target_type(bulk, target);
         expand(bulk, index, target, 0);
     }
     request.leaf_count = (int)bulk->next.leaves.size() - request.first_leaf;
