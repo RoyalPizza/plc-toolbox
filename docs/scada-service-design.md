@@ -51,7 +51,7 @@ Little-endian. Each begins with its size in bytes (4) and its kind (1). To the b
 
 ## S5. Two designs, to be compared
 
-The owner wants numbers before choosing, and may drop either.
+Both are built; the numbers are in S11. The owner chooses, and the other goes.
 
 - **1, direct:** screens connect to the data logger (S1 to S4).
 - **2, a service in between:** a small program of its own reads the logger's SQLite file, keeps the values in
@@ -66,6 +66,25 @@ moment, a value can be two seconds late or more. So nothing runs on a clock of i
 a round of reading is done, the service in between looks every few milliseconds whether the file changed
 (`PRAGMA data_version`, which costs next to nothing and needs no pipe), and reads and sends at once. **(our
 choice)** Design 1 sends when a round is done as well. What is left of the delay is measured.
+
+**When a round is done. (our choice)** Every PLC with the same rate begins its round at the same moment, on whole
+multiples of the rate. When all have answered, that is the moment, once a second. A PLC that is away is not
+waited for, and one that is slow for half a second at most: its values then come with the next update.
+
+**How they are built**
+
+| | 1, direct | 2, a service in between |
+| --- | --- | --- |
+| Turned on by | `datalogger serve <file> <port>` | `datalogger save-live <file> 1`, and `relay <file>` |
+| Code | `scada/data-logger/src/serve.cpp` | `scada/relay/src/main.cpp`, and the marks in `serve.cpp` |
+| How things are now is saved | every 60 s and at a clean stop, `save-live` | every second, it is how the values get across |
+| The logger dies | the connections close at once, and every screen knows | the relay sees no sign of life for 3.5 s, and tells the screens that nothing is live |
+| The service dies | the same: it is the logger | the connections close, logging goes on |
+
+- In design 1 the screens come first and the file after, in the next pass of the loop.
+- In design 2 the logger writes `live_round` in `meta` when a round is whole in the file, and `live_list`, which
+  changes whenever there are other values. The relay reads only whole rounds, each in one view of the file.
+- In design 2 the relay can also be on for a logger that has a port: both can run at once, and the test does that.
 
 ## S6. The pretend screens
 
@@ -90,6 +109,9 @@ and 300,000 values, a tenth of them changing every second. 100,000 is the one th
 - one slow and one frozen screen: does anybody else notice;
 - the service stopped and started again: how long until every screen is right.
 
+`scada-compare.exe` does it, with the real programs. Every value of its simulated PLCs is the time at which it
+last changed, so the delay of every single change is counted, from the PLC to the screen.
+
 First on one computer, then over a real network between two.
 
 At 9 bytes a value, 100,000 values to 50 screens are 45 MB a second, and 300,000 are 135: more than gigabit
@@ -104,7 +126,7 @@ carries. Updates are skipped then, and nothing else may suffer.
 | `src/feed.hpp`, `.cpp` | The service's side: the port, the screens, packing. Knows nothing of SQLite, PLCs or the logger |
 | `src/messages.hpp`, `.cpp` | The bytes of S4, for both sides |
 | `src/screen.hpp`, `.cpp` | A screen's side: connects, takes the list and the updates, checks them. The real screens will use it too |
-| `src/sim/` | `screen-sim`, `feed-stand-in` (a service with made-up values) and `feed-bench`, which conducts them |
+| `src/sim/` | `screen-sim`, `feed-stand-in` (a service with made-up values) and `feed-bench`, which conducts them; `feed-plcs` (simulated PLCs) and `scada-compare`, which conducts the real programs |
 | `src/tests/` | `feed-tests` |
 
 A program that serves screens compiles `feed.cpp` and `messages.cpp` itself. `library/src/net.hpp` gained a
@@ -156,4 +178,4 @@ is not in it.
 - **Started again:** 20 screens with 100,000 values are right 0.2 s after the service starts, when their next
   knock comes soon. They knock once a second.
 
-Not measured yet: a real network, either of the two designs, and logging beside it.
+The two designs with the real programs: S11. A real network is not measured yet.

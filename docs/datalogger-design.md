@@ -116,6 +116,11 @@ rest. It makes no difference whether a tenth change or all of them (86 GB), so s
 nothing extra there. Values that arrive spread over the second cost up to four times that, one write for each
 quarter.
 
+**Or only once in a while.** When the logger feeds the screens itself (`serve`, `docs/scada-service-design.md`),
+nobody needs the live table every second. It is then written every 60 seconds and at a clean stop, or as often as
+`save-live` says; the history and the alarms as always. After a kill it is that much behind, until the next start
+reads the PLCs: the history has everything, and no gap or change is lost by it. **(our choice)**
+
 **How long it is kept** is a setting in the file:
 
 - Values 30 days and alarms that are over 30 days in a new file. A tag, or any name below a UDT or array, can
@@ -173,6 +178,8 @@ FROM tag_values_live v JOIN points p ON p.id = v.point_id JOIN plcs c ON c.id = 
 WHERE p.tag_id IS NOT NULL;
 ```
 
+- With `serve` or `save-live` the table may be a minute old, and a screen that reads the file is the wrong way
+  then: it should use the port.
 - PLC in program mode: it still answers, so values stay good, and the PLC carries a warning.
   **(our choice)** The values are what is in the PLC; marking them bad would put a hole in every trend.
 - Every change of a PLC's state is kept with its time.
@@ -252,7 +259,7 @@ SQLite in WAL mode, so that others can read it while the logger writes. Times ar
 
 | Table | Holds |
 | --- | --- |
-| `meta` | `kind` = `datalogger`, `schema_version` = 3, `keep_days` and `keep_alarm_days` (0: for ever). |
+| `meta` | `kind` = `datalogger`, `schema_version` = 3, `keep_days` and `keep_alarm_days` (0: for ever). When set: `serve_port`, `serve_address`, `live_seconds`. Written at the end of a round while `live_seconds` is above 0: `live_round`, when that was, and `live_list`, which changes when there are other values. |
 | `plcs` | name, address, and how busy its connection is in percent. |
 | `groups` | PLC, name, `period_ms`. |
 | `tags` | group, the name as it was added, its `type` as last seen in the PLC (`DINT`, `DINT[200]`, a UDT's name; the logger fills it in), its `status`, and the `error` with it. |
