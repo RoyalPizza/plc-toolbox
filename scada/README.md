@@ -9,6 +9,7 @@ a draft, and each `hmi-` project below is a compiling stub (about 20 lines each)
 | Project | What it will be |
 | --- | --- |
 | [`data-logger`](data-logger/README.md) | Polls PLCs, writes what changed to a SQLite file, raises alarms. Built on the repo's shared `library/`. |
+| [`feed`](feed/README.md) | Live values and alarms from the service to its screens, and pretend screens to measure it with. |
 | `hmi-library` | Shared code: project model, tags, expressions, the play/run path. Most of the code goes here. |
 | `hmi-editor` | Desktop editor for screens and projects. |
 | `hmi-cli` | Command-line tool. Can build a whole project without the editor, and is the test harness. |
@@ -23,7 +24,7 @@ The four `hmi-` executables link `hmi-library`.
 scada\build.bat [debug|release|clean]
 ```
 
-`hmi-library` builds first, then the four `hmi-` executables, then `data-logger`. Each project also has its own
+`hmi-library` builds first, then the four `hmi-` executables, then `data-logger` and `feed`. Each project also has its own
 `build.bat`. Output goes to each project's `bin\`: `<name>.exe` for release,
 `<name>_debug.exe` for debug.
 
@@ -35,4 +36,4 @@ ImGui's **docking** branch, and `hmi-library` uses tomlc17.
 
 ## Docs
 
-Design: `docs/datalogger-design.md` for the data logger, `docs/scada-design.md` for the HMI.
+Design: `docs/datalogger-design.md` for the data logger, `docs/scada-service-design.md` for the feed, `docs/scada-design.md` for the HMI.

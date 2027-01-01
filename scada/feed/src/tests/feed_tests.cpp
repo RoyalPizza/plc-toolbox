@@ -4,6 +4,7 @@
 //     feed-tests.exe              everything, as parts side by side
 //     feed-tests.exe <part>       basics, hostile, crowd or trouble
 
+#include "bench_link.hpp"
 #include "feed.hpp"
 #include "log.hpp"
 #include "messages.hpp"
@@ -22,6 +23,12 @@
 #include <vector>
 
 constexpr const char* ADDRESS = "127.0.8.10";
+constexpr int NUMBERS = 9999;
+#ifdef __SANITIZE_ADDRESS__
+constexpr int TROUBLE_TAGS = 6000; // checking them all takes long in such a build
+#else
+constexpr int TROUBLE_TAGS = 30000;
+#endif
 constexpr int ALL = 64 * 1024 * 1024; // bytes a tick: no limit
 #ifdef NDEBUG
 constexpr int SMOOTH_PASS_US = 20000;
@@ -76,7 +83,9 @@ static void test_restart();
 static void test_silence();
 static void test_hostile_screens();
 static void test_hostile_service();
+static void test_hostile_orders();
 static void test_crowd();
+static void test_very_many();
 static void test_coming_and_going();
 static void test_slow_and_frozen();
 
@@ -104,10 +113,12 @@ int main(int argc, char** argv)
     {
         test_hostile_screens();
         test_hostile_service();
+        test_hostile_orders();
     }
     else if (part == "crowd")
     {
         test_crowd();
+        test_very_many();
         test_coming_and_going();
     }
     else if (part == "trouble")
@@ -204,7 +215,7 @@ static void stop(Service& service)
     service = Service();
 }
 
-// kind: another one gives other names and types.
+// kind: another one gives other names and types. NUMBERS: no strings, for very many.
 static void make_list(Service& service, int tags, int kind)
 {
     service.list = FeedList();
@@ -214,7 +225,7 @@ static void make_list(Service& service, int tags, int kind)
     {
         FeedTag tag;
         tag.plc = i % 2;
-        tag.type = (FeedType)((i + kind) % 4);
+        tag.type = (FeedType)((i + kind) % (kind == NUMBERS ? 3 : 4));
         tag.name = "K" + std::to_string(kind) + "_" + std::to_string(i);
         service.list.tags.push_back(tag);
     }
@@ -696,6 +707,58 @@ static void test_hostile_service()
     check(longest < SMOOTH_PASS_US, "and none of them for long");
 }
 
+// What screen-sim --wait hears from a computer that is not our bench.
+static void test_hostile_orders()
+{
+    bool bounded = true;
+    int taken = 0;
+    for (int i = 0; i < 200000; i++)
+    {
+        MessageBytes bytes;
+        link_begin(bytes, LinkKind::RUN);
+        link_put_run(bytes, { .port = 47110, .screens = 5, .slow = 1, .seconds = 3 });
+        for (uint32_t hits = next_random() % 4; hits > 0; hits--)
+        {
+            bytes[MESSAGE_HEADER + next_random() % (bytes.size() - MESSAGE_HEADER)] =
+                (uint8_t)next_random();
+        }
+        bytes.resize(bytes.size() - (next_random() % 5 == 0 ? next_random() % 20 : 0));
+        MessageReader reader = { .data = bytes.data(),
+                                 .size = bytes.size(),
+                                 .at = MESSAGE_HEADER };
+        LinkRun run;
+        if (link_take_run(reader, run))
+        {
+            taken++;
+            bounded = bounded && run.screens + run.slow + run.frozen <= LINK_MOST_SCREENS &&
+                      run.seconds <= LINK_MOST_SECONDS && run.port < 65536;
+        }
+    }
+    check(bounded && taken > 0 && taken < 200000, "an order out of bounds is not taken");
+
+    int listener = net_listen(ADDRESS, port);
+    LinkPipe pipe;
+    pipe.sock = net_connect_begin(ADDRESS, port);
+    int other = -1;
+    while (other < 0)
+    {
+        other = net_accept(listener);
+    }
+    const unsigned char endless[] = { 0xFF, 0xFF, 0xFF, 0x7F, 102 };
+    net_send(other, endless, (int)sizeof(endless));
+    MessageBytes message;
+    int got = 0;
+    for (int i = 0; i < 200 && got == 0; i++)
+    {
+        got = link_receive(pipe, message);
+        net_sleep(1);
+    }
+    check(got == -1, "nor a message without an end");
+    net_close(other);
+    net_close(pipe.sock);
+    net_close(listener);
+}
+
 // ---------------------------------------------------------------------------
 //  Many screens.
 // ---------------------------------------------------------------------------
@@ -713,6 +776,33 @@ static void test_crowd()
     log_output("  50 screens: %d bytes an update, longest pass %d us",
                feed_status(service.feed).update_bytes, (int)service.longest_us);
     check(service.longest_us < SMOOTH_PASS_US, "the service's loop is never held up");
+    for (ScreenData& screen : screens)
+    {
+        screen_close(screen);
+    }
+    stop(service);
+}
+
+// 300,000 names to screens that all come at once.
+static void test_very_many()
+{
+    Service service;
+    int64_t before = clock_us();
+    start(service, 300000, NUMBERS);
+    int64_t list_us = clock_us() - before;
+    std::vector<ScreenData> screens(8);
+    for (ScreenData& screen : screens)
+    {
+        screen_init(screen, ADDRESS, port);
+    }
+    int64_t began = plc_monotonic_ms();
+    check(feed_until(service, screens, 2, 60000), "300,000 values and their names");
+    log_output(
+        "  300,000 values: list %d ms to make and pack, %.1f MB; 8 screens right after %d ms; "
+        "longest pass %d us",
+        (int)(list_us / 1000), feed_status(service.feed).list_bytes / 1e6,
+        (int)(plc_monotonic_ms() - began), (int)service.longest_us);
+    check(service.longest_us < SMOOTH_PASS_US, "the names do not hold up the loop");
     for (ScreenData& screen : screens)
     {
         screen_close(screen);
@@ -773,7 +863,7 @@ static void test_coming_and_going()
 static void test_slow_and_frozen()
 {
     Service service;
-    start(service, 30000, 0);
+    start(service, TROUBLE_TAGS, 0);
     std::vector<ScreenData> screens(6);
     for (ScreenData& screen : screens)
     {
@@ -813,11 +903,11 @@ static void test_slow_and_frozen()
                 right = right && (event != ScreenEventKind::UPDATE || is_right(screens[i]));
             }
         }
-        if (now >= slow_next) // about 600 KB/s: less than it is sent
+        if (now >= slow_next) // a fifth of what is sent
         {
             slow_next = now + 50;
             events.clear();
-            screen_tick(slow, slow.updates > 0 ? 30000 : ALL, events);
+            screen_tick(slow, slow.updates > 0 ? TROUBLE_TAGS : ALL, events);
             for (ScreenEventKind event : events)
             {
                 if (event == ScreenEventKind::UPDATE)

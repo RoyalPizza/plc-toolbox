@@ -30,6 +30,7 @@ struct LinkRun
     uint32_t slow = 0;    // take an update in two and a half seconds
     uint32_t frozen = 0;  // take nothing after the second update
     uint32_t seconds = 0; // measured, after every good screen is right
+    uint32_t network = 0; // all of them together take at most so many MB a second; 0 for no limit
 };
 
 // Of the good screens, unless it says otherwise.
@@ -39,7 +40,7 @@ struct LinkResult
     int64_t updates = 0;
     int64_t wrong = 0; // updates that were older than the one before, or by another list, and
                        // values that went back in time
-    int64_t lost = 0; // connections, or more than 3 s without an update
+    int64_t lost = 0;  // connections, or more than 3 s without an update
     int64_t bytes = 0;
     int64_t samples = 0; // delays: from a value's change to a screen having it
     int64_t delay_usual_us = 0;

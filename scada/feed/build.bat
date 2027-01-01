@@ -31,14 +31,14 @@ set "MORE="
 if /i not "%~1"=="asan" goto compile
 set "PLC_CFLAGS=%PLC_CFLAGS% /fsanitize=address"
 set "PLC_LDFLAGS=/nologo /DEBUG /INCREMENTAL:NO"
-set "MORE=%LIBRARY%\src\net.cpp"
+set "MORE=%LIBRARY%\src\net.cpp %LIBRARY%\src\log.cpp %LIBRARY%\src\utf8.cpp"
 
 :compile
 echo [feed] src
 cl %PLC_CFLAGS% /Isrc /Isrc\sim /I%LIBRARY%\src src\*.cpp src\sim\*.cpp src\tests\*.cpp %MORE% /Foobj\ /Fdobj\feed.pdb
 if not "%errorlevel%"=="0" exit /b 1
 set "NET="
-if /i "%~1"=="asan" set "NET=obj\net.obj"
+if /i "%~1"=="asan" set "NET=obj\net.obj obj\log.obj obj\utf8.obj"
 set "LIBS=%NET% %LIBRARY%\obj\plc.lib winmm.lib ws2_32.lib psapi.lib"
 set "FEED=obj\feed.obj obj\messages.obj"
 set "SCREENS=obj\screen.obj obj\messages.obj obj\pretend.obj obj\bench_link.obj"

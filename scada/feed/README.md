@@ -1,0 +1,37 @@
+# feed
+
+Sends every live value and every active alarm of a service to its screens, once a second, over TCP. Design,
+messages and numbers: [docs/scada-service-design.md](../../docs/scada-service-design.md).
+
+`src/feed.hpp` is the service's side, `src/screen.hpp` a screen's. Neither waits for anything. No program for a
+site uses them yet.
+
+**There is no password.** Whoever reaches the port sees every value. It belongs on a network that is trusted.
+
+## Trying it
+
+```
+build.bat release
+bin\feed-stand-in --values 100000
+bin\screen-sim 127.0.0.1 --screens 20 --slow 1 --frozen 1 --seconds 15
+```
+
+`feed-stand-in` is a service with made-up values, a tenth of them changing every second. `screen-sim` is as many
+screens as you like; it checks every update and says how late they came.
+
+## Measuring
+
+`bin\feed-bench` does all the sizes in a few minutes, on this computer alone.
+
+With a second computer for the screens:
+
+1. On the computer under test, let ports 47110 and 47111 in through the firewall, then
+   `feed-bench --remote <its own address>`.
+2. On the other: `screen-sim --wait <address of the computer under test>`. Once; it waits for every test that
+   follows, and compares the two clocks before each.
+
+`screen-sim --wait` takes only the orders of this test, and connects to no other computer than the one given.
+
+## Tests
+
+`build.bat` runs them. `build.bat asan` does so with AddressSanitizer.

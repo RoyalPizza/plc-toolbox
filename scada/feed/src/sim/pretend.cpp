@@ -18,6 +18,8 @@ constexpr double SLOW_SECONDS = 2.5;        // for one update
 constexpr int FROZEN_AFTER = 2;             // updates
 constexpr int SETTLE_MS = 20000;
 constexpr int SLOW_LOOK_MS = 20;
+constexpr double NETWORK_BURST_US = 5000.0; // what a switch may hold
+constexpr double NETWORK_SHARE = 65536.0;   // bytes for one screen before the next has its turn
 
 enum class PretendKind
 {
@@ -64,9 +66,19 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
     int64_t begun_us = link_now_us();
     int64_t measured_from_us = 0;
     int64_t processor_before_us = 0;
+    double network = 0.0; // bytes that all may still take, with a limit
+    int64_t network_us = begun_us;
+    size_t turn = 0;
     while (!stop)
     {
         int64_t pass_us = link_now_us();
+        if (run.network > 0)
+        {
+            double per_us = (double)run.network; // MB a second is bytes a microsecond
+            network = std::min(network + per_us * (double)(pass_us - network_us),
+                               per_us * NETWORK_BURST_US);
+            network_us = pass_us;
+        }
         if (measured_from_us > 0 && pass_us - measured_from_us >= run.seconds * 1000000LL)
         {
             break;
@@ -82,14 +94,21 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
         size_t right = 0;
         watches.clear();
         bool slow = false;
-        for (PretendScreen& screen : screens)
+        turn++;
+        for (size_t i = 0; i < screens.size(); i++)
         {
+            PretendScreen& screen = screens[(turn + i) % screens.size()];
             events.clear();
             int most = may_take(screen, pass_us);
+            if (run.network > 0) // everybody's packets share the wire
+            {
+                most = std::min(most, (int)std::max(std::min(network, NETWORK_SHARE), 0.0));
+            }
             int taken = most > 0 || screen.data.step != ScreenStep::LISTENING
                             ? screen_tick(screen.data, most, events)
                             : 0;
             screen.allowance -= taken;
+            network -= taken;
             result.bytes += measuring ? taken : 0;
             for (ScreenEventKind event : events)
             {
@@ -107,8 +126,9 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
                     case ScreenEventKind::LOST:
                         if (measuring)
                         {
-                            (screen.kind == PretendKind::FROZEN ? result.frozen_lost
-                                                                : result.lost)++;
+                            // A slow one may well be longer than 3 s without an update.
+                            result.lost += screen.kind == PretendKind::GOOD ? 1 : 0;
+                            result.frozen_lost += screen.kind == PretendKind::FROZEN ? 1 : 0;
                         }
                         break;
                 }
@@ -116,7 +136,7 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
             right += screen.kind == PretendKind::GOOD && screen.data.live ? 1 : 0;
             slow = slow || screen.kind == PretendKind::SLOW;
             bool listens = screen.data.step == ScreenStep::LISTENING;
-            if (listens && screen.kind == PretendKind::GOOD)
+            if (listens && screen.kind == PretendKind::GOOD && run.network == 0)
             {
                 watches.push_back({ screen.data.sock, false });
             }
@@ -128,7 +148,8 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
             processor_before_us = processor_us();
         }
         result.longest_us = std::max(result.longest_us, measuring ? link_now_us() - pass_us : 0);
-        net_watch(watches.data(), (int)watches.size(), measured_from_us == 0 ? 2 : SLOW_LOOK_MS);
+        net_watch(watches.data(), (int)watches.size(),
+                  run.network > 0 || measured_from_us == 0 ? 1 : SLOW_LOOK_MS);
     }
 
     result.processor_us = processor_us() - processor_before_us;
@@ -177,6 +198,10 @@ static void look_at_list(PretendScreen& screen)
         {
             screen.stamps.push_back((int)i);
         }
+    }
+    for (FeedTag& tag : screen.data.list.tags) // fifty copies of the names would only fill memory
+    {
+        std::string().swap(tag.name);
     }
     screen.stamp_before.assign(screen.stamps.size(), 0);
     screen.newest_us = 0;

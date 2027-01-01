@@ -105,6 +105,8 @@ gui/                     Dear ImGui executable.
   assets/                App icon.
 scada/                   The SCADA. Own build scripts (build_config.bat, not setup_msvc).
   data-logger/           Data logger, on the library (setup_msvc). docs/datalogger-design.md.
+  feed/                  Values to screens: feed.cpp for the service, screen.cpp for a screen, pretend
+                         screens and a bench in src/sim. docs/scada-service-design.md.
   hmi-*/                 2D HMI: editor, runtimes, CLI. Stubs so far.
 tools/                   One-off tools, a folder each, with own build script and CLAUDE.md.
   README.md              The list of them. A new tool gets a line here and in build.bat.

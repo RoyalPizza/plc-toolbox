@@ -1,6 +1,7 @@
 // screen-sim.exe: pretend screens, to try a service with. Nothing is drawn.
 //
 //     screen-sim <address> [--port p] [--screens n] [--slow n] [--frozen n] [--seconds s]
+//                [--network MB-a-second]
 //     screen-sim --wait <address> [--link p]
 //
 // With --wait it connects to feed-bench on that computer, does the tests it is told, and sends
@@ -66,6 +67,7 @@ int main(int argc, char** argv)
     run.slow = (uint32_t)number_after(argc, argv, "--slow", 0);
     run.frozen = (uint32_t)number_after(argc, argv, "--frozen", 0);
     run.seconds = (uint32_t)number_after(argc, argv, "--seconds", 10);
+    run.network = (uint32_t)number_after(argc, argv, "--network", 0);
     if (run.screens + run.slow + run.frozen > LINK_MOST_SCREENS)
     {
         log_error("at most %d screens", (int)LINK_MOST_SCREENS);

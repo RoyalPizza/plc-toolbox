@@ -161,6 +161,7 @@ void feed_set_list(Feed* feed, const FeedList& list)
         message_put_text(out, alarm.message);
     }
     message_end(out);
+    feed->status.list_bytes = (int)out.size();
 }
 
 bool feed_update(Feed* feed, const FeedRound& round)

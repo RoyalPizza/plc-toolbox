@@ -49,6 +49,8 @@ rem data-logger links the repo's shared library, not hmi-library.
 if not exist "%HMI_ROOT%\..\library\obj\plc.lib" call "%HMI_ROOT%\..\library\build.bat" %HMI_CONFIG%
 call :build_one data-logger
 if errorlevel 1 goto failed
+call "%HMI_ROOT%\feed\build.bat" %HMI_CONFIG% no-tests
+if errorlevel 1 goto failed
 
 echo.
 echo === Build succeeded [%HMI_CONFIG%] ===

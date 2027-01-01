@@ -1,6 +1,6 @@
 // feed-bench.exe: measures a service with many screens. Runs on the computer under test.
 //
-//     feed-bench [--seconds s] [--quick] [--screens n --values n]
+//     feed-bench [--seconds s] [--screens n --values n [--network MB-a-second]]
 //     feed-bench --remote <this computer's address> ...
 //
 // It starts feed-stand-in beside it and, without --remote, screen-sim too, both on 127.0.0.1. With
@@ -16,6 +16,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <intrin.h>
 #include <psapi.h>
 #include <timeapi.h>
 
@@ -25,7 +26,8 @@
 #include <string>
 
 constexpr int SCREEN_STEPS[] = { 5, 20, 50 };
-constexpr int VALUE_STEPS[] = { 5000, 20000, 70000 };
+constexpr int VALUE_STEPS[] = { 20000, 50000, 100000, 300000 };
+constexpr int GIGABIT = 112; // MB a second that is left of it for data
 constexpr int REMOTE_WAIT_MS = 600000;
 constexpr int STOP_MS = 5000;
 
@@ -44,11 +46,14 @@ struct Cost
     int64_t skipped = 0;
     int64_t dropped = 0;
     int update_bytes = 0;
+    int list_bytes = 0;
+    int64_t list_us = 0; // to pack it
 };
 
 static std::string folder;
 static std::string service_address = "127.0.0.1";
 static bool failed = false;
+static double cycles_per_us = 1.0;
 
 static int number_after(int argc, char** argv, const char* name, int otherwise);
 static const char* text_after(int argc, char** argv, const char* name);
@@ -60,7 +65,8 @@ static int64_t processor_us(HANDLE process);
 static int accept_screens(int listener, int wait_ms);
 static bool order(LinkPipe& pipe, const LinkRun& run, HANDLE service, int64_t& service_us,
                   LinkResult& result);
-static void measure(LinkPipe& pipe, int screens, int values, int seconds, int slow, int frozen);
+static void measure(LinkPipe& pipe, int screens, int values, int seconds, int slow, int frozen,
+                    int network);
 static void measure_restart(LinkPipe& pipe, int screens, int values);
 
 int main(int argc, char** argv)
@@ -74,6 +80,10 @@ int main(int argc, char** argv)
     int only_screens = number_after(argc, argv, "--screens", 0);
     int only_values = number_after(argc, argv, "--values", 0);
     timeBeginPeriod(1);
+    int64_t before_us = link_now_us();
+    uint64_t before = __rdtsc();
+    net_sleep(200);
+    cycles_per_us = (double)(__rdtsc() - before) / (double)(link_now_us() - before_us);
 
     int listener = net_listen(service_address.c_str(), LINK_PORT);
     if (listener < 0)
@@ -102,12 +112,13 @@ int main(int argc, char** argv)
 
     log_output(
         "A tenth of the values changes every second. Service: processor in %% of one core.");
-    log_output("%7s %7s | %6s %7s %8s %8s %7s | %8s %8s %8s | %5s %5s", "screens", "values",
-               "cpu %", "MB", "pass ms", "MB/s", "skipped", "delay ms", "99% ms", "worst", "wrong",
-               "lost");
+    log_output("%7s %7s | %6s %7s %8s %8s %7s | %8s %8s %8s | %8s %7s | %5s %5s", "screens",
+               "values", "cpu %", "MB", "pass ms", "MB/s", "skipped", "delay ms", "99% ms",
+               "worst", "begin ms", "list MB", "wrong", "lost");
     if (only_screens > 0 || only_values > 0)
     {
-        measure(pipe, std::max(only_screens, 1), std::max(only_values, 10), seconds, 0, 0);
+        measure(pipe, std::max(only_screens, 1), std::max(only_values, 10), seconds, 0, 0,
+                number_after(argc, argv, "--network", 0));
     }
     else
     {
@@ -115,12 +126,15 @@ int main(int argc, char** argv)
         {
             for (int count : SCREEN_STEPS)
             {
-                measure(pipe, count, values, seconds, 0, 0);
+                measure(pipe, count, values, seconds, 0, 0, 0);
             }
         }
         log_output("One slow and one frozen screen beside them, for 25 s:");
-        measure(pipe, 20, 20000, 25, 1, 1);
-        measure_restart(pipe, 20, 20000);
+        measure(pipe, 20, 100000, 25, 1, 1, 0);
+        log_output("All screens together over a pretend gigabit, %d MB a second:", GIGABIT);
+        measure(pipe, 50, 100000, 15, 0, 0, GIGABIT);
+        measure(pipe, 50, 300000, 15, 0, 0, GIGABIT);
+        measure_restart(pipe, 20, 100000);
     }
 
     MessageBytes goodbye;
@@ -218,11 +232,12 @@ static Cost stop_service(Started& started)
     long long skipped = 0;
     long long dropped = 0;
     long long ignored = 0;
+    long long list_us = 0;
     if (sscanf(text,
                "longest_us %lld skipped %lld dropped %lld bytes %lld updates %lld sent %lld "
-               "update_bytes %d",
-               &longest, &skipped, &dropped, &ignored, &ignored, &ignored,
-               &cost.update_bytes) != 7)
+               "update_bytes %d list_bytes %d list_us %lld",
+               &longest, &skipped, &dropped, &ignored, &ignored, &ignored, &cost.update_bytes,
+               &cost.list_bytes, &list_us) != 9)
     {
         log_error("the service did not say what it cost");
         failed = true;
@@ -230,6 +245,7 @@ static Cost stop_service(Started& started)
     cost.longest_us = longest;
     cost.skipped = skipped;
     cost.dropped = dropped;
+    cost.list_us = list_us;
     end_program(started);
     return cost;
 }
@@ -253,16 +269,12 @@ static void end_program(Started& started)
     started = Started();
 }
 
+// Counted in cycles: GetProcessTimes counts whole ticks of 16 ms, and misses what is shorter.
 static int64_t processor_us(HANDLE process)
 {
-    FILETIME created;
-    FILETIME exited;
-    FILETIME kernel;
-    FILETIME user;
-    GetProcessTimes(process, &created, &exited, &kernel, &user);
-    uint64_t ticks = (((uint64_t)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) +
-                     (((uint64_t)user.dwHighDateTime << 32) | user.dwLowDateTime);
-    return (int64_t)(ticks / 10);
+    ULONG64 cycles = 0;
+    QueryProcessCycleTime(process, &cycles);
+    return (int64_t)((double)cycles / cycles_per_us);
 }
 
 // ---------------------------------------------------------------------------
@@ -341,7 +353,8 @@ static bool order(LinkPipe& pipe, const LinkRun& run, HANDLE service, int64_t& s
     return false;
 }
 
-static void measure(LinkPipe& pipe, int screens, int values, int seconds, int slow, int frozen)
+static void measure(LinkPipe& pipe, int screens, int values, int seconds, int slow, int frozen,
+                    int network)
 {
     Started service;
     if (!start_service(values, service))
@@ -350,13 +363,14 @@ static void measure(LinkPipe& pipe, int screens, int values, int seconds, int sl
         failed = true;
         return;
     }
-    net_sleep(300);
+    net_sleep(500);
     LinkRun run;
     run.port = FEED_PORT;
     run.screens = (uint32_t)screens;
     run.slow = (uint32_t)slow;
     run.frozen = (uint32_t)frozen;
     run.seconds = (uint32_t)seconds;
+    run.network = (uint32_t)network;
     LinkResult result;
     int64_t service_us = 0;
     bool ok = order(pipe, run, service.process.hProcess, service_us, result);
@@ -365,11 +379,12 @@ static void measure(LinkPipe& pipe, int screens, int values, int seconds, int sl
     {
         return;
     }
-    log_output("%7d %7d | %6.2f %7.1f %8.2f %8.1f %7lld | %8.2f %8.2f %8.2f | %5lld %5lld",
-               screens, values, service_us / 10000.0, cost.memory / 1048576.0,
-               cost.longest_us / 1000.0, result.bytes / 1e6 / seconds, (long long)cost.skipped,
-               result.delay_usual_us / 1000.0, result.delay_most_us / 1000.0,
-               result.delay_worst_us / 1000.0, (long long)result.wrong, (long long)result.lost);
+    log_output(
+        "%7d %7d | %6.2f %7.1f %8.2f %8.1f %7lld | %8.2f %8.2f %8.2f | %8.0f %7.1f | %5lld %5lld",
+        screens, values, service_us / 10000.0, cost.memory / 1048576.0, cost.longest_us / 1000.0,
+        result.bytes / 1e6 / seconds, (long long)cost.skipped, result.delay_usual_us / 1000.0,
+        result.delay_most_us / 1000.0, result.delay_worst_us / 1000.0, result.settled_us / 1000.0,
+        cost.list_bytes / 1e6, (long long)result.wrong, (long long)result.lost);
     if (slow + frozen > 0)
     {
         log_output(

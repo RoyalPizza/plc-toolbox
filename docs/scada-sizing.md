@@ -29,7 +29,10 @@ Every screen gets every value and the active alarms once a second.
 
 | | |
 | --- | --- |
-| M | Sending 20,000 values to 20 screens: 2.4 ms of work a second. 70,000 to 100 screens: 37 ms |
+| M | Sending 100,000 values to 50 screens: 1 % of a core, 22 MB of memory, 45 MB a second |
+| M | 300,000 values to 50 screens: 4 % of a core, 58 MB, 139 MB a second. More than gigabit carries |
+| M | That over a pretend gigabit: updates are skipped and come 2 to 2.6 s late, all of them right |
+| M | 100,000 to 50 over a pretend gigabit: every second, 0.4 to 0.7 s late |
 | C | 9 bytes a number. 20,000 values to 20 screens: 3.6 MB a second out of the service |
 | C | 70,000 alarms packed into DINTs: 20 KB. As separate bools: 630 KB. Pack them |
 | ? | Over a real network, and how fast a screen draws thousands of things |

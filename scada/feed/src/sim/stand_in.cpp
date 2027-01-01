@@ -80,7 +80,9 @@ int main(int argc, char** argv)
         log_error("%s", error.c_str());
         return 1;
     }
+    int64_t list_us = link_now_us();
     feed_set_list(feed, list);
+    list_us = link_now_us() - list_us;
 
     std::vector<FeedValue> values((size_t)count);
     for (FeedValue& value : values)
@@ -142,10 +144,10 @@ int main(int argc, char** argv)
 
     const FeedStatus& status = feed_status(feed);
     log_output("longest_us %lld skipped %lld dropped %lld bytes %lld updates %lld sent %lld "
-               "update_bytes %d",
+               "update_bytes %d list_bytes %d list_us %lld",
                (long long)longest_us, (long long)status.skipped, (long long)status.dropped,
                (long long)status.bytes, (long long)status.updates, (long long)status.sent,
-               status.update_bytes);
+               status.update_bytes, status.list_bytes, (long long)list_us);
     feed_destroy(feed);
     timeEndPeriod(1);
     return 0;

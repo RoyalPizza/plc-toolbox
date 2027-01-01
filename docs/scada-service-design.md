@@ -18,9 +18,12 @@ with the owner on 2027-01-01 unless marked **(our choice)**. Where it comes from
 
 The port runs in the logger's own loop, in a file of its own, with no thread.
 
-- A screen that has not taken all of the last update when the next is due **is skipped** for that one. It then
-  gets the newest. Nothing queues up.
-- One that takes nothing for 10 seconds is dropped, and may connect again. **(our choice)**
+- A screen that is still taking an update when the next is ready goes on with the one it has. When it is done
+  it gets the newest there is by then, at once; what came between **is skipped**. Nothing queues up.
+- One that takes nothing for 10 seconds is dropped, and may connect again. So is one that needs over a minute
+  for one message, says no hello within 10 seconds, or sends anything after it. **(our choice)**
+- One pass of the loop sends at most 4 MB, and the screens take turns at going first. So fifty screens that
+  connect at once to 300,000 names do not hold anything up.
 - A screen's trouble never holds up the PLCs, the logging or another screen.
 
 ## S3. First version **(our choice)**
@@ -32,14 +35,14 @@ The port runs in the logger's own loop, in a file of its own, with no thread.
 
 ## S4. The messages **(our choice)**
 
-Little-endian. Each begins with its size in bytes (4) and its kind (1).
+Little-endian. Each begins with its size in bytes (4) and its kind (1). To the byte: `scada/feed/src/messages.hpp`.
 
 | Kind | From | What |
 | --- | --- | --- |
 | hello | screen | "PTBX" and the version of this protocol |
 | refused | service | why, as text: another version, too many screens |
-| list | service | the run's random number, the list's number, every PLC's name, every value's PLC, name and type, every alarm's texts and severity, the severities with their colours |
-| update | service | the run's number, the list's number, the time; each PLC's state; the number of values, then status (1) and value (8, or length and text) of each, in the order of the list; the number of active alarms, then the number of each and when it began |
+| list | service | the run's random number, the list's number, every PLC's name, every value's PLC, name and type, every alarm's PLC, tag, message and severity, the severities with their colours |
+| update | service | the run's number, the list's number, the time; each PLC's state, mode and error; the number of values, then status (1) and value (8, or length and text) of each, in the order of the list; the number of active alarms, then the number of each and when it began |
 
 - An update that goes by another list, or has another count, is not used. The service sends the new list
   first whenever it changes: a program change in the PLC, for example.
@@ -77,8 +80,8 @@ this one runs for somebody else. It takes only the commands of this test, nothin
 
 ## S7. What is measured
 
-5, 20 and 50 screens (most sites have about 5; 20 is a lot; 50 is overkill), with 5,000, 20,000 and 70,000
-values, a tenth of them changing every second. For each design:
+5, 20 and 50 screens (most sites have about 5; 20 is a lot; 50 is overkill), with 20,000, 50,000, **100,000**
+and 300,000 values, a tenth of them changing every second. 100,000 is the one that counts. For each design:
 
 - the delay from the moment a value changes in the simulated PLC to the moment a screen has it: usual and
   worst. Between two computers only with their clocks compared first, over the same connection;
@@ -88,3 +91,69 @@ values, a tenth of them changing every second. For each design:
 - the service stopped and started again: how long until every screen is right.
 
 First on one computer, then over a real network between two.
+
+At 9 bytes a value, 100,000 values to 50 screens are 45 MB a second, and 300,000 are 135: more than gigabit
+carries. Updates are skipped then, and nothing else may suffer.
+
+## S8. The files
+
+`scada/feed/`, a folder of its own, because both designs use it:
+
+| | |
+| --- | --- |
+| `src/feed.hpp`, `.cpp` | The service's side: the port, the screens, packing. Knows nothing of SQLite, PLCs or the logger |
+| `src/messages.hpp`, `.cpp` | The bytes of S4, for both sides |
+| `src/screen.hpp`, `.cpp` | A screen's side: connects, takes the list and the updates, checks them. The real screens will use it too |
+| `src/sim/` | `screen-sim`, `feed-stand-in` (a service with made-up values) and `feed-bench`, which conducts them |
+| `src/tests/` | `feed-tests` |
+
+A program that serves screens compiles `feed.cpp` and `messages.cpp` itself. `library/src/net.hpp` gained a
+send that does not wait and a sleep on any number of sockets.
+
+## S9. Using it in a program
+
+1. `feed_create`, `feed_listen`, and `feed_set_list` with the PLCs, tags, severities and alarms. `feed_set_list`
+   again whenever any of that changes.
+2. When a round of reading is done: `feed_update` with plain arrays, one value for each tag of the list in its
+   order, one state for each PLC, and the active alarms by their number in the list. It copies what it needs.
+3. Every pass of the loop: `feed_tick`. It never waits. When it returns true it has more to do, so do not sleep.
+4. To sleep: `feed_watch` adds its sockets to the program's own, and `net_watch` wakes when one of them has
+   something.
+
+`feed_update` refuses a round that does not fit the list, so a list that changed in the PLC must be given first.
+
+## S10. First numbers, 2027-01-01
+
+With the stand-in, whose values change in the moment they are sent: this is the feed alone, no PLC and no
+logger. One computer (i7-13650HX), loopback, release build, 5 seconds each. Delay: from the change to a screen
+having looked at every value. All pretend screens share one thread, so the last of 50 waits for the other 49;
+fifty real ones do not.
+
+| Screens | Values | Core | Memory | Longest pass | MB/s | Skipped | Delay usual | worst | All right after |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 5 | 20,000 | 0.1 % | 8 MB | 1.0 ms | 0.9 | 0 | 0.8 ms | 1 ms | 11 ms |
+| 20 | 20,000 | 0.3 % | 9 MB | 2.8 ms | 3.6 | 0 | 4 ms | 8 ms | 32 ms |
+| 50 | 20,000 | 0.5 % | 8 MB | 4.2 ms | 9 | 0 | 7 ms | 18 ms | 94 ms |
+| 5 | 50,000 | 0.2 % | 13 MB | 1.5 ms | 2.3 | 0 | 2 ms | 6 ms | 50 ms |
+| 20 | 50,000 | 0.2 % | 13 MB | 1.8 ms | 9 | 0 | 5 ms | 13 ms | 110 ms |
+| 50 | 50,000 | 0.6 % | 13 MB | 2.0 ms | 23 | 0 | 12 ms | 33 ms | 210 ms |
+| 5 | **100,000** | 0.2 % | 22 MB | 1.5 ms | 4.5 | 0 | 4 ms | 7 ms | 50 ms |
+| 20 | **100,000** | 0.5 % | 22 MB | 1.8 ms | 18 | 0 | 12 ms | 26 ms | 236 ms |
+| 50 | **100,000** | 1.1 % | 22 MB | 1.6 ms | 45 | 0 | 28 ms | 56 ms | 493 ms |
+| 5 | 300,000 | 0.5 % | 55 MB | 3.3 ms | 14 | 0 | 11 ms | 23 ms | 173 ms |
+| 20 | 300,000 | 1.5 % | 58 MB | 2.5 ms | 56 | 2 | 37 ms | 163 ms | 678 ms |
+| 50 | 300,000 | 3.5 % | 58 MB | 3.5 ms | 139 | 37 | 87 ms | 199 ms | 1.7 s |
+
+"Core" is the service's own work, in percent of one core. What Windows does for the network outside the program
+is not in it.
+
+- **A pretend gigabit** (all screens together take at most 112 MB a second). 50 screens with 100,000 values:
+  each still gets one a second, 0.4 s late usually and 0.7 at worst, as 45 MB need that long. With 300,000:
+  352 updates skipped in 15 s, those that arrive are 1.9 s late usually and 2.6 at worst, and every one is right.
+  The service's longest pass stays under 3 ms.
+- **One slow and one frozen screen** beside 20 good ones, 100,000 values: the slow one got 6 updates in 25 s,
+  the frozen one was dropped, the others lost nothing.
+- **Started again:** 20 screens with 100,000 values are right 0.2 s after the service starts, when their next
+  knock comes soon. They knock once a second.
+
+Not measured yet: a real network, either of the two designs, and logging beside it.

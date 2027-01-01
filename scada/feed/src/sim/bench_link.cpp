@@ -22,7 +22,8 @@ void link_begin(MessageBytes& out, LinkKind kind)
 
 void link_put_run(MessageBytes& out, const LinkRun& run)
 {
-    for (uint32_t number : { run.port, run.screens, run.slow, run.frozen, run.seconds })
+    for (uint32_t number :
+         { run.port, run.screens, run.slow, run.frozen, run.seconds, run.network })
     {
         message_put_u32(out, number);
     }
@@ -30,14 +31,15 @@ void link_put_run(MessageBytes& out, const LinkRun& run)
 
 bool link_take_run(MessageReader& reader, LinkRun& run)
 {
-    for (uint32_t* number : { &run.port, &run.screens, &run.slow, &run.frozen, &run.seconds })
+    for (uint32_t* number :
+         { &run.port, &run.screens, &run.slow, &run.frozen, &run.seconds, &run.network })
     {
         *number = message_take_u32(reader);
     }
     return reader.ok && run.port > 0 && run.port < 65536 && run.screens <= LINK_MOST_SCREENS &&
            run.slow <= LINK_MOST_SCREENS && run.frozen <= LINK_MOST_SCREENS &&
            run.screens + run.slow + run.frozen <= LINK_MOST_SCREENS &&
-           run.seconds <= LINK_MOST_SECONDS;
+           run.seconds <= LINK_MOST_SECONDS && run.network <= 100000;
 }
 
 void link_put_result(MessageBytes& out, const LinkResult& result)

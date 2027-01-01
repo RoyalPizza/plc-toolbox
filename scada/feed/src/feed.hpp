@@ -104,9 +104,10 @@ struct FeedStatus
     int64_t sent = 0;    // updates sent whole, over all screens
     int64_t skipped =
         0; // rounds that a screen never got, because it was still taking an older one
-    int64_t dropped = 0;   // screens that took nothing for too long, or sent what no screen would
-    int64_t bytes = 0;     // sent, lists included
-    int update_bytes = 0;  // the size of the last one
+    int64_t dropped = 0;  // screens that took nothing for too long, or sent what no screen would
+    int64_t bytes = 0;    // sent, lists included
+    int update_bytes = 0; // the size of the last one
+    int list_bytes = 0;
     std::string last_drop; // why the last one was dropped
 };
 
