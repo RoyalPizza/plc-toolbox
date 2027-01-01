@@ -15,6 +15,7 @@ owner has not seen it), **done**.
 | 6 | Virtual PLC in C++, and a simulator for each app | review |
 | 5a | Data logger, with its own simulator of six PLCs (`datalogger-design.md`) | review |
 | 7 | Alarms on the bits of packed DINTs, and loading thousands of alarms from a list | building |
+| 8 | An app to set up the data logger | idea |
 | 5 | SCADA: counters, colours, editor, runtime | idea, the owner will explain |
 
 ## 1. The library under an app
@@ -86,3 +87,15 @@ One of the owner's projects has about 70,000 alarms over three PLCs, most of the
   name of the DINT, so that nothing has to parse names.
 - Arrays: add `Faults` and the whole array is read in blocks; each element is a value of its own,
   `Faults[12]`.
+
+## 8. An app to set up the data logger (design talk, nothing to build yet)
+
+- Brings in tags from the PLC, and sets up groups, deadbands and alarms. Maybe from a CSV too, but mostly
+  an app.
+- **Types are not configuration.** The PLC is asked. An alarm that does not fit what the tag turns out to be
+  (over 1,000, on a bool) does nothing and is reported. The owner likes this, as long as it does not get in
+  the way of how things are stored.
+- Proposed: the app gets each tag's type when it lists the PLC's tags, so it can offer only the alarms that
+  fit. `tags` gets a column with the type last seen, filled in by the programs and never by hand, so that
+  the app can show "UDT" without being connected.
+- Open: setting up without a PLC at hand. A Studio export would have to give the tags and types.
