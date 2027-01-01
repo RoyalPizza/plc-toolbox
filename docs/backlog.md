@@ -15,6 +15,7 @@ owner has not seen it), **done**.
 | 6 | Virtual PLC in C++, and a simulator for each app | review |
 | 5a | Data logger, with its own simulator of six PLCs (`datalogger-design.md`) | review |
 | 7 | Alarms on the bits of packed DINTs, and loading thousands of alarms from a list | building |
+| 9 | Members of one UDT added one by one are read as one | building |
 | 8 | An app to set up the data logger | idea |
 | 5 | SCADA: counters, colours, editor, runtime | idea, the owner will explain |
 
@@ -99,3 +100,12 @@ One of the owner's projects has about 70,000 alarms over three PLCs, most of the
   fit. `tags` gets a column with the type last seen, filled in by the programs and never by hand, so that
   the app can show "UDT" without being connected.
 - Open: setting up without a PLC at hand. A Studio export would have to give the tags and types.
+
+## 9. Members read together (settled 2027-01-01)
+
+- **One row per member.** Whoever sets up the logger adds plain tags and does not think about UDTs. Each can
+  have its own alarms and settings, and only the ones wanted are added.
+- The logger sees which of them are in the same UDT and reads that UDT once. One member of a big UDT is
+  still read by itself, when that is cheaper.
+- Members are matched by name with the PLC's definition, never by order. Where each one sits is worked out
+  once, when connecting, and again when the PLC's change markers say that the program changed.
