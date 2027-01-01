@@ -206,3 +206,6 @@ Packed alarm DINTs are sent like any other value, so a screen can colour by a st
 bits, and a site can mix both. Names and alarm texts go once, on connecting.
 
 A one-page guide to sizing a site is wanted at the end. The facts for it are collected in `scada-sizing.md`.
+
+Sizes for the benchmarks, from the owner: 20,000, 50,000, **100,000** and 300,000 tags, with 5, 20 and 50
+screens.
