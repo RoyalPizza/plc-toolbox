@@ -16,6 +16,7 @@ owner has not seen it), **done**.
 | 5a | Data logger, with its own simulator of six PLCs (`datalogger-design.md`) | review |
 | 7 | Alarms on the bits of packed DINTs, and loading thousands of alarms from a list | building |
 | 9 | Members of one UDT added one by one are read as one | building |
+| 10 | A status code for every tag and value, in place of good/bad | building |
 | 8 | An app to set up the data logger | idea |
 | 5 | SCADA: counters, colours, editor, runtime | idea, the owner will explain |
 
@@ -109,3 +110,10 @@ One of the owner's projects has about 70,000 alarms over three PLCs, most of the
   still read by itself, when that is cheaper.
 - Members are matched by name with the PLC's definition, never by order. Where each one sits is worked out
   once, when connecting, and again when the PLC's change markers say that the program changed.
+
+## 10. Status codes
+
+A small, fixed set of numbers: 0 never read, 1 good, 2 PLC offline, 3 not found, 4 refused, 5 can't be used,
+6 logger was off. On every logged value, and on every tag as its status now with the error text beside it.
+
+To find out on a real PLC: what a tag with External Access None looks like. Probably just not found.

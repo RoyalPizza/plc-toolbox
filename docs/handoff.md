@@ -29,6 +29,8 @@ Use a test PLC, not a running line. In this order; the first three only read.
    again, and log nothing wrong. This is the one that matters most.
 4. The station, with its UDT and the README's structured text, which has never been in Studio.
 
+Set one tag's External Access to None and log it, to see whether the PLC says anything but "no such tag".
+
 Only a real PLC can also tell: how an element of a BOOL array is numbered (`protocol-ethernet-ip.md`
 §5.5), what it answers for a UDT that may not be read whole, and whether connections survive a download.
 
