@@ -91,6 +91,7 @@ struct AbcipState
     Value results[MAX_TAGS];
     int64_t deadline_ms;
     int awaiting;
+    unsigned char request_service; // of the last connected request
 
     int64_t last_tx_ms;
 
@@ -304,6 +305,11 @@ static void cip_error_text(int general_status, unsigned ext, char* buf, int size
     {
         snprintf(buf, (size_t)size, "status 0x%02X", general_status);
     }
+}
+
+void abcip_status_text(int general_status, unsigned ext, char* buf, int size)
+{
+    cip_error_text(general_status, ext, buf, size);
 }
 
 static const char* encap_status_text(unsigned s)
@@ -910,8 +916,8 @@ static int encap_check(Plc* plc, AbcipState* state)
     return -1;
 }
 
-// Waits for the reply to what was just sent. Only writes, browse and diagnostics use this --
-// the tick loop's connecting and polling never wait.
+// Waits for the reply to what was just sent. Only browse, diagnostics and the goodbye use this:
+// connecting, polling and writing never wait.
 static int encap_wait(Plc* plc, AbcipState* state, int timeout_ms)
 {
     int64_t deadline = plc_monotonic_ms() + timeout_ms;
@@ -952,6 +958,7 @@ static int cip_send_connected(Plc* plc, AbcipState* state, const unsigned char* 
         return -1;
     }
 
+    state->request_service = cip[0];
     write_u32(state->tx, &n, 0); // interface handle: CIP
     write_u16(state->tx, &n, 0); // timeout: the connection has its own
     write_u16(state->tx, &n, 2); // two CPF items
@@ -1060,6 +1067,26 @@ static int cip_status(const unsigned char* cip, int len, unsigned* ext, const un
     *data = cip + off;
     *data_len = len - off;
     return cip[2];
+}
+
+// The reply to the last connected request: its general status, or -1 when it is malformed or
+// answers some other request. Nothing on this connection can be believed after that.
+static int connected_reply(Plc* plc, AbcipState* state, unsigned* ext, const unsigned char** data,
+                           int* data_len)
+{
+    const unsigned char* reply;
+    int reply_len;
+    if (cip_reply(plc, state, 1, &reply, &reply_len) < 0)
+    {
+        return -1;
+    }
+    int general_status = cip_status(reply, reply_len, ext, data, data_len);
+    if (general_status < 0 || read_u16(reply - 2, 0) != (state->seq & 0xFFFF) ||
+        reply[0] != (state->request_service | 0x80))
+    {
+        return malformed_reply(plc);
+    }
+    return general_status;
 }
 
 // ---------------------------------------------------------------------------
@@ -1336,60 +1363,71 @@ int abcip_connect(Plc* plc)
     return result < 0 ? -1 : 0;
 }
 
-void abcip_disconnect(Plc* plc)
+// Gives the processor its connection back. It has a bounded pool of them, and an abandoned one
+// sits in it until its watchdog expires [proto 4.3].
+static int forward_close_send(Plc* plc, AbcipState* state)
 {
-    AbcipState* state = state_of(plc);
+    unsigned char cip[64];
+    int c = 0;
+    write_u8(cip, &c, CIP_FORWARD_CLOSE);
+    write_u8(cip, &c, 2);
+    write_u8(cip, &c, 0x20);
+    write_u8(cip, &c, 0x06);
+    write_u8(cip, &c, 0x24);
+    write_u8(cip, &c, 0x01);
+    write_u8(cip, &c, 0x06);
+    write_u8(cip, &c, 157);
+    write_u16(cip, &c, state->conn_serial);
+    write_u16(cip, &c, AB_VENDOR_ID);
+    write_u32(cip, &c, state->originator_serial);
+    write_u8(cip, &c, (unsigned)((state->route_len + 4) / 2));
+    write_u8(cip, &c, 0);
+    memcpy(cip + c, state->route, (size_t)state->route_len);
+    c += state->route_len;
+    write_u8(cip, &c, 0x20);
+    write_u8(cip, &c, 0x02);
+    write_u8(cip, &c, 0x24);
+    write_u8(cip, &c, 0x01);
+    return cip_send_unconnected(plc, state, cip, c);
+}
 
-    if (state)
-    {
-        // Skipped when the connection is already known to be dead: the wait would be for
-        // nothing, with the window frozen behind it.
-        //
-        // Both are best-effort: closing the socket achieves the same thing. The
-        // Forward Close is still worth attempting, because a processor has a
-        // bounded connection pool and an abandoned connection sits in it until
-        // its watchdog expires [proto 4.3].
-        if (state->conn_id_ot && !state->broken)
-        {
-            unsigned char cip[64];
-            int c = 0;
-            write_u8(cip, &c, CIP_FORWARD_CLOSE);
-            write_u8(cip, &c, 2);
-            write_u8(cip, &c, 0x20);
-            write_u8(cip, &c, 0x06);
-            write_u8(cip, &c, 0x24);
-            write_u8(cip, &c, 0x01);
-            write_u8(cip, &c, 0x06);
-            write_u8(cip, &c, 157);
-            write_u16(cip, &c, state->conn_serial);
-            write_u16(cip, &c, AB_VENDOR_ID);
-            write_u32(cip, &c, state->originator_serial);
-            write_u8(cip, &c, (unsigned)((state->route_len + 4) / 2));
-            write_u8(cip, &c, 0);
-            memcpy(cip + c, state->route, (size_t)state->route_len);
-            c += state->route_len;
-            write_u8(cip, &c, 0x20);
-            write_u8(cip, &c, 0x02);
-            write_u8(cip, &c, 0x24);
-            write_u8(cip, &c, 0x01);
-            if (cip_send_unconnected(plc, state, cip, c) == 0)
-            {
-                encap_wait(plc, state, AB_CLOSE_MS);
-            }
-        }
-        if (state->session && !state->broken)
-        {
-            encap_send(plc, state, ENCAP_UNREGISTER, 0, 0);
-        }
-        free(state);
-    }
-
+static void close_and_free(Plc* plc)
+{
+    free(plc->state);
     if (plc->sock >= 0)
     {
         net_close(plc->sock);
     }
     plc->sock = -1;
     plc->state = 0;
+}
+
+// Both goodbyes are best effort: closing the socket achieves much the same. Nothing is said on a
+// connection known to be dead.
+void abcip_disconnect(Plc* plc)
+{
+    AbcipState* state = state_of(plc);
+    if (state && state->conn_id_ot && !state->broken && forward_close_send(plc, state) == 0)
+    {
+        encap_wait(plc, state, AB_CLOSE_MS);
+    }
+    if (state && state->session && !state->broken)
+    {
+        encap_send(plc, state, ENCAP_UNREGISTER, 0, 0);
+    }
+    close_and_free(plc);
+}
+
+// Without UnRegisterSession: it could overtake the Forward Close on its way through the chassis,
+// and closing the socket ends the session anyway.
+void abcip_drop(Plc* plc)
+{
+    AbcipState* state = state_of(plc);
+    if (state && state->conn_id_ot && !state->broken)
+    {
+        forward_close_send(plc, state);
+    }
+    close_and_free(plc);
 }
 
 // ---------------------------------------------------------------------------
@@ -1503,27 +1541,19 @@ static int send_batch(Plc* plc, AbcipState* state, Tag* tags, int count)
     }
 
     state->rx_len = 0;
+    state->deadline_ms = plc_monotonic_ms() + AB_REQUEST_MS; // each packet has its own
     return 0;
 }
 
 // Unpacks one Multiple Service Packet reply into results[].
 static int take_batch(Plc* plc, AbcipState* state, Tag* tags)
 {
-    const unsigned char* cip;
-    int cip_len;
-    if (cip_reply(plc, state, 1, &cip, &cip_len) < 0)
-    {
-        return -1;
-    }
-
     unsigned ext;
     const unsigned char* d;
     int data_len;
-    int general_status = cip_status(cip, cip_len, &ext, &d, &data_len);
-
+    int general_status = connected_reply(plc, state, &ext, &d, &data_len);
     if (general_status < 0)
     {
-        plc_set_error("plc '%s': malformed reply", plc->name);
         return -1;
     }
     // 0x1E means at least one member failed, which is not a batch failure --
@@ -1609,7 +1639,6 @@ int abcip_poll_begin(Plc* plc, Tag* tags, int count)
     state->sent_upto = 0;
     state->awaiting = 0;
     state->rx_len = 0;
-    state->deadline_ms = plc_monotonic_ms() + AB_REQUEST_MS;
 
     for (int i = 0; i < count; i++)
     {
@@ -1644,7 +1673,8 @@ int abcip_poll_read(Plc* plc, Tag* tags, int count, Value* out)
 
     if (state->awaiting)
     {
-        // Section 12.10: the poll timeout the tick loop never had. The engine
+        // Section 12.10: looked at before the answer, so that one picked up late, after the
+        // computer slept or the loop was held up, does not pass for a fresh one. The engine
         // already treats -1 as a drop, which is exactly the recovery a class-3
         // connection needs -- a late reply would otherwise be matched against
         // the next request's sequence count.
@@ -1696,7 +1726,7 @@ int abcip_poll_read(Plc* plc, Tag* tags, int count, Value* out)
 //  Write. Section 12.11.
 // ---------------------------------------------------------------------------
 
-int abcip_write(Plc* plc, Tag* tag, Value v)
+int abcip_write_begin(Plc* plc, Tag* tag, Value v)
 {
     AbcipState* state = state_of(plc);
 
@@ -1716,6 +1746,11 @@ int abcip_write(Plc* plc, Tag* tag, Value v)
     unsigned char path[AB_MAX_PATH];
     int path_len = abcip_build_tag_path(tag->name, path, (int)sizeof(path));
     if (path_len < 0)
+    {
+        return WRITE_REFUSED;
+    }
+
+    if (plc_value_fits(tag->name, tag->type, v) < 0)
     {
         return WRITE_REFUSED;
     }
@@ -1759,26 +1794,46 @@ int abcip_write(Plc* plc, Tag* tag, Value v)
     {
         return WRITE_BROKEN;
     }
+    state->awaiting = 1;
+    state->deadline_ms = plc_monotonic_ms() + AB_REQUEST_MS;
+    return 0;
+}
 
-    if (encap_wait(plc, state, AB_REQUEST_MS) < 0)
+int abcip_write_poll(Plc* plc, Tag* tag)
+{
+    AbcipState* state = state_of(plc);
+
+    if (!state)
     {
+        plc_set_error("plc '%s' is not connected", plc->name);
         return WRITE_BROKEN;
     }
 
-    const unsigned char* rep;
-    int rep_len;
-    if (cip_reply(plc, state, 1, &rep, &rep_len) < 0)
+    int ready = encap_poll(plc, state);
+    if (ready == 0)
+    {
+        if (plc_monotonic_ms() <= state->deadline_ms)
+        {
+            return 0;
+        }
+        state->broken = true;
+        plc_set_error("plc '%s': no reply within %d ms", plc->name, AB_REQUEST_MS);
+        return WRITE_BROKEN;
+    }
+    if (ready < 0 || encap_check(plc, state) < 0)
     {
         return WRITE_BROKEN;
     }
+    state->awaiting = 0;
 
     unsigned ext;
     const unsigned char* d;
     int data_len;
-    int general_status = cip_status(rep, rep_len, &ext, &d, &data_len);
-    (void)d;
-    (void)data_len;
-
+    int general_status = connected_reply(plc, state, &ext, &d, &data_len);
+    if (general_status < 0)
+    {
+        return WRITE_BROKEN; // whether it was written, nobody knows
+    }
     if (general_status != 0)
     {
         char text[160];
@@ -1786,7 +1841,7 @@ int abcip_write(Plc* plc, Tag* tag, Value v)
         plc_set_error("write to '%s' refused: %s", tag->name, text);
         return WRITE_REFUSED;
     }
-    return 0;
+    return 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -1820,17 +1875,9 @@ int abcip_request(Plc* plc, const unsigned char* cip, int len, unsigned* ext,
         return -1;
     }
 
-    const unsigned char* rep;
-    int rep_len;
-    if (cip_reply(plc, state, 1, &rep, &rep_len) < 0)
-    {
-        return -1;
-    }
-
-    int general_status = cip_status(rep, rep_len, ext, data, data_len);
+    int general_status = connected_reply(plc, state, ext, data, data_len);
     if (general_status < 0)
     {
-        plc_set_error("plc '%s': malformed reply", plc->name);
         return -1;
     }
     if (general_status != 0)
@@ -1840,6 +1887,66 @@ int abcip_request(Plc* plc, const unsigned char* cip, int len, unsigned* ext,
         plc_set_error("plc '%s': %s", plc->name, text);
     }
     return general_status;
+}
+
+// ---------------------------------------------------------------------------
+//  The same without waiting, for bulk.cpp (section 16).
+// ---------------------------------------------------------------------------
+
+int abcip_max_message(const Plc* plc)
+{
+    const AbcipState* state = (const AbcipState*)plc->state;
+    return state ? state->max_packet : 0;
+}
+
+int abcip_request_begin(Plc* plc, const unsigned char* cip, int len)
+{
+    AbcipState* state = state_of(plc);
+    if (!state || state->awaiting || len < 2)
+    {
+        plc_set_error("plc '%s' is %s", plc->name, state ? "busy" : "not connected");
+        return -1;
+    }
+
+    state->rx_len = 0;
+    if (cip_send_connected(plc, state, cip, len) < 0)
+    {
+        return -1;
+    }
+    state->awaiting = 1;
+    state->deadline_ms = plc_monotonic_ms() + AB_REQUEST_MS;
+    return 0;
+}
+
+int abcip_request_poll(Plc* plc, int* general_status, unsigned* ext, const unsigned char** data,
+                       int* data_len)
+{
+    AbcipState* state = state_of(plc);
+    if (!state || !state->awaiting)
+    {
+        plc_set_error("plc '%s': nothing was asked", plc->name);
+        return -1;
+    }
+
+    int ready = encap_poll(plc, state);
+    if (ready == 0)
+    {
+        if (plc_monotonic_ms() <= state->deadline_ms)
+        {
+            return 0;
+        }
+        state->broken = true;
+        plc_set_error("plc '%s': no reply within %d ms", plc->name, AB_REQUEST_MS);
+        return -1;
+    }
+    if (ready < 0 || encap_check(plc, state) < 0)
+    {
+        return -1;
+    }
+    state->awaiting = 0;
+
+    *general_status = connected_reply(plc, state, ext, data, data_len);
+    return *general_status < 0 ? -1 : 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -1899,17 +2006,14 @@ int abcip_browse(Plc* plc, char names[][MAX_NAME], unsigned char* types, int max
             return -1;
         }
 
-        const unsigned char* rep;
-        int rep_len;
-        if (cip_reply(plc, state, 1, &rep, &rep_len) < 0)
-        {
-            return -1;
-        }
-
         unsigned ext;
         const unsigned char* d;
         int data_len;
-        int general_status = cip_status(rep, rep_len, &ext, &d, &data_len);
+        int general_status = connected_reply(plc, state, &ext, &d, &data_len);
+        if (general_status < 0)
+        {
+            return -1;
+        }
 
         if (general_status != 0 && general_status != 0x06)
         {

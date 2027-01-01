@@ -8,7 +8,7 @@
 //     while (project.running)
 //         engine_tick(&project);
 
-#include "plc.hpp"
+#include "project.hpp"
 
 // Starts connecting every PLC, primes the schedule, and clears the last-value map so the first
 // poll writes a full snapshot. Does not wait for the PLCs: the ticks finish the connecting, and

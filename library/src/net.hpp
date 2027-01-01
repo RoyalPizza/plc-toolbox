@@ -21,9 +21,17 @@ int net_send(int sock, const unsigned char* buf, int len);
 // yet -- or -1 if the peer closed or the socket broke.
 int net_recv(int sock, unsigned char* buf, int max);
 
+// The server side, for the virtual PLC. net_listen returns a listening socket, or -1. net_accept
+// returns the next waiting client, or -1 when there is none.
+int net_listen(const char* ip, int port);
+int net_accept(int listener);
+
 // Only the bounded waits use this: connect, and the one-shot round trips. The
 // tick loop's own idle sleep stays in engine.cpp.
 void net_sleep(int ms);
+
+// Sleeps until one of the sockets has something to read, or ms passed.
+void net_wait(const int* socks, int count, int ms);
 
 // The last socket error as text, for the message a caller prints.
 const char* net_error(void);

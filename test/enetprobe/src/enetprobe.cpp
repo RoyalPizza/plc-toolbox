@@ -395,7 +395,7 @@ static void step_adapters(void)
     }
     char list[256];
     int  n = 0;
-    for (int i = 0; i < g_use_count; i++)
+    for (int i = 0; i < g_use_count && n < (int)sizeof(list); i++) // snprintf says what it wanted
         n += snprintf(list + n, sizeof(list) - n, "%s[%d] %s", i ? ", " : "",
                       g_adapters[g_use[i]].index, ip_text(g_adapters[g_use[i]].ip));
     step_result("adapters", 1, "%d found, using %s", g_adapter_count, list);

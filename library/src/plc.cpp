@@ -4,8 +4,6 @@
 #include "plc.hpp"
 #include "version.hpp"
 
-#include "sqlite3.h"
-
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
@@ -206,6 +204,16 @@ int plc_value_parse(int type, const char* text, Value* out)
     return -1;
 }
 
+int plc_value_fits(const char* tag_name, int type, Value v)
+{
+    if (type == TAG_INT && (v.i < INT16_MIN || v.i > INT16_MAX))
+    {
+        plc_set_error("'%s' not written: %d does not fit in an int", tag_name, v.i);
+        return -1;
+    }
+    return 0;
+}
+
 const char* plc_type_name(int type)
 {
     switch (type)
@@ -286,11 +294,6 @@ const char* plc_health_name(int health)
 const char* plc_version(void)
 {
     return VERSION_TEXT;
-}
-
-const char* plc_sqlite_version(void)
-{
-    return sqlite3_libversion();
 }
 
 // ---------------------------------------------------------------------------

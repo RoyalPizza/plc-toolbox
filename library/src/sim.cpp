@@ -107,7 +107,7 @@ int sim_connect(Plc* plc)
     SimState* state = (SimState*)calloc(1, sizeof(SimState));
     if (!state)
     {
-        plc_set_error("sim: out of memory connecting to '%state'", plc->name);
+        plc_set_error("sim: out of memory connecting to '%s'", plc->name);
         return -1;
     }
 
@@ -156,7 +156,7 @@ int sim_poll_begin(Plc* plc, Tag* tags, int count)
     SimState* state = (SimState*)plc->state;
     if (!state)
     {
-        plc_set_error("sim: '%state' is not connected", plc->name);
+        plc_set_error("sim: '%s' is not connected", plc->name);
         return -1;
     }
 
@@ -169,7 +169,7 @@ int sim_poll_read(Plc* plc, Tag* tags, int count, Value* out)
     SimState* state = (SimState*)plc->state;
     if (!state)
     {
-        plc_set_error("sim: '%state' is not connected", plc->name);
+        plc_set_error("sim: '%s' is not connected", plc->name);
         return -1;
     }
     if (!state->ready)
@@ -212,17 +212,21 @@ int sim_poll_read(Plc* plc, Tag* tags, int count, Value* out)
 
 int sim_write(Plc* plc, Tag* tag, Value value)
 {
+    if (plc_value_fits(tag->name, tag->type, value) < 0)
+    {
+        return -1;
+    }
     SimState* state = (SimState*)plc->state;
     if (!state)
     {
-        plc_set_error("sim: '%state' is not connected", plc->name);
+        plc_set_error("sim: '%s' is not connected", plc->name);
         return -1;
     }
 
     SimEntry* entry = sim_entry(state, tag->name, tag->type);
     if (!entry)
     {
-        plc_set_error("sim: '%state' holds no more than %d tags", plc->name, SIM_MAX_ENTRIES);
+        plc_set_error("sim: '%s' holds no more than %d tags", plc->name, SIM_MAX_ENTRIES);
         return -1;
     }
 

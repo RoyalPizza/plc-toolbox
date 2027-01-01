@@ -1,6 +1,7 @@
 #include "protocol.hpp"
 
 #include "abcip.hpp"
+#include "net.hpp"
 #include "sim.hpp"
 
 static int not_supported(const Plc* plc);
@@ -47,6 +48,19 @@ void protocol_disconnect(Plc* plc)
     }
 }
 
+void protocol_drop(Plc* plc)
+{
+    switch (plc->protocol)
+    {
+        case PROTO_SIM:
+            sim_disconnect(plc);
+            break;
+        case PROTO_ABCIP:
+            abcip_drop(plc);
+            break;
+    }
+}
+
 int protocol_browse(Plc* plc, char names[][MAX_NAME], unsigned char* types, int max)
 {
     switch (plc->protocol)
@@ -83,17 +97,44 @@ int protocol_poll_read(Plc* plc, Tag* tags, int count, Value* out)
     return not_supported(plc);
 }
 
-int protocol_write(Plc* plc, Tag* tag, Value value)
+int protocol_write_begin(Plc* plc, Tag* tag, Value value)
 {
     switch (plc->protocol)
     {
         case PROTO_SIM:
             return sim_write(plc, tag, value) < 0 ? WRITE_REFUSED : 0;
         case PROTO_ABCIP:
-            return abcip_write(plc, tag, value);
+            return abcip_write_begin(plc, tag, value);
     }
     not_supported(plc);
     return WRITE_REFUSED;
+}
+
+int protocol_write_poll(Plc* plc, Tag* tag)
+{
+    switch (plc->protocol)
+    {
+        case PROTO_SIM:
+            return 1; // done when it was begun
+        case PROTO_ABCIP:
+            return abcip_write_poll(plc, tag);
+    }
+    not_supported(plc);
+    return WRITE_REFUSED;
+}
+
+int protocol_write(Plc* plc, Tag* tag, Value value)
+{
+    int result = protocol_write_begin(plc, tag, value);
+    while (result == 0)
+    {
+        result = protocol_write_poll(plc, tag);
+        if (result == 0)
+        {
+            net_sleep(1);
+        }
+    }
+    return result == 1 ? 0 : result;
 }
 
 int protocol_idle(Plc* plc)

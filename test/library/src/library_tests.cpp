@@ -1,17 +1,22 @@
 // Tests for the library. Plain functions that report each failure; exit code 1 if any failed.
 //
 //     library-tests.exe offline     everything that needs no PLC
-//     library-tests.exe healthy     the Allen-Bradley driver, against tools/fake_logix.py
+//     library-tests.exe healthy     the Allen-Bradley driver, against library-sim.exe
 //     library-tests.exe faults      the same, with processors that misbehave
+//     library-tests.exe live        live tags (live.hpp), against the same virtual PLCs
+//     library-tests.exe answers     answers that are wrong, late or missing, from PLCs of its own
 //
-// tools/run_tests.py runs all three side by side; each has its own project file.
+// tools/run_tests.py runs them side by side; each has its own project file.
 
 #include "abcip.hpp"
 #include "engine.hpp"
+#include "live.hpp"
 #include "log.hpp"
 #include "net.hpp"
 #include "plc.hpp"
 #include "project.hpp"
+#include "protocol.hpp"
+#include "vplc.hpp"
 
 #include "sqlite3.h"
 
@@ -23,7 +28,7 @@ constexpr int64_t BASE_MS = 1700000000000;
 constexpr int MANY_ROWS = 200000;
 constexpr int SMOOTH_TICK_MS = 60; // a frame or three; longer is a visible stutter
 
-// The same tag as LONG_TAG in tools/fake_logix.py.
+// The same tag as LONG_TAG in sim/library_sim.cpp.
 constexpr const char* LONG_TAG =
     "Program:Structure_Member_With_A_Long_Name_000000.Structure_Member_With_A_Long_Name_000001."
     "Structure_Member_With_A_Long_Name_000002.Structure_Member_With_A_Long_Name_000003."
@@ -37,6 +42,11 @@ static double times[MAX_PLOT_POINTS];
 static double values[MAX_PLOT_POINTS];
 static Value live[MAX_TAGS];
 static unsigned char have[MAX_TAGS];
+static Live tags;
+static int event_counts[LIVE_WRITE_FAILED + 1];
+static char failed_text[MAX_EVENT];
+static int longest_live_ms;
+static int unconfirmed; // failed writes that say they may have landed
 static char names[1024][MAX_NAME];
 static unsigned char types[1024];
 
@@ -527,6 +537,423 @@ static void test_fake_faults()
     check(plc_monotonic_ms() - start < 1200, "stopping is quick");
 }
 
+// Ticks until an event of this type about this tag (-1 for the PLC itself), or the time is up.
+static bool live_until(int type, int tag_index, int ms)
+{
+    int64_t end = plc_monotonic_ms() + ms;
+    bool found = false;
+    while (!found && plc_monotonic_ms() < end)
+    {
+        int64_t start = plc_monotonic_ms();
+        live_tick(&tags);
+        int took = (int)(plc_monotonic_ms() - start);
+        longest_live_ms = took > longest_live_ms ? took : longest_live_ms;
+        for (int i = 0; i < tags.event_count; i++)
+        {
+            const LiveEvent* event = &tags.events[i];
+            event_counts[event->type]++;
+            found = found || (event->type == type && event->tag_index == tag_index);
+            if (event->type == LIVE_WRITE_FAILED)
+            {
+                snprintf(failed_text, sizeof(failed_text), "%s", event->text);
+                unconfirmed += strstr(event->text, "not confirmed") != nullptr ? 1 : 0;
+            }
+        }
+        net_sleep(1);
+    }
+    return found;
+}
+
+static void live_run(int ms)
+{
+    live_until(-1, -1, ms);
+}
+
+static void test_live_sim()
+{
+    live_init(&tags, "Sim", PROTO_SIM, "", 1);
+    check(tags.period_ms == MIN_PERIOD_MS, "the poll rate is clamped");
+    int speed = live_add_tag(&tags, "Speed", TAG_DINT);
+    check(live_write(&tags, speed, dint(1)) < 0, "a write before connecting is refused");
+    check(live_until(LIVE_CONNECTED, -1, 100), "the simulator connects");
+    check(live_until(LIVE_CHANGED, speed, 500) && tags.tags[speed].last.good, "a first value");
+    check(live_write(&tags, speed, dint(5)) == 0 && live_until(LIVE_WRITTEN, speed, 100),
+          "a write");
+    check(live_write_bool(&tags, speed, true) < 0, "the wrong type is refused");
+    for (int i = 0; i < LIVE_MAX_WRITES; i++)
+    {
+        check(live_write(&tags, speed, dint(i)) == 0, "fill the queue");
+    }
+    check(live_write(&tags, speed, dint(0)) < 0, "a full queue refuses");
+    live_run(1500); // one a tick, and a sleeping tick can be 16 ms
+    check(live_writes_pending(&tags) == 0, "the queue drains");
+    live_close(&tags);
+    live_close(&tags);
+}
+
+static void test_live_healthy()
+{
+    memset(event_counts, 0, sizeof(event_counts));
+    live_init(&tags, "Healthy", PROTO_ABCIP, "127.0.0.23", 50);
+    int counter = live_add_tag(&tags, "Counter", TAG_DINT);
+    int locked = live_add_tag(&tags, "Locked", TAG_DINT);
+    int missing = live_add_tag(&tags, "Missing", TAG_DINT);
+    int speed = live_add_tag(&tags, "Speed", TAG_INT);
+    check(live_until(LIVE_CONNECTED, -1, 3000), "connects");
+    check(live_until(LIVE_CHANGED, counter, 1000) && tags.tags[counter].last.good, "a value");
+    check(tags.tags[missing].have_last && !tags.tags[missing].last.good, "a missing tag is bad");
+    check(tags.tags[locked].last.good && tags.tags[speed].last.good, "the ones round it are not");
+
+    memset(event_counts, 0, sizeof(event_counts));
+    live_run(1000);
+    check(event_counts[LIVE_CHANGED] >= 8 && event_counts[LIVE_CHANGED] <= 45,
+          "only changes are events");
+
+    Value value = {};
+    value.type = TAG_INT;
+    value.i = 321;
+    check(live_write(&tags, speed, value) == 0, "queue a write");
+    check(live_until(LIVE_WRITTEN, speed, 1000), "it is written");
+    live_run(200);
+    check(tags.tags[speed].last.i == 321, "and read back");
+    check(live_write(&tags, locked, dint(1)) == 0 && live_until(LIVE_WRITE_FAILED, locked, 1000),
+          "a refused write fails");
+    check(strstr(failed_text, "privilege") != nullptr, "and says why");
+    check(tags.plc.connected, "and keeps the connection");
+    live_close(&tags);
+}
+
+static void test_live_faults()
+{
+    memset(event_counts, 0, sizeof(event_counts));
+    live_init(&tags, "Silent", PROTO_ABCIP, "127.0.0.22", 50);
+    live_add_tag(&tags, "Counter", TAG_DINT);
+    live_run(9000); // two tries
+    check(event_counts[LIVE_CONNECT_FAILED] == 1, "a PLC that does not answer is said once");
+    check(event_counts[LIVE_CONNECTED] == 0 && !tags.plc.connected, "and is not connected");
+    live_close(&tags);
+
+    // Goes silent after 20 requests, polls and writes alike.
+    live_init(&tags, "Quiet", PROTO_ABCIP, "127.0.0.24", 50);
+    int counter = live_add_tag(&tags, "Counter", TAG_DINT);
+    int running = live_add_tag(&tags, "Running", TAG_BOOL);
+    check(live_until(LIVE_CONNECTED, -1, 3000), "connects");
+    memset(event_counts, 0, sizeof(event_counts));
+    unconfirmed = 0;
+    for (int i = 0; i < 22; i++) // writes go first, so the 21st is the one it never answers
+    {
+        check(live_write_bool(&tags, running, i & 1) == 0, "queue a write");
+    }
+    check(live_until(LIVE_LOST, -1, 6000), "lost");
+    check(event_counts[LIVE_WRITTEN] == 20 && event_counts[LIVE_WRITE_FAILED] == 2,
+          "the writes it did not answer fail");
+    check(unconfirmed == 1, "only the one that was sent may have landed, and says so");
+    check(!tags.tags[counter].last.good, "its values go bad");
+    check(live_write_bool(&tags, running, true) < 0, "a write while away is refused");
+
+    memset(event_counts, 0, sizeof(event_counts));
+    check(live_until(LIVE_CONNECTED, -1, 8000), "it reconnects by itself");
+    check(live_until(LIVE_CHANGED, counter, 1000) && tags.tags[counter].last.good, "good again");
+    check(event_counts[LIVE_WRITTEN] == 0 && live_writes_pending(&tags) == 0,
+          "nothing old is written after a reconnect");
+    live_close(&tags);
+
+    log_output("  longest live tick: %d ms", longest_live_ms);
+    check(longest_live_ms < SMOOTH_TICK_MS, "nothing holds up the loop, writes included");
+}
+
+// A PLC with one INT tag that holds 5, and with one thing wrong. Enough of the protocol for that.
+enum class Odd
+{
+    BAD_SESSION,    // answers every request "invalid session"
+    SHORT_REPLY,    // its answer to a write is cut off
+    SOMEBODY_ELSES, // its answer to a write is numbered for another request
+    DEAF_TO_WRITES, // reads are answered, writes never
+};
+
+struct OddPlc
+{
+    Odd odd = Odd::BAD_SESSION;
+    int listener = -1;
+    int client = -1;
+    unsigned char received[8192] = {};
+    int received_len = 0;
+};
+
+static OddPlc odd_plc;
+
+// Answers the request at the start of received. Fills body, and returns its length, or -1 for
+// none.
+static int odd_plc_answer(unsigned char* header, unsigned char* body)
+{
+    const unsigned char* asked = odd_plc.received;
+    int command = asked[0] | asked[1] << 8;
+    if (command == 0x65) // RegisterSession
+    {
+        header[4] = 7;
+        memcpy(body, asked + 24, 4);
+        return 4;
+    }
+    if (command == 0x6F && asked[40] != 0x4E) // a Forward Open
+    {
+        body[6] = 2;
+        body[12] = 0xB2;
+        body[14] = 30;
+        body[16] = (unsigned char)(asked[40] | 0x80);
+        body[20] = 9; // the connection's number
+        body[24] = 1;
+        return 46;
+    }
+    if (command != 0x70)
+    {
+        return -1;
+    }
+
+    if (odd_plc.odd == Odd::BAD_SESSION)
+    {
+        header[8] = 0x64;
+        return 0;
+    }
+    body[6] = 2;
+    body[8] = 0xA1;
+    body[10] = 4;
+    body[16] = 0xB1;
+    body[20] = asked[44]; // the sequence count
+    body[21] = asked[45];
+    if (asked[46] == 0x0A) // the poll
+    {
+        const unsigned char reply[] = { 0x8A, 0, 0, 0, 1, 0, 4, 0, 0xCC, 0, 0, 0, 0xC3, 0, 5, 0 };
+        memcpy(body + 22, reply, sizeof(reply));
+        body[18] = 2 + sizeof(reply);
+        return 22 + (int)sizeof(reply);
+    }
+    if (odd_plc.odd == Odd::DEAF_TO_WRITES)
+    {
+        return -1;
+    }
+    const unsigned char written[] = { 0xCD, 0, 0, 0 };
+    int size = odd_plc.odd == Odd::SHORT_REPLY ? 3 : 4;
+    memcpy(body + 22, written, (size_t)size);
+    body[18] = (unsigned char)(2 + size);
+    body[20] = (unsigned char)(body[20] + (odd_plc.odd == Odd::SOMEBODY_ELSES ? 1 : 0));
+    return 22 + size;
+}
+
+static void odd_plc_tick()
+{
+    if (odd_plc.client < 0)
+    {
+        odd_plc.client = net_accept(odd_plc.listener);
+        odd_plc.received_len = 0;
+        return;
+    }
+    int got = net_recv(odd_plc.client, odd_plc.received + odd_plc.received_len,
+                       (int)sizeof(odd_plc.received) - odd_plc.received_len);
+    if (got < 0)
+    {
+        net_close(odd_plc.client);
+        odd_plc.client = -1;
+        return;
+    }
+    odd_plc.received_len += got;
+    while (odd_plc.received_len >= 24)
+    {
+        int whole = 24 + (odd_plc.received[2] | odd_plc.received[3] << 8);
+        if (odd_plc.received_len < whole)
+        {
+            return;
+        }
+        unsigned char reply[256] = {};
+        memcpy(reply, odd_plc.received, 24);
+        int size = odd_plc_answer(reply, reply + 24);
+        reply[2] = (unsigned char)size;
+        reply[3] = 0;
+        if (size >= 0)
+        {
+            net_send(odd_plc.client, reply, 24 + size);
+        }
+        odd_plc.received_len -= whole;
+        memmove(odd_plc.received, odd_plc.received + whole, (size_t)odd_plc.received_len);
+    }
+}
+
+static Value int_value(int32_t number)
+{
+    Value value = dint(number);
+    value.type = TAG_INT;
+    return value;
+}
+
+static void test_odd_answers()
+{
+    odd_plc.listener = net_listen("127.0.7.91", 44818);
+    check(odd_plc.listener >= 0, "the odd PLC listens");
+    for (Odd odd : { Odd::BAD_SESSION, Odd::SHORT_REPLY, Odd::SOMEBODY_ELSES })
+    {
+        odd_plc.odd = odd;
+        memset(event_counts, 0, sizeof(event_counts));
+        unconfirmed = 0;
+        longest_live_ms = 0;
+        live_init(&tags, "Odd", PROTO_ABCIP, "127.0.7.91", 50);
+        live_add_tag(&tags, "A", TAG_INT);
+        int64_t end = plc_monotonic_ms() + 800;
+        bool written = false;
+        while (plc_monotonic_ms() < end)
+        {
+            odd_plc_tick();
+            live_until(-1, -1, 1);
+            if (!written && odd != Odd::BAD_SESSION && tags.tags[0].last.good)
+            {
+                check(tags.tags[0].last.i == 5 && live_write(&tags, 0, int_value(6)) == 0,
+                      "read, then write");
+                written = true;
+            }
+        }
+        check(event_counts[LIVE_LOST] == 1,
+              "an answer that can't be believed ends the connection");
+        check(longest_live_ms < SMOOTH_TICK_MS, "without waiting for a goodbye");
+        check(!written || (event_counts[LIVE_WRITTEN] == 0 && unconfirmed == 1),
+              "and the write is not confirmed");
+        live_close(&tags);
+        net_close(odd_plc.client);
+        odd_plc.client = -1;
+    }
+
+    // The engine, which is Suii's window too.
+    odd_plc.odd = Odd::DEAF_TO_WRITES;
+    check(make_project(PROTO_ABCIP, "127.0.7.91", 50, "A", TAG_INT), "make a project");
+    check(engine_start(&project) == 0, "start");
+    int longest = 0;
+    bool asked = false;
+    int64_t end = plc_monotonic_ms() + 9500;
+    while (plc_monotonic_ms() < end)
+    {
+        odd_plc_tick();
+        int64_t start = plc_monotonic_ms();
+        engine_tick(&project);
+        longest = (int)(plc_monotonic_ms() - start) > longest ? (int)(plc_monotonic_ms() - start)
+                                                              : longest;
+        if (!asked && project.tags[0].last.good)
+        {
+            asked = engine_write_tag(&project, 0, int_value(6)) == 0;
+        }
+    }
+    log_output("  longest engine tick with a write never answered: %d ms", longest);
+    check(asked && longest < SMOOTH_TICK_MS, "a write without an answer does not stop the window");
+    check(project.writes_failed == 1 && project.writes_done == 0, "it fails once");
+    check(engine_connected_count(&project) == 1 && project.tags[0].last.good,
+          "and recording carries on after a reconnect");
+    engine_stop(&project);
+    net_close(odd_plc.client);
+    net_close(odd_plc.listener);
+}
+
+static void test_write_range()
+{
+    Vplc* plc = vplc_create();
+    int tag = vplc_add_tag(plc, "A", TAG_INT, 1);
+    check(vplc_listen(plc, "127.0.7.92") == 0, "a virtual PLC");
+    live_init(&tags, "Range", PROTO_ABCIP, "127.0.7.92", 50);
+    live_add_tag(&tags, "A", TAG_INT);
+    int64_t end = plc_monotonic_ms() + 3000;
+    while (!tags.tags[0].last.good && plc_monotonic_ms() < end)
+    {
+        vplc_tick(plc);
+        live_until(-1, -1, 1);
+    }
+    check(live_write(&tags, 0, int_value(70000)) < 0 &&
+              strstr(plc_last_error(), "does not fit") != nullptr,
+          "70000 does not go into an INT");
+    check(live_write(&tags, 0, int_value(-32769)) < 0, "nor -32769");
+    check(live_write(&tags, 0, int_value(-32768)) == 0, "but -32768 does");
+    end = plc_monotonic_ms() + 300;
+    while (plc_monotonic_ms() < end)
+    {
+        vplc_tick(plc);
+        live_until(-1, -1, 1);
+    }
+    check(vplc_get(plc, tag, 0).i == -32768, "and arrives whole");
+    Tag direct = tags.tags[0];
+    check(protocol_write_begin(&tags.plc, &direct, int_value(70000)) == WRITE_REFUSED,
+          "the driver refuses it too");
+    check(tags.tags[0].last.good, "a good value");
+    vplc_drop_clients(plc);
+    live_close(&tags);
+    check(!tags.tags[0].last.good, "no value is good once closed");
+    vplc_destroy(plc);
+
+    check(make_project(PROTO_SIM, "", 20, "T", TAG_INT) && engine_start(&project) == 0, "start");
+    check(engine_write_tag(&project, 0, int_value(70000)) < 0, "the engine refuses it at once");
+    run_engine(50);
+    check(protocol_write(&project.plcs[0], &project.tags[0], int_value(70000)) == WRITE_REFUSED,
+          "and the simulated PLC");
+    engine_stop(&project);
+}
+
+// A poll of many messages on a slow PLC, and an answer that is looked at too late.
+static void test_poll_time()
+{
+    Vplc* plc = vplc_create();
+    vplc_set_refuse_large_open(plc, true); // 500 bytes a message
+    live_init(&tags, "Slow", PROTO_ABCIP, "127.0.7.93", 1000);
+    for (int i = 0; i < LIVE_MAX_TAGS; i++)
+    {
+        char name[MAX_NAME];
+        snprintf(name, sizeof(name),
+                 "Conveyor_Section_Number_With_A_Long_Name_%03d.Motor_Drive_Status_Word."
+                 "Speed_Feedback_Filtered_Value_Scaled",
+                 i);
+        vplc_add_tag(plc, name, TAG_DINT, 1);
+        live_add_tag(&tags, name, TAG_DINT);
+    }
+    check(vplc_listen(plc, "127.0.7.93") == 0, "a virtual PLC");
+    memset(event_counts, 0, sizeof(event_counts));
+    int64_t end = plc_monotonic_ms() + 9000;
+    int64_t next = 0;
+    while (plc_monotonic_ms() < end)
+    {
+        if (plc_monotonic_ms() >= next) // 35 ms to each answer
+        {
+            vplc_tick(plc);
+            next = plc_monotonic_ms() + 35;
+        }
+        live_until(-1, -1, 1);
+    }
+    log_output("  polls of more than 2 s: %d finished, %d lost", tags.polls,
+               event_counts[LIVE_LOST]);
+    check(tags.polls >= 1 && event_counts[LIVE_LOST] == 0, "a long poll has its time");
+    vplc_drop_clients(plc);
+    live_close(&tags);
+    vplc_destroy(plc);
+
+    plc = vplc_create();
+    int tag = vplc_add_tag(plc, "A", TAG_DINT, 1);
+    vplc_listen(plc, "127.0.7.93");
+    live_init(&tags, "Late", PROTO_ABCIP, "127.0.7.93", 20);
+    live_add_tag(&tags, "A", TAG_DINT);
+    end = plc_monotonic_ms() + 3000;
+    while (!tags.tags[0].last.good && plc_monotonic_ms() < end)
+    {
+        vplc_tick(plc);
+        live_until(-1, -1, 1);
+    }
+    vplc_set(plc, tag, 0, dint(8));
+    int64_t requests = vplc_request_count(plc);
+    while (vplc_request_count(plc) == requests)
+    {
+        live_tick(&tags);
+        vplc_tick(plc);
+    }
+    vplc_set(plc, tag, 0, dint(9));
+    net_sleep(2500); // the answer, 8, is waiting
+    live_tick(&tags);
+    check(!(tags.tags[0].last.good && tags.tags[0].last.i == 8),
+          "an answer looked at too late is not a value");
+    vplc_drop_clients(plc);
+    live_close(&tags);
+    vplc_destroy(plc);
+}
+
 int main(int argc, char** argv)
 {
     const char* part = argc > 1 ? argv[1] : "offline";
@@ -539,6 +966,18 @@ int main(int argc, char** argv)
     else if (strcmp(part, "faults") == 0)
     {
         test_fake_faults();
+    }
+    else if (strcmp(part, "live") == 0)
+    {
+        test_live_sim();
+        test_live_healthy();
+        test_live_faults();
+    }
+    else if (strcmp(part, "answers") == 0)
+    {
+        test_odd_answers();
+        test_write_range();
+        test_poll_time();
     }
     else
     {

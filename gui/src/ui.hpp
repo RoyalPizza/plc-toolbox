@@ -4,7 +4,7 @@
 // everything the app knows -- no allocation, no per-page state, no cache.
 // See docs/gui-design.md section 7.3.
 
-#include "plc.hpp"
+#include "project.hpp"
 
 enum
 {

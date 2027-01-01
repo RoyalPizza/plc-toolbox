@@ -1816,3 +1816,8 @@ int project_value_at(Project* project, int tag_index, int64_t t_ms, Value* out)
     sqlite3_finalize(statement);
     return found;
 }
+
+const char* plc_sqlite_version(void)
+{
+    return sqlite3_libversion();
+}

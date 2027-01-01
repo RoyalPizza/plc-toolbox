@@ -62,6 +62,7 @@ static void disconnect_plc(Plc* plc)
     protocol_disconnect(plc);
     plc->connected = 0;
     plc->connecting = 0;
+    plc->writing = 0;
 }
 
 // Takes what protocol_connect_begin or _poll answered and puts it on the struct.
@@ -185,7 +186,10 @@ static void drop_plc(Project* project, int plc_index, int64_t now_ms, int64_t wa
     set_health(plc, HEALTH_BAD, plc_last_error());
     report(project, true, "lost %s -- reconnecting", plc_last_error());
     plc->retry_at_ms = now_ms + RECONNECT_MS;
-    disconnect_plc(plc);
+    protocol_drop(plc);
+    plc->connected = 0;
+    plc->connecting = 0;
+    plc->writing = 0;
 
     for (int group_index = 0; group_index < project->group_count; group_index++)
     {
@@ -358,6 +362,15 @@ void engine_stop(Project* project)
         return;
     }
 
+    for (int i = 0; i < project->write_count; i++)
+    {
+        if (project->write_queue[i].sent)
+        {
+            project->writes_failed++;
+            report(project, true, "write to '%s' not confirmed: stopped before the PLC answered",
+                   project->tags[project->write_queue[i].tag_index].name);
+        }
+    }
     for (int i = 0; i < project->plc_count; i++)
     {
         disconnect_plc(&project->plcs[i]);
@@ -379,6 +392,10 @@ void engine_stop(Project* project)
 // in a request or its answer that says which group it belonged to.
 static bool plc_is_busy(const Project* project, int plc_index)
 {
+    if (project->plcs[plc_index].writing)
+    {
+        return true;
+    }
     for (int i = 0; i < project->group_count; i++)
     {
         if (project->groups[i].plc_index == plc_index && project->groups[i].pending)
@@ -391,7 +408,8 @@ static bool plc_is_busy(const Project* project, int plc_index)
 
 // Keeping writes here rather than in the caller leaves the loop as the only thing
 // that ever touches a connection. A write waits for its PLC to finish connecting or
-// polling; one for a PLC that is down fails. Returns how many it dealt with.
+// polling; one for a PLC that is down fails. The answer is looked for on later ticks.
+// Returns how many it dealt with.
 static int tick_writes(Project* project, int64_t now_ms, int64_t wall_ms, int* in_txn)
 {
     int kept = 0;
@@ -404,23 +422,41 @@ static int tick_writes(Project* project, int64_t now_ms, int64_t wall_ms, int* i
         int plc_index = project->groups[t->group_index].plc_index;
         Plc* plc = &project->plcs[plc_index];
 
-        if (plc->connecting || plc_is_busy(project, plc_index))
+        int result = 0;
+        if (request.sent)
+        {
+            result = protocol_write_poll(plc, t);
+        }
+        else if (plc->connecting || plc_is_busy(project, plc_index))
         {
             project->write_queue[kept++] = request;
             continue;
         }
-
-        handled++;
-        if (!plc->connected)
+        else if (!plc->connected)
         {
+            handled++;
             project->writes_failed++;
             report(project, true, "write to '%s' not sent: plc '%s' is not connected", t->name,
                    plc->name);
             continue;
         }
 
-        int result = protocol_write(plc, t, request.value);
+        else
+        {
+            handled++;
+            result = protocol_write_begin(plc, t, request.value);
+            request.sent = 1;
+            plc->writing = result == 0 ? 1 : 0;
+        }
         if (result == 0)
+        {
+            project->write_queue[kept++] = request;
+            continue;
+        }
+
+        handled++;
+        plc->writing = 0;
+        if (result == 1)
         {
             char text[64];
             plc_value_text(request.value, text, sizeof(text));
@@ -586,6 +622,10 @@ int engine_write_tag(Project* project, int tag_index, Value v)
                       plc_type_name(project->tags[tag_index].type), plc_type_name(v.type));
         return -1;
     }
+    if (plc_value_fits(project->tags[tag_index].name, v.type, v) < 0)
+    {
+        return -1;
+    }
     if (project->write_count >= MAX_WRITE_QUEUE)
     {
         plc_set_error("the write queue is full (%d pending)", MAX_WRITE_QUEUE);
@@ -595,6 +635,7 @@ int engine_write_tag(Project* project, int tag_index, Value v)
     v.good = 1;
     project->write_queue[project->write_count].tag_index = tag_index;
     project->write_queue[project->write_count].value = v;
+    project->write_queue[project->write_count].sent = 0;
     project->write_count++;
     return 0;
 }

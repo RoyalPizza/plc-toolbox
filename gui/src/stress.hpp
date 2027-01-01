@@ -6,7 +6,7 @@
 
 #ifndef NDEBUG
 
-#include "plc.hpp"
+#include "project.hpp"
 
 void stress_start(unsigned seed);
 bool stress_is_on();

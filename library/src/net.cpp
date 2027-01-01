@@ -224,7 +224,77 @@ int net_recv(int sock, unsigned char* buf, int max)
     return -1;
 }
 
+int net_listen(const char* ip, int port)
+{
+    if (net_startup() < 0)
+    {
+        return -1;
+    }
+
+    sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((unsigned short)port);
+    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1)
+    {
+        snprintf(net_last_error, sizeof(net_last_error), "'%s' is not an IPv4 address", ip);
+        return -1;
+    }
+
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET)
+    {
+        set_net_error("socket");
+        return -1;
+    }
+
+    // Without this Windows lets a second program take the same port and share the clients.
+    int one = 1;
+    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&one, (int)sizeof(one));
+    if (set_nonblocking(s, 1) < 0 || bind(s, (sockaddr*)&addr, (int)sizeof(addr)) != 0 ||
+        listen(s, SOMAXCONN) != 0)
+    {
+        set_net_error("listen");
+        closesocket(s);
+        return -1;
+    }
+    return (int)s;
+}
+
+int net_accept(int listener)
+{
+    SOCKET s = accept((SOCKET)listener, nullptr, nullptr);
+    if (s == INVALID_SOCKET)
+    {
+        return -1;
+    }
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, (int)sizeof(one));
+    if (set_nonblocking(s, 1) < 0)
+    {
+        closesocket(s);
+        return -1;
+    }
+    return (int)s;
+}
+
 void net_sleep(int ms)
 {
     Sleep((DWORD)ms);
+}
+
+void net_wait(const int* socks, int count, int ms)
+{
+    WSAPOLLFD polled[64];
+    int used = 0;
+    for (int i = 0; i < count && used < 64; i++)
+    {
+        polled[used].fd = (SOCKET)socks[i];
+        polled[used].events = POLLRDNORM;
+        polled[used].revents = 0;
+        used++;
+    }
+    if (used == 0 || WSAPoll(polled, (ULONG)used, ms) == SOCKET_ERROR)
+    {
+        net_sleep(ms);
+    }
 }

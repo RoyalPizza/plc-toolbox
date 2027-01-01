@@ -15,12 +15,32 @@ int abcip_connect_poll(Plc* plc);
 
 // Both of the above, waiting for the answer. For test/abprobe.
 int abcip_connect(Plc* plc);
-void abcip_disconnect(Plc* plc);
+void abcip_disconnect(Plc* plc); // can wait half a second for the PLC's answer
+void abcip_drop(Plc* plc);       // the same without waiting
 int abcip_browse(Plc* plc, char names[][MAX_NAME], unsigned char* types, int max);
 int abcip_poll_begin(Plc* plc, Tag* tags, int count);
 int abcip_poll_read(Plc* plc, Tag* tags, int count, Value* out);
-int abcip_write(Plc* plc, Tag* tag, Value value);
+int abcip_write_begin(Plc* plc, Tag* tag, Value value);
+int abcip_write_poll(Plc* plc, Tag* tag);
 int abcip_idle(Plc* plc);
+
+// ---------------------------------------------------------------------------
+//  One CIP message at a time without waiting, for bulk.cpp.
+// ---------------------------------------------------------------------------
+
+// The longest message, in either direction, that this connection carries.
+int abcip_max_message(const Plc* plc);
+
+// Sends a message. 0, or -1 if one is still in flight or the connection is no good.
+int abcip_request_begin(Plc* plc, const unsigned char* cip, int len);
+
+// 0 no answer yet, 1 answered (however late: the caller knows when it asked), -1 the connection is
+// no good. On 1, *data points into the receive
+// buffer and is good until the next request.
+int abcip_request_poll(Plc* plc, int* general_status, unsigned* ext, const unsigned char** data,
+                       int* data_len);
+
+void abcip_status_text(int general_status, unsigned ext, char* buf, int size);
 
 // ---------------------------------------------------------------------------
 //  The pure functions, exposed for the byte-level harness (section 12.13).

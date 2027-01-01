@@ -1,25 +1,23 @@
-"""Runs the parts of library-tests.exe side by side against the fake processors.
+"""Runs the parts of library-tests.exe side by side against the virtual PLCs.
 
-    python -I run_tests.py <library-tests.exe>      exit code 1 if any part failed
+    python -I run_tests.py <library-tests.exe> <library-sim.exe>      exit code 1 if any part failed
 """
 
-import os
 import subprocess
 import sys
 import time
 
-PARTS = ["offline", "healthy", "faults"]
+PARTS = ["offline", "healthy", "faults", "live", "answers"]
 TIMEOUT_S = 90
 
 
 def main():
-    fake_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_logix.py")
-    fake = subprocess.Popen([sys.executable, "-I", fake_path, str(TIMEOUT_S + 10)])
+    sim = subprocess.Popen([sys.argv[2], str(TIMEOUT_S + 10)])
     time.sleep(1)
     failed = False
     try:
-        if fake.poll() is not None:
-            print("the fake processors did not start")
+        if sim.poll() is not None:
+            print("the virtual PLCs did not start")
             return 1
         tests = [
             subprocess.Popen(
@@ -32,7 +30,7 @@ def main():
             print(f"--- {part}\n{output}", end="")
             failed = failed or test.returncode != 0
     finally:
-        fake.kill()
+        sim.kill()
     return 1 if failed else 0
 
 

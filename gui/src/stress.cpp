@@ -15,7 +15,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-// The only address a stressed app may dial: a silent fake processor on this computer.
+// The only address a stressed app may dial: the silent PLC of library-sim.exe, on this computer.
 #define SAFE_ADDRESS "127.0.0.22"
 #define TOOLBAR_HEIGHT 65.0f
 #define LONG_TEXT 700 // longer than any name may be
