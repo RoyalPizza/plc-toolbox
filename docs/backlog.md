@@ -176,10 +176,18 @@ screen works it out from bools. Proposed: one ordered list of rules for each *ty
 that fits wins; each conveyor only says which one it is. A thing whose status is not good is shown as
 unknown, never in its last colour.
 
-**Keeping screens in step** (design talk). The owner has had screens go out of sync because of missed updates.
-The idea is theirs: a screen asks for everything since the point it has. Proposed: a counter in the service,
-not a time. Each change takes the next number and the tag keeps it; a screen says the last number it has and
-gets every tag of its own with a higher one. The same request serves a new screen (0), a lost connection and
-a slow PC. Each run of the service has a random id, so that a screen starts afresh after a restart. Everything
-is sent again once a minute, so that no mistake can last.
+**Keeping screens in step.** The owner has had screens go out of sync because of missed updates, and asked
+whether simply sending everything would do. Measured 2027-01-01 on one computer, no real network, a tenth of
+the tags changing, once a second:
+
+| Screens x tags each | Everything: service, traffic | Changes only |
+| --- | --- | --- |
+| 20 x 5,000 | 0.5 ms, 0.9 MB/s | 0.4 ms, 0.1 MB/s |
+| 100 x 5,000 | 2.7 ms, 4.5 MB/s | 1.7 ms, 0.6 MB/s |
+| 20 x 70,000 | 7 ms, 12.6 MB/s | 4 ms, 1.7 MB/s |
+
+So: **a screen gets all its values every second.** A missed one is right again a second later, and a new
+screen, a lost connection and a restart need nothing special. Only if a network is too slow for it (100
+megabit with every tag on every screen, a VPN): send what changed since a number the screen gives, each
+change taking the next number.
 Times are 64-bit milliseconds in UTC, for people to read, never for keeping in step.
