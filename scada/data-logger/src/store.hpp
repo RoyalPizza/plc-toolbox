@@ -33,7 +33,9 @@ struct ConfigTag
     int64_t id = 0;
     int group = 0; // index
     std::string name;
-    std::string error; // why it could not be read, as of the last look
+    std::string type; // as last seen in the PLC: "DINT[200]", or a UDT's name
+    LogStatus status = LogStatus::NEVER_READ;
+    std::string error; // more on why it can't be read
 };
 
 struct ConfigDeadband
@@ -44,6 +46,17 @@ struct ConfigDeadband
     std::string problem; // why it does nothing, or empty
 };
 
+// What was set by hand for a name and everything under it. The longest name wins, for each of the
+// two by itself.
+struct ConfigHistory
+{
+    int plc = 0;
+    std::string name;
+    int history = -1; // 1 keep one, 0 keep none, -1 not said
+    int days = -1;    // how long, 0 for ever, -1 not said
+    std::string problem;
+};
+
 // Everything that is set up. In the order it was added.
 struct Config
 {
@@ -51,40 +64,65 @@ struct Config
     std::vector<ConfigGroup> groups;
     std::vector<ConfigTag> tags;
     std::vector<ConfigDeadband> deadbands;
+    std::vector<ConfigHistory> histories;
+    std::vector<AlarmSeverity> severities;
     std::vector<Alarm> alarms;
-    int keep_days = 0; // 0 for ever
+    int keep_days = 0;       // values, unless said otherwise for a name; 0 for ever
+    int keep_alarm_days = 0; // alarms that are over
 };
 
-// One thing that is logged: a plain tag, or a member of a UDT. Known by its PLC and name, so that
-// its history goes on whatever happens to the PLC's program.
+// One value: a plain tag, or a member of a UDT. Known by its PLC and name, so that its history
+// goes on whatever happens to the PLC's program.
 struct Point
 {
     int64_t id = 0;
     int plc = 0;
     std::string name;
-    BulkValue last; // the last one logged; its type is the point's
+    BulkType type = BulkType::INTEGER;
+    int64_t tag_id = 0; // the tag it came with, 0 when no tag asks for it
+    bool history = true;
+
+    // Now. The value is the last good one, whatever the status is.
+    BulkValue live;
+    LogStatus live_status = LogStatus::NEVER_READ;
+    int64_t changed_ms = 0; // the value; 0 when there never was one
+    int64_t status_changed_ms = 0;
+
+    // The last row in its history.
+    BulkValue last;
+    LogStatus last_status = LogStatus::NEVER_READ;
     int64_t last_ms = 0;
     bool have_last = false;
 
     // running
     double deadband = 0.0;
-    int first_alarm = -1;
+    int first_alarm = -1;     // on the value itself
+    int first_bit_alarm = -1; // on its bits
+    bool bits_known = false;  // those were looked at with the value in bits
+    int64_t bits = 0;
+    int bits_waiting = 0; // alarms on bits whose delay runs
+    int width_now = 0;    // of an integer, in bits; 0 if not known
     bool watched = false;
+    int request = -1; // the one of the PLC's that it belongs to; none if no tag asks for it
     BulkType type_now = BulkType::INTEGER; // as the PLC has it, when watched
+    int days = 0;                          // how long its history is kept, 0 for ever
+    bool dirty = false;                    // the file has an older value or status
     std::vector<int64_t> recent_ids;       // its rows in the recent table, oldest first
 };
 
 enum class RowKind
 {
-    POINT,         // id, plc_id, name, value.type
-    POINT_CHANGED, // the same: its spelling or its type
+    POINT,         // id, plc_id, name, value.type, end_ms: tag_id, flag: history
+    POINT_CHANGED, // the same
     VALUE,
     ALARM_BEGAN,      // id, time_ms, value
     ALARM_ENDED,      // id, time_ms of its beginning, end_ms, flag: the end was seen
     PLC_STATE,        // id, time_ms, flag: up, number: BulkMode, text: error
-    TAG_ERROR,        // id, text
+    TAG_STATUS,       // id, status, text: the error
+    TAG_TYPE,         // id, text
     ALARM_PROBLEM,    // id, text
     DEADBAND_PROBLEM, // plc_id, name, text
+    HISTORY_PROBLEM,  // the same
 };
 
 // Something to write.
@@ -98,8 +136,9 @@ struct Row
     int point = -1; // VALUE: index in the logger's points
     bool flag = false;
     int number = 0;
+    LogStatus status = LogStatus::NEVER_READ; // VALUE: there is a value only when it is good
     BulkValue value;
-    std::string name; // POINT and DEADBAND_PROBLEM
+    std::string name;
     std::string text;
 };
 
@@ -127,6 +166,8 @@ struct Store
     std::vector<sqlite3_stmt*> statements; // by RowKind
     sqlite3_stmt* alive = nullptr;
     sqlite3_stmt* move = nullptr;
+    sqlite3_stmt* live = nullptr;
+    sqlite3_stmt* clear_alarm = nullptr;
     sqlite3_stmt* forget = nullptr;
     sqlite3_stmt* purge_newest = nullptr;
     sqlite3_stmt* purge_cut = nullptr;
@@ -154,10 +195,12 @@ bool store_last_alive(Store& store, int64_t& alive_ms); // 0 if it never ran
 // run that ends before that has never been.
 bool store_begin_run(Store& store, int64_t now_ms);
 
-// In one transaction, or not at all: writes count rows from the first, moves rows out of the
+// In one transaction, or not at all: writes count rows from the first, and how the live points are
+// now, moves rows out of the
 // recent table and forgets those there before keep_from, and renews alive_ms. The n-th VALUE row
 // gets number next_recent_id + n in the recent table.
-bool store_write(Store& store, const Row* rows, size_t count, const std::vector<StoreMove>& moves,
+bool store_write(Store& store, const Row* rows, size_t count,
+                 const std::vector<const Point*>& live, const std::vector<StoreMove>& moves,
                  int64_t keep_from, int64_t alive_ms);
 bool store_write_busy(Store& store, int64_t plc_id, int busy_percent);
 
@@ -165,34 +208,55 @@ bool store_write_busy(Store& store, int64_t plc_id, int busy_percent);
 // before it stays: it says what held at that time. Alarms still on stay as well.
 // In one transaction, until about max_rows are gone: done says how many of the points are
 // finished.
-bool store_purge_values(Store& store, const std::vector<int64_t>& point_ids, int64_t before_ms,
-                        int max_rows, size_t& done, int64_t& deleted);
-bool store_purge_events(Store& store, const Config& config, int64_t before_ms, int max_rows,
-                        int64_t& deleted);
+struct StoreLimit
+{
+    int64_t point_id = 0;
+    int64_t before_ms = 0;
+};
+bool store_purge_values(Store& store, const std::vector<StoreLimit>& limits, int max_rows,
+                        size_t& done, int64_t& deleted);
+bool store_purge_events(Store& store, const Config& config, int64_t alarms_before_ms,
+                        int64_t states_before_ms, int max_rows, int64_t& deleted);
 
-// How much of it there is.
+// How much there is from before those times. 0 for alarms or states to leave them out.
 struct StoreOld
 {
     int64_t values = 0;
-    int64_t all_values = 0;
     int64_t alarms = 0;
     int64_t states = 0;
 };
-bool store_count_old(Store& store, int64_t before_ms, StoreOld& old);
+bool store_count_old(Store& store, const std::vector<StoreLimit>& limits, int64_t alarms_before_ms,
+                     int64_t states_before_ms, StoreOld& old);
+// For the whole file. 0 for ever.
 bool store_set_keep(Store& store, int days);
+bool store_set_keep_alarms(Store& store, int days);
+// How long each point's values are kept, by the settings in config.
+std::vector<int> store_days_of(const Config& config, const std::vector<Point>& points);
 
 // Configuration.
 bool store_add_plc(Store& store, const std::string& name, const std::string& address);
 bool store_add_group(Store& store, const Config& config, int plc, const std::string& name,
                      int period_ms);
 // Adds them all or none. skipped counts those the PLC has already.
+// History for a name and everything under it: 1 on, 0 off, -1 as it would be by itself; and how
+// many days, 0 for ever, -1 as the file has it.
+bool store_set_history(Store& store, int64_t plc_id, const std::string& name, int history);
+bool store_set_days(Store& store, int64_t plc_id, const std::string& name, int days);
 bool store_add_tags(Store& store, const Config& config, int group,
                     const std::vector<std::string>& names, int& skipped);
 bool store_set_deadband(Store& store, int64_t plc_id, const std::string& name, double amount);
+int64_t store_default_severity(const Config& config);
 bool store_add_alarm(Store& store, int64_t plc_id, const Alarm& alarm, int64_t& id);
+// A list, all or none. One whose name has an alarm already changes that one, and leaves its delay
+// and deadband; where a name has several, those with the same condition belong together.
+bool store_add_alarms(Store& store, const Config& config, int plc,
+                      const std::vector<Alarm>& alarms, int& added, int& changed);
 bool store_remove_plc(Store& store, int64_t plc_id); // and everything logged from it
 bool store_remove_group(Store& store, int64_t group_id);
 bool store_remove_tag(Store& store, int64_t tag_id);
+// Adds it when its id is 0. Two can't have one name.
+bool store_put_severity(Store& store, const AlarmSeverity& severity);
+bool store_remove_severity(Store& store, int64_t id); // not while an alarm has it
 bool store_remove_alarm(Store& store, int64_t alarm_id, int64_t now_ms);
 // Ends the alarms that are on for something that no tag asks for any more.
 bool store_end_unwatched_alarms(Store& store, int64_t now_ms);
@@ -201,12 +265,15 @@ bool store_end_unwatched_alarms(Store& store, int64_t now_ms);
 struct HistoryRow
 {
     int64_t time_ms = 0;
+    LogStatus status = LogStatus::NEVER_READ;
     BulkValue value;
 };
+// As it was when it began, whatever became of the alarm since.
 struct AlarmRow
 {
     std::string plc;
-    Alarm alarm; // began_ms, and on if it has not ended
+    std::string severity;
+    Alarm alarm; // what it is about, title, description, began_ms, and on if it has not ended
     BulkValue value;
     int64_t ended_ms = 0;
     bool end_seen = true;
@@ -221,6 +288,17 @@ struct PlcNow
     int busy_percent = 0;
 };
 bool store_history(Store& store, const Point& point, int count, std::vector<HistoryRow>& rows);
-bool store_alarm_rows(Store& store, int count, bool only_on, std::vector<AlarmRow>& rows);
+// How far a counter went up in a span of time. A drop is a reset, after which it counts from 0.
+// What held at from_ms is where it starts.
+bool store_count_up(Store& store, int64_t point_id, int64_t from_ms, int64_t to_ms, int64_t& up);
+bool store_active_alarms(Store& store, int count, std::vector<AlarmRow>& rows); // newest last
+bool store_past_alarms(Store& store, int count, std::vector<AlarmRow>& rows);   // by their end
+// The alarms that are on, by the name of their severity, the last one in the list first.
+struct AlarmCount
+{
+    std::string severity;
+    int64_t count = 0;
+};
+bool store_count_on(Store& store, std::vector<AlarmCount>& counts);
 bool store_plc_now(Store& store, int64_t plc_id, PlcNow& now);
 bool store_is_running(const char* path); // another program holds the file

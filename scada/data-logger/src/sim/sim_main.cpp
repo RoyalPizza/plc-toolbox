@@ -1,15 +1,21 @@
 // data-logger-sim.exe: six PLCs for trying and testing the data logger, and made only for that.
 //
-//     data-logger-sim [--tags <n>] [--journal <file>] [--for <seconds>]
+//     data-logger-sim [--tags <n>] [--journal <file>] [--for <seconds>] [--words <n> --storm <s>]
 //
 //     127.0.8.1  line      very many plain DINTs, Tag_00000 on. Each goes up by one every ten
-//                           seconds, a tenth of them each second
+//                           seconds, a tenth of them each second. With --change all every
+//                           one goes up each second
 //     127.0.8.2  pumps     nested UDTs with arrays: Pump1, Pump2, Pumps[3]
 //     127.0.8.3  texts     strings
-//     127.0.8.4  analog    a noisy Drift, and values that go in and out of their limits
+//     127.0.8.4  analog    a noisy Drift, values that go in and out of their limits, and
+//                          Faults[8]: fault words whose bits come and go
 //     127.0.8.5  away      stops answering for 8 seconds out of 40, and comes back
 //     127.0.8.6  download  gets a new program every 40 seconds, which deals the tag numbers out
 //                           anew and changes a UDT, and is in program mode for 4 seconds
+//
+// With --words the first three have Words[n] as well, for very many alarms packed into DINTs.
+// After so many seconds as --storm says, 4,032 of those bits come on at once, and go off 20
+// seconds later.
 //
 // But for line and Drift, a value holds for two seconds or more, so a logger that reads every
 // second misses nothing. The journal has a line for every change: time, PLC, name, value.
@@ -41,6 +47,10 @@ constexpr int DOWNLOAD_STEP = 12;
 constexpr int DOWNLOAD_MS = 1000;
 constexpr int PROGRAM_FROM_STEP = 15;
 constexpr int PROGRAM_TO_STEP = 17;
+constexpr int FAULT_WORDS = 8;
+constexpr int STORM_PLCS = 3;
+constexpr int STORM_WORDS = 42; // in each
+constexpr int STORM_S = 20;
 constexpr double TEMPERATURES[] = { 60, 70, 79, 80, 81, 85, 90, 78, 76, 74 }; // alarm above 80
 
 enum
@@ -64,6 +74,7 @@ struct Sim
 {
     Vplc* plcs[PLC_COUNT] = {};
     int line_tags = DEFAULT_TAGS;
+    bool all_change = false; // every one each second, as noisy analog values do
     std::vector<int> line_values;
     int seconds = 0;
     int steps = 0;
@@ -75,6 +86,10 @@ struct Sim
     int64_t download_end_ms = 0;
     double weight = 0.0;
     int step_count = 0;
+    uint32_t faults[FAULT_WORDS] = {};
+    int words = 0; // in Words, for very many alarms
+    int storm_s = 0;
+    int words_tag[STORM_PLCS] = {};
     int flags = 0; // bits set so far in Pumps[0].Flags
 };
 
@@ -83,6 +98,7 @@ static bool make_plcs(Sim& sim);
 static void make_recipe(Sim& sim);
 static void move_line(Sim& sim, int second);
 static void move_drift(Sim& sim);
+static void move_storm(Sim& sim, int second);
 static void take_step(Sim& sim, int64_t now_ms);
 static void step_pumps(Sim& sim, int k);
 static void step_texts(Sim& sim, int k);
@@ -106,6 +122,18 @@ int wmain(int argc, wchar_t** argv)
         if (wcscmp(argv[i], L"--tags") == 0)
         {
             sim.line_tags = _wtoi(argv[i + 1]);
+        }
+        else if (wcscmp(argv[i], L"--change") == 0)
+        {
+            sim.all_change = wcscmp(argv[i + 1], L"all") == 0;
+        }
+        else if (wcscmp(argv[i], L"--words") == 0)
+        {
+            sim.words = _wtoi(argv[i + 1]);
+        }
+        else if (wcscmp(argv[i], L"--storm") == 0)
+        {
+            sim.storm_s = _wtoi(argv[i + 1]);
         }
         else if (wcscmp(argv[i], L"--for") == 0)
         {
@@ -141,6 +169,7 @@ int wmain(int argc, wchar_t** argv)
         if (now_ms - start_ms >= (sim.seconds + 1) * 1000LL)
         {
             move_line(sim, ++sim.seconds);
+            move_storm(sim, sim.seconds);
         }
         if (now_ms - start_ms >= (sim.drifts + 1) * (int64_t)DRIFT_MS)
         {
@@ -227,7 +256,13 @@ static bool make_plcs(Sim& sim)
     ok = ok && vplc_add_tag(analog, "Drift", TAG_REAL, 1) >= 0 &&
          vplc_add_tag(analog, "Temperature", TAG_REAL, 1) >= 0 &&
          vplc_add_tag(analog, "Pressure", TAG_INT, 1) >= 0 &&
-         vplc_add_tag(analog, "Jammed", TAG_BOOL, 1) >= 0;
+         vplc_add_tag(analog, "Jammed", TAG_BOOL, 1) >= 0 &&
+         vplc_add_tag(analog, "Faults", TAG_DINT, FAULT_WORDS) >= 0;
+    for (int i = 0; i < STORM_PLCS && sim.words > 0; i++)
+    {
+        sim.words_tag[i] = vplc_add_tag(sim.plcs[i], "Words", TAG_DINT, sim.words);
+        ok = ok && sim.words_tag[i] >= 0;
+    }
 
     ok = ok && vplc_add_tag(sim.plcs[AWAY], "Counter", TAG_DINT, 1) >= 0 &&
          vplc_add_tag(sim.plcs[AWAY], "Steady", TAG_DINT, 1) >= 0;
@@ -246,6 +281,12 @@ static bool make_plcs(Sim& sim)
            "Pump2.Total", "Pumps[0].Flags", "Pumps[1].Motor.Hours" })
     {
         note(PUMPS, path, "0");
+    }
+    for (int i = 0; i < FAULT_WORDS; i++)
+    {
+        char path[32];
+        snprintf(path, sizeof(path), "Faults[%d]", i);
+        note(ANALOG, path, "0");
     }
     note(PUMPS, "Pumps[2].Name", "");
     take_step(sim, 0); // values from the start
@@ -276,13 +317,31 @@ static void make_recipe(Sim& sim)
 
 static void move_line(Sim& sim, int second)
 {
-    for (int i = second % 10; i < sim.line_tags; i += 10)
+    int apart = sim.all_change ? 1 : 10;
+    for (int i = second % apart; i < sim.line_tags; i += apart)
     {
         Value value = {};
         value.type = TAG_DINT;
         value.good = 1;
         value.i = ++sim.line_values[(size_t)i];
         vplc_set(sim.plcs[LINE], i, 0, value);
+    }
+}
+
+static void move_storm(Sim& sim, int second)
+{
+    bool begins = sim.storm_s > 0 && second == sim.storm_s;
+    bool ends = sim.storm_s > 0 && second == sim.storm_s + STORM_S;
+    for (int plc = 0; (begins || ends) && plc < STORM_PLCS; plc++)
+    {
+        Value value = {};
+        value.type = TAG_DINT;
+        value.good = 1;
+        value.i = begins ? -1 : 0;
+        for (int i = 0; i < STORM_WORDS && i < sim.words; i++)
+        {
+            vplc_set(sim.plcs[plc], sim.words_tag[plc], i, value);
+        }
     }
 }
 
@@ -358,6 +417,13 @@ static void step_analog(Sim& sim, int k)
     set_real(sim, ANALOG, "Temperature", TEMPERATURES[k % 10]);
     set_integer(sim, ANALOG, "Pressure", 50 + 10 * (k % 7)); // 50 to 110; fine from 60 to 100
     set_integer(sim, ANALOG, "Jammed", k % 5 == 2);
+
+    // One word a step: its first bit, its sign bit, and one that moves along.
+    char path[32];
+    int word = k % FAULT_WORDS;
+    sim.faults[word] ^= 0x80000001u ^ (2u << (k % 29));
+    snprintf(path, sizeof(path), "Faults[%d]", word);
+    set_integer(sim, ANALOG, path, (int32_t)sim.faults[word]);
 }
 
 static void step_away(Sim& sim, int k)
