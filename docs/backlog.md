@@ -167,3 +167,11 @@ Proposed, the owner has not answered yet:
 - The service also hands out the screens: one folder with a version; clients keep a copy.
 - Dedicated stations talk to the PLC directly with the library, and do not depend on the service.
 - OPC later, for other people's software only. A database server later, for history and reports.
+
+Size, from the owner: a screen can show a whole conveyor layout, so thousands of tags, not a couple of
+hundred. Count on 5,000 tags a screen and 20 screens.
+
+**Colours** (design talk). Two ways, and both are needed: the PLC sends a number for the state, or the
+screen works it out from bools. Proposed: one ordered list of rules for each *type* of thing, the first
+that fits wins; each conveyor only says which one it is. A thing whose status is not good is shown as
+unknown, never in its last colour.
