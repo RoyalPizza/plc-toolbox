@@ -1142,6 +1142,10 @@ because one of its members allows no access.
 
 STRING is predefined as well, but every client reads it whole, and so does this.
 
+The bits of one integer share one read, in whatever order they were asked for, and the integer itself
+with them, as long as the rate is the same: 1,000 DINTs with every bit asked for take 4 messages and
+not 130. A leaf of an integer says how many `bits` wide it is.
+
 Elements of one array that are asked for one after another become one read. An array of BOOL is 32 to an
 element, and each BOOL is a leaf.
 

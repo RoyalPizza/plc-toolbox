@@ -20,6 +20,7 @@
 #include <string.h>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #pragma comment(lib, "winmm.lib")
 
@@ -157,6 +158,7 @@ struct BulkSlot
     uint32_t offset = 0;
     uint32_t text_size = 0;
     int leaf = 0;
+    int read = 0;
     uint8_t type = 0;
     uint8_t bit = WHOLE_BYTE;
 };
@@ -230,6 +232,13 @@ struct BulkJoinable
     int read = -1;
 };
 
+// Where an integer is read already, for its bits and for itself.
+struct BulkIntegerPlace
+{
+    int read = 0;
+    uint32_t offset = 0;
+};
+
 struct Bulk
 {
     Plc plc = {};
@@ -272,9 +281,13 @@ struct Bulk
     std::unordered_set<uint16_t> refused_whole; // structures the PLC would not give in one piece
     std::string refused_markers;                // the markers when it refused them
     size_t plan_at = 0;
-    int plan_work = 0;  // for the request being planned
-    int plan_reads = 0; // and how many reads it has
+    int plan_work = 0;           // for the request being planned
+    int plan_reads = 0;          // and how many reads it has
+    bool plan_by_number = false; // its tag can be asked for by instance
+    uint32_t plan_instance = 0;
     BulkJoinable joinable;
+    std::unordered_map<std::string, BulkIntegerPlace> integers; // by wire name and period
+    int slot_read = 0; // the read that new slots belong to
 
     // Reading.
     size_t rate_turn = 0;
@@ -352,6 +365,7 @@ static void split_name(const std::string& name, std::string& scope, std::string&
                        size_t& end);
 static void begin_plan(Bulk* bulk);
 static void tick_plan(Bulk* bulk);
+static void group_slots(BulkLayout& layout);
 static void plan_request(Bulk* bulk, int request);
 static bool find_target(Bulk* bulk, const std::string& name, BulkTarget& target,
                         std::string& error);
@@ -361,6 +375,8 @@ static bool step_member(Bulk* bulk, BulkTarget& target, const std::string& name,
                         std::string& error);
 static void expand(Bulk* bulk, int request, const BulkTarget& target, int depth);
 static void expand_atomic(Bulk* bulk, int request, const BulkTarget& target);
+static void expand_single(Bulk* bulk, int request, const BulkTarget& target, uint8_t type,
+                          uint32_t size);
 static void expand_whole(Bulk* bulk, int request, const BulkTarget& target,
                          const BulkDefinition& definition);
 static void expand_members(Bulk* bulk, int request, const BulkTarget& target,
@@ -1565,6 +1581,7 @@ static void begin_plan(Bulk* bulk)
     bulk->next = BulkLayout();
     bulk->plan_at = 0;
     bulk->joinable = BulkJoinable();
+    bulk->integers.clear();
     bulk->next.requests = bulk->now.requests;
     for (BulkRequest& request : bulk->next.requests)
     {
@@ -1590,6 +1607,12 @@ static void tick_plan(Bulk* bulk)
         }
     }
 
+    if (!bulk->integers.empty())
+    {
+        bulk->integers.clear(); // with very many tags this takes a while: a tick of its own
+        return;
+    }
+
     // Asked for while this lookup was under way: they wait for the next one.
     for (size_t i = bulk->next.requests.size(); i < bulk->now.requests.size(); i++)
     {
@@ -1597,6 +1620,7 @@ static void tick_plan(Bulk* bulk)
         bulk->next.states.push_back(BulkRequestState());
     }
 
+    group_slots(bulk->next);
     for (const BulkRead& read : bulk->next.reads)
     {
         int last = -1;
@@ -1632,6 +1656,40 @@ static void tick_plan(Bulk* bulk)
     }
     tell(bulk, BulkEventKind::LAYOUT, -1);
     set_state(bulk, BulkState::READING, "");
+}
+
+// Puts the slots of each read side by side: a bit may have joined a read long after it was
+// planned. Their order within a read stays, so those of one request stay together.
+static void group_slots(BulkLayout& layout)
+{
+    for (BulkRead& read : layout.reads)
+    {
+        read.slot_count = 0;
+    }
+    bool sorted = true;
+    for (size_t i = 0; i < layout.slots.size(); i++)
+    {
+        layout.reads[layout.slots[i].read].slot_count++;
+        sorted = sorted && (i == 0 || layout.slots[i].read >= layout.slots[i - 1].read);
+    }
+    std::vector<int> next(layout.reads.size());
+    int first = 0;
+    for (size_t i = 0; i < layout.reads.size(); i++)
+    {
+        layout.reads[i].first_slot = first;
+        next[i] = first;
+        first += layout.reads[i].slot_count;
+    }
+    if (sorted)
+    {
+        return;
+    }
+    std::vector<BulkSlot> grouped(layout.slots.size());
+    for (const BulkSlot& slot : layout.slots)
+    {
+        grouped[next[slot.read]++] = slot;
+    }
+    layout.slots.swap(grouped);
 }
 
 static void plan_request(Bulk* bulk, int index)
@@ -1679,6 +1737,9 @@ static bool find_target(Bulk* bulk, const std::string& name, BulkTarget& target,
     }
     target.name += symbol.name;
     target.wire = target.name;
+    // The manual gives numbers for controller tags only.
+    bulk->plan_by_number = !bulk->status.by_name && scope.empty();
+    bulk->plan_instance = symbol.instance;
     target.type = symbol.type;
     target.dimension_count = (symbol.type >> TYPE_DIMENSION_SHIFT) & 3;
     memcpy(target.dimensions, symbol.dimensions, sizeof(target.dimensions));
@@ -1801,7 +1862,6 @@ static bool step_member(Bulk* bulk, BulkTarget& target, const std::string& name,
         }
         target.name += "." + std::to_string(bit);
         target.bit = bit;
-        target.array_wire.clear();
         return true;
     }
 
@@ -1959,45 +2019,7 @@ static void expand_atomic(Bulk* bulk, int request, const BulkTarget& target)
 
     if (target.dimension_count == 0)
     {
-        BulkJoinable& last = bulk->joinable;
-        bool joins = !target.array_wire.empty() && target.bit < 0 && last.read >= 0 &&
-                     last.read == (int)bulk->next.reads.size() - 1 && last.type == type &&
-                     last.next_element == target.element && last.array_wire == target.array_wire;
-        if (joins)
-        {
-            BulkRead& read = bulk->next.reads[last.read];
-            joins =
-                bulk->next.rates[read.rate].period_ms == bulk->next.requests[request].period_ms &&
-                read.elements < MAX_ELEMENTS &&
-                read.bytes + size <= (uint32_t)(bulk->limit - DATA_OVERHEAD);
-            if (joins && add_slot(bulk, request, target.name, type, read.bytes, WHOLE_BYTE, 0))
-            {
-                read.elements++;
-                read.bytes += size;
-                read.slot_count++;
-                last.next_element++;
-            }
-        }
-        if (!joins)
-        {
-            int read = add_read(bulk, request, target.wire, type, 1, size);
-            if (read < 0)
-            {
-                return;
-            }
-            add_slot(bulk, request, target.name, target.bit >= 0 ? CIP_BOOL : type,
-                     target.bit >= 0 ? (uint32_t)target.bit / 8 : 0,
-                     target.bit >= 0 ? (uint8_t)(target.bit % 8) : WHOLE_BYTE, 0);
-            finish_read(bulk, read);
-            last = BulkJoinable();
-            if (!target.array_wire.empty() && target.bit < 0)
-            {
-                last.array_wire = target.array_wire;
-                last.type = type;
-                last.next_element = target.element + 1;
-                last.read = read;
-            }
-        }
+        expand_single(bulk, request, target, type, size);
         return;
     }
 
@@ -2032,6 +2054,84 @@ static void expand_atomic(Bulk* bulk, int request, const BulkTarget& target)
             }
         }
         finish_read(bulk, read);
+    }
+}
+
+// One value. A bit, or the integer it is in, comes out of a read that already has that integer;
+// and the next element of an array joins the read of the one before.
+static void expand_single(Bulk* bulk, int request, const BulkTarget& target, uint8_t type,
+                          uint32_t size)
+{
+    bool integer = leaf_type(type) == BulkType::INTEGER;
+    uint8_t slot_type = target.bit >= 0 ? CIP_BOOL : type;
+    uint32_t inside = target.bit >= 0 ? (uint32_t)target.bit / 8 : 0;
+    uint8_t bit = target.bit >= 0 ? (uint8_t)(target.bit % 8) : WHOLE_BYTE;
+    int period_ms = bulk->next.requests[request].period_ms;
+    std::string key;
+    if (integer)
+    {
+        key.reserve(target.wire.size() + sizeof(period_ms));
+        key = target.wire;
+        key.append((const char*)&period_ms, sizeof(period_ms));
+        auto known = bulk->integers.find(key);
+        if (known != bulk->integers.end())
+        {
+            bulk->slot_read = known->second.read;
+            add_slot(bulk, request, target.name, slot_type, known->second.offset + inside, bit, 0);
+            return;
+        }
+    }
+
+    BulkJoinable& last = bulk->joinable;
+    bool joins = !target.array_wire.empty() && last.read >= 0 && last.type == type &&
+                 last.next_element == target.element && last.array_wire == target.array_wire;
+    if (joins)
+    {
+        const BulkRead& read = bulk->next.reads[last.read];
+        joins = bulk->next.rates[read.rate].period_ms == period_ms &&
+                read.elements < MAX_ELEMENTS &&
+                read.bytes + size <= (uint32_t)(bulk->limit - DATA_OVERHEAD);
+    }
+
+    BulkIntegerPlace place;
+    if (joins)
+    {
+        BulkRead& read = bulk->next.reads[last.read];
+        place.read = last.read;
+        place.offset = read.bytes;
+        bulk->slot_read = last.read;
+        if (!add_slot(bulk, request, target.name, slot_type, place.offset + inside, bit, 0))
+        {
+            return;
+        }
+        read.elements++;
+        read.bytes += size;
+        last.next_element++;
+    }
+    else
+    {
+        place.read = add_read(bulk, request, target.wire, type, 1, size);
+        if (place.read < 0 || !add_slot(bulk, request, target.name, slot_type, inside, bit, 0))
+        {
+            if (place.read >= 0)
+            {
+                finish_read(bulk, place.read);
+            }
+            return;
+        }
+        finish_read(bulk, place.read);
+        last = BulkJoinable();
+        if (!target.array_wire.empty())
+        {
+            last.array_wire = target.array_wire;
+            last.type = type;
+            last.next_element = target.element + 1;
+            last.read = place.read;
+        }
+    }
+    if (integer)
+    {
+        bulk->integers.emplace(std::move(key), place);
     }
 }
 
@@ -2245,10 +2345,15 @@ static bool add_slot(Bulk* bulk, int request, const std::string& name, uint8_t t
     {
         return false;
     }
+    if (type != SLOT_TEXT && leaf_type(type) == BulkType::INTEGER)
+    {
+        bulk->next.leaves[leaf].bits = type_size(type) * 8;
+    }
     BulkSlot slot;
     slot.offset = offset;
     slot.text_size = text_size;
     slot.leaf = leaf;
+    slot.read = bulk->slot_read;
     slot.type = type;
     slot.bit = bit;
     bulk->next.slots.push_back(slot);
@@ -2268,15 +2373,10 @@ static int add_read(Bulk* bulk, int request, const std::string& wire, uint16_t t
     }
 
     std::vector<uint8_t> sent;
-    std::string scope;
-    std::string base;
-    size_t end = 0;
-    split_name(wire, scope, base, end);
     int skip = 0;
-    if (!bulk->status.by_name &&
-        scope.empty()) // the manual gives numbers for controller tags only
+    if (bulk->plan_by_number)
     {
-        put_instance_path(sent, 0x6B, bulk->symbols[lower(scope) + "." + lower(base)].instance);
+        put_instance_path(sent, 0x6B, bulk->plan_instance);
         skip = 2 + path[1] + (path[1] & 1); // the tag's own name
     }
     sent.insert(sent.end(), path + skip, path + length);
@@ -2310,6 +2410,7 @@ static int add_read(Bulk* bulk, int request, const std::string& wire, uint16_t t
     read.type = type;
     bulk->next.reads.push_back(read);
     bulk->plan_reads++;
+    bulk->slot_read = (int)bulk->next.reads.size() - 1;
     return (int)bulk->next.reads.size() - 1;
 }
 

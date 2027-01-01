@@ -35,6 +35,7 @@ struct BulkLeaf
 {
     std::string name; // "Pump1.Motor.Speed", "Program:Main.Count": spelled as the PLC does
     int request = 0;  // what bulk_add returned
+    int bits = 0;     // of an INTEGER: 8, 16, 32 or 64
     BulkValue value;
 };
 

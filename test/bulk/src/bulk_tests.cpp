@@ -19,6 +19,7 @@
 #include <psapi.h>
 
 #include <algorithm>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +28,7 @@
 
 constexpr int PORT = 44818;
 #ifdef NDEBUG
-constexpr int SMOOTH_TICK_US = 20000; // a frame, roughly
+constexpr int SMOOTH_TICK_US = 20000;  // a frame, roughly
 constexpr int DAMAGED_TICK_US = 50000; // 9 to 16 ms by itself, 27 seen beside ten other suites
 #else
 constexpr int SMOOTH_TICK_US = 100000000; // a debug build's times say nothing
@@ -42,7 +43,7 @@ struct Part
 static const Part PARTS[] = { { "kinds", 61 }, { "rates", 62 },    { "lost", 63 },
                               { "many", 64 },  { "download", 65 }, { "hostile", 66 },
                               { "six", 68 },   { "late", 76 },     { "long", 78 },
-                              { "list", 80 } };
+                              { "list", 80 },  { "bits", 82 } };
 
 static char ADDRESS[32] = "127.0.7.74";
 static char PROXY_ADDRESS[32] = "127.0.7.75";
@@ -102,6 +103,9 @@ static void test_edit_storm();
 static void test_empty_rate();
 static void test_many_pieces();
 static void test_long_download();
+static std::string lower_name(const std::string& name);
+static void test_shared_words();
+static void test_shared_places();
 static void serve(const char* address);
 static void test_list(const char* exe);
 static void test_hostile(int rounds, uint32_t seed);
@@ -173,6 +177,11 @@ int main(int argc, char** argv)
     else if (part == "long")
     {
         test_long_download();
+    }
+    else if (part == "bits")
+    {
+        test_shared_places();
+        test_shared_words();
     }
     else if (part == "list")
     {
@@ -1285,6 +1294,186 @@ static void test_long_download()
     check(is_number(rig, "B", 0), "so that the next edit is noticed at once");
     stop(old);
     stop(rig);
+}
+
+static std::string word_name(int i)
+{
+    return "Alarm_Word_" + std::to_string(i);
+}
+
+// True when every good value is the bit, or the integer, that its name says.
+static bool words_are_right(const Rig& rig, int& good)
+{
+    bool right = true;
+    good = 0;
+    for (const BulkLeaf& leaf : bulk_leaves(rig.bulk))
+    {
+        size_t dot = leaf.name.find('.');
+        uint32_t word = (uint32_t)identity(leaf.name.substr(0, dot)) * 2654435761u;
+        int64_t expected = (int32_t)word;
+        if (dot != std::string::npos)
+        {
+            expected = (word >> atoi(leaf.name.c_str() + dot + 1)) & 1;
+        }
+        right = right && (!leaf.value.good || leaf.value.integer == expected);
+        good += leaf.value.good ? 1 : 0;
+    }
+    return right;
+}
+
+static void set_words(Vplc* plc, int count)
+{
+    for (int i = 0; i < count; i++)
+    {
+        uint32_t word = (uint32_t)identity(word_name(i)) * 2654435761u;
+        vplc_set_integer(plc, word_name(i).c_str(), (int32_t)word);
+    }
+}
+
+// Every bit of a thousand DINTs, in the worst order, and the DINTs themselves.
+static void test_shared_words()
+{
+    constexpr int WORDS = 1000;
+    for (bool old : { false, true })
+    {
+        Rig rig;
+        start(rig);
+        vplc_set_old_firmware(rig.plc, old);
+        for (int i = 0; i < WORDS; i++)
+        {
+            vplc_add_tag(rig.plc, word_name(i).c_str(), TAG_DINT, 1);
+        }
+        set_words(rig.plc, WORDS);
+        vplc_listen(rig.plc, ADDRESS);
+        for (int bit = 0; bit < 32; bit++)
+        {
+            for (int i = 0; i < WORDS; i++)
+            {
+                bulk_add(rig.bulk, (word_name(i) + "." + std::to_string(bit)).c_str(), 500);
+            }
+        }
+        for (int i = 0; i < WORDS; i++)
+        {
+            bulk_add(rig.bulk, lower_name(word_name(i)).c_str(), 500);
+        }
+        check(run_until_read(rig, 20000), "33,000 bits and integers are read");
+        int good = 0;
+        check(words_are_right(rig, good) && good == 33 * WORDS, "each with its own value");
+
+        rig.updated = 0;
+        int64_t messages = vplc_request_count(rig.plc);
+        run(rig, 3000);
+        int rounds = rig.updated / (33 * WORDS);
+        int each = rounds > 0 ? (int)((vplc_request_count(rig.plc) - messages) / rounds) : 0;
+        log_output("  33,000 values of 1,000 DINTs %s: %d messages a round, longest tick %d us",
+                   old ? "by name" : "by number", each, (int)rig.longest_us);
+        // A thousand reads take 4 messages by number and 7 by name. Alone, the bits would be 130.
+        check(rounds >= 4 && each >= 3 && each <= 10, "a DINT is read once for all of them");
+        check(rig.longest_us < SMOOTH_TICK_US, "without a long tick");
+
+        if (!old)
+        {
+            bool right = true;
+            for (int i = 0; i < 5; i++)
+            {
+                vplc_download_begin(rig.plc);
+                vplc_download_end(rig.plc);
+                set_words(rig.plc, WORDS);
+                int64_t end = plc_monotonic_ms() + 400;
+                while (plc_monotonic_ms() < end)
+                {
+                    tick(rig);
+                    right = right && (bulk_events(rig.bulk).empty() || words_are_right(rig, good));
+                }
+            }
+            check(right, "no bit is another DINT's through program changes");
+            check(run_until_read(rig, 5000) && bulk_status(rig.bulk).lookups >= 4,
+                  "and all are read after them");
+        }
+        stop(rig);
+    }
+}
+
+// The same for elements, members and other sizes.
+static void test_shared_places()
+{
+    Rig rig;
+    start(rig);
+    int unit = vplc_add_type(rig.plc, "Unit");
+    vplc_add_member(rig.plc, unit, "Speed", TAG_REAL, 1);
+    vplc_add_member(rig.plc, unit, "Flags", TAG_INT, 3);
+    vplc_add_tag(rig.plc, "Units", unit, 2);
+    vplc_add_tag(rig.plc, "Faults", TAG_DINT, 4);
+    vplc_add_tag(rig.plc, "Small", VPLC_SINT, 1);
+    vplc_add_tag(rig.plc, "Large", VPLC_LINT, 1);
+    vplc_add_tag(rig.plc, "On", TAG_BOOL, 1);
+    vplc_set_integer(rig.plc, "Units[1].Flags[2]", 0x4001);
+    vplc_set_integer(rig.plc, "Faults[0]", 1);
+    vplc_set_integer(rig.plc, "Faults[1]", 2);
+    vplc_set_integer(rig.plc, "Faults[3]", INT32_MIN);
+    vplc_set_integer(rig.plc, "Small", -128);
+    vplc_set_integer(rig.plc, "Large", 1LL << 40);
+    vplc_set_integer(rig.plc, "On", 1);
+    vplc_listen(rig.plc, ADDRESS);
+    const char* asked[] = { "Units[1].Flags[2].0",
+                            "Faults[3].31",
+                            "Faults[0].0",
+                            "Faults[1].0",
+                            "Faults[1].1",
+                            "units[1].flags[2]",
+                            "Small.7",
+                            "Units[1].Flags[2].14",
+                            "Large.40",
+                            "Faults[3]",
+                            "Faults[2]",
+                            "Large",
+                            "Small",
+                            "Units[1].Flags[2].1",
+                            "On" };
+    for (const char* name : asked)
+    {
+        bulk_add(rig.bulk, name, 50);
+    }
+    int slow = bulk_add(rig.bulk, "Faults[3].31", 1000); // another rate: a read of its own
+    check(run_until_read(rig, 5000), "they are read");
+    check(is_number(rig, "Units[1].Flags[2].0", 1) && is_number(rig, "Units[1].Flags[2].1", 0) &&
+              is_number(rig, "Units[1].Flags[2].14", 1) &&
+              is_number(rig, "Units[1].Flags[2]", 0x4001),
+          "an element of a member");
+    check(is_number(rig, "Faults[3].31", 1) && is_number(rig, "Faults[3]", INT32_MIN) &&
+              is_number(rig, "Faults[0].0", 1) && is_number(rig, "Faults[1].0", 0) &&
+              is_number(rig, "Faults[1].1", 1) && is_number(rig, "Faults[2]", 0),
+          "elements of an array");
+    check(is_number(rig, "Small.7", 1) && is_number(rig, "Small", -128) &&
+              is_number(rig, "Large.40", 1) && is_number(rig, "Large", 1LL << 40),
+          "SINT and LINT");
+    check(bulk_requests(rig.bulk)[slow].leaf_count == 1 &&
+              bulk_leaves(rig.bulk)[bulk_requests(rig.bulk)[slow].first_leaf].value.integer == 1,
+          "the same bit at another rate");
+
+    const std::vector<BulkLeaf>& leaves = bulk_leaves(rig.bulk);
+    check(leaves[find_leaf(rig, "Small")].bits == 8 &&
+              leaves[find_leaf(rig, "Units[1].Flags[2]")].bits == 16 &&
+              leaves[find_leaf(rig, "Faults[3]")].bits == 32 &&
+              leaves[find_leaf(rig, "Large")].bits == 64,
+          "an integer says how wide it is");
+    check(leaves[find_leaf(rig, "On")].bits == 0 && leaves[find_leaf(rig, "Small.7")].bits == 0,
+          "and nothing else does");
+
+    vplc_set_integer(rig.plc, "Faults[3]", 0);
+    run(rig, 300);
+    check(is_number(rig, "Faults[3].31", 0) && is_number(rig, "Faults[3]", 0), "both follow");
+    stop(rig);
+}
+
+static std::string lower_name(const std::string& name)
+{
+    std::string lower = name;
+    for (char& letter : lower)
+    {
+        letter = (char)tolower((unsigned char)letter);
+    }
+    return lower;
 }
 
 static void serve(const char* address)
