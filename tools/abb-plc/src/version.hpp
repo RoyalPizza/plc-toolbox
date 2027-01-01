@@ -4,7 +4,7 @@
 
 #define VERSION_MAJOR 0
 #define VERSION_MINOR 3
-#define VERSION_PATCH 0
-#define VERSION_TEXT "0.3.0"
+#define VERSION_PATCH 1
+#define VERSION_TEXT "0.3.1"
 #define APP_NAME_TEXT "AC500 Card"
 #define APP_COMPANY_TEXT "Royal Pizza"
