@@ -113,6 +113,7 @@ static void shape_type(Vplc* plc, int type, int inner);
 static void test_member_changes();
 static void test_member_kinds();
 static void test_problems();
+static void test_types();
 static void test_shared_words();
 static void test_shared_places();
 static void serve(const char* address);
@@ -196,6 +197,7 @@ int main(int argc, char** argv)
     {
         test_member_kinds();
         test_problems();
+        test_types();
         test_member_messages();
     }
     else if (part == "changes")
@@ -1580,11 +1582,21 @@ static int count_messages(int asked, bool array, bool old, bool secret, bool& ri
     }
     right = right && bulk_leaves(rig.bulk).size() == names.size();
 
+    // Three whole rounds, however long they take on a busy computer.
+    constexpr int ROUNDS = 3;
+    int64_t end = plc_monotonic_ms() + 30000;
     rig.updated = 0;
+    while (rig.updated < (int)names.size() && plc_monotonic_ms() < end)
+    {
+        tick(rig);
+    }
+    rig.updated -= (int)names.size();
     int64_t messages = vplc_request_count(rig.plc);
-    run(rig, 3000);
-    int rounds = (int)((rig.updated + names.size() / 2) / names.size());
-    int each = rounds > 0 ? (int)((vplc_request_count(rig.plc) - messages) / rounds) : 0;
+    while (rig.updated < ROUNDS * (int)names.size() && plc_monotonic_ms() < end)
+    {
+        tick(rig);
+    }
+    int each = (int)((vplc_request_count(rig.plc) - messages) / ROUNDS);
     log_output("  %2d of 20 members, %s%s%s: %3d messages a round, longest tick %d us", asked,
                array ? "one array" : "1,000 tags", old ? ", by name" : "",
                secret ? ", refused whole" : "", each, (int)rig.longest_us);
@@ -1882,6 +1894,67 @@ static void test_problems()
         net_sleep(20);
     }
     check(!found, "not found, once it is deleted");
+    stop(rig);
+}
+
+static void test_types()
+{
+    Rig rig;
+    start(rig);
+    int motor = vplc_add_type(rig.plc, "Motor");
+    vplc_add_member(rig.plc, motor, "Speed", TAG_REAL, 1);
+    vplc_add_member(rig.plc, motor, "On", TAG_BOOL, 1);
+    vplc_add_member(rig.plc, motor, "Counts", TAG_INT, 5);
+    vplc_add_member(rig.plc, motor, "Name", VPLC_STRING, 1);
+    vplc_add_tag(rig.plc, "M", motor, 1);
+    vplc_add_tag(rig.plc, "Ms", motor, 3);
+    vplc_add_tag(rig.plc, "List", TAG_DINT, 200);
+    vplc_add_tag(rig.plc, "Flags", VPLC_DWORD, 2);
+    vplc_add_tag(rig.plc, "Large", VPLC_LINT, 1);
+    vplc_listen(rig.plc, ADDRESS);
+    const char* expected[][2] = {
+        { "List", "DINT[200]" },  { "list[3]", "DINT" },   { "List[3].7", "BOOL" },
+        { "Flags", "BOOL[64]" },  { "Flags[40]", "BOOL" }, { "Large", "LINT" },
+        { "M", "Motor" },         { "Ms", "Motor[3]" },    { "Ms[2]", "Motor" },
+        { "M.Speed", "REAL" },    { "M.On", "BOOL" },      { "M.Counts", "INT[5]" },
+        { "M.Counts[1]", "INT" }, { "M.Name", "STRING" },  { "M.Nope", "" },
+        { "Nope", "" },
+    };
+    constexpr int COUNT = (int)(sizeof(expected) / sizeof(expected[0]));
+    for (int i = 0; i < COUNT; i++)
+    {
+        bulk_add(rig.bulk, expected[i][0], 50);
+    }
+    check(bulk_requests(rig.bulk)[0].type.empty(), "nothing before it is looked up");
+    bool seen = false;
+    int64_t end = plc_monotonic_ms() + 5000;
+    while (!seen && plc_monotonic_ms() < end)
+    {
+        tick(rig);
+        for (const BulkEvent& event : bulk_events(rig.bulk))
+        {
+            seen = seen || event.kind == BulkEventKind::LAYOUT;
+        }
+    }
+    check(seen, "looked up");
+    for (int i = 0; i < COUNT; i++)
+    {
+        const std::string& type = bulk_requests(rig.bulk)[i].type;
+        if (type != expected[i][1])
+        {
+            log_error("'%s' is '%s'", expected[i][0], type.c_str());
+        }
+        check(type == expected[i][1], "the type is there with the layout");
+    }
+
+    // Another type after a download.
+    vplc_download_begin(rig.plc);
+    vplc_clear_type(rig.plc, motor);
+    vplc_add_member(rig.plc, motor, "Speed", TAG_DINT, 1);
+    vplc_download_end(rig.plc);
+    run(rig, 500);
+    check(bulk_requests(rig.bulk)[9].type == "DINT" && bulk_requests(rig.bulk)[13].type.empty(),
+          "it follows the PLC");
     stop(rig);
 }
 

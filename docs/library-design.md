@@ -1169,6 +1169,9 @@ element, and each BOOL is a leaf.
 A request gives 50,000 values at most, and takes 10,000 reads at most, which matters for the kinds
 that are read member by member.
 
+A request also says what the PLC has there, from `LAYOUT` on: `DINT`, `REAL[4,8]`, `BOOL[64]`, a UDT's
+name.
+
 Leaves are spelled as the PLC spells them, whatever case was asked for. `\Main.Count` becomes
 `Program:Main.Count`.
 

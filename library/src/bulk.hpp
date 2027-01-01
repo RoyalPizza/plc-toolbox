@@ -52,6 +52,9 @@ enum class BulkProblem
 struct BulkRequest
 {
     std::string name;
+    // As the PLC has it: "DINT", "DINT[200]", "BOOL[64]", a UDT's name. Empty until looked up, or
+    // when it is not found.
+    std::string type;
     int period_ms = 0;
     int first_leaf = 0;
     int leaf_count = 0;
