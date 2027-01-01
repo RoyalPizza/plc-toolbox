@@ -1,0 +1,87 @@
+<?xml version="1.0"?>
+<N10X>
+	<Workspace>
+		<IncludeFilter>*.*,</IncludeFilter>
+		<ExcludeFilter>obj,bin,*.10x,.git,*.png,*.ico,*.ttf,*.otf,</ExcludeFilter>
+		<SyncFiles>true</SyncFiles>
+		<Recursive>true</Recursive>
+		<ShowEmptyFolders>true</ShowEmptyFolders>
+		<IncludeFilesWithoutExt>false</IncludeFilesWithoutExt>
+		<IsFolder>false</IsFolder>
+		<UseVisualStudioEnvBat>true</UseVisualStudioEnvBat>
+		<CaptureExeOutput>true</CaptureExeOutput>
+		<AllowAutoErrorUnderlining>true</AllowAutoErrorUnderlining>
+		<Configurations>
+			<Configuration>Debug</Configuration>
+			<Configuration>Release</Configuration>
+		</Configurations>
+		<Platforms>
+			<Platform>x64</Platform>
+		</Platforms>
+		<AdditionalIncludePaths>
+			<AdditionalIncludePath>$(WorkspaceDirectory)\..\library\src</AdditionalIncludePath>
+			<AdditionalIncludePath>$(WorkspaceDirectory)\third-party\imgui</AdditionalIncludePath>
+			<AdditionalIncludePath>$(WorkspaceDirectory)\third-party\imgui\backends</AdditionalIncludePath>
+			<AdditionalIncludePath>$(WorkspaceDirectory)\third-party\implot</AdditionalIncludePath>
+			<AdditionalIncludePath>C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.51.36231\include</AdditionalIncludePath>
+			<AdditionalIncludePath>C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\ucrt</AdditionalIncludePath>
+			<AdditionalIncludePath>C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um</AdditionalIncludePath>
+			<AdditionalIncludePath>C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared</AdditionalIncludePath>
+		</AdditionalIncludePaths>
+		<Defines>UNICODE;_UNICODE;_CRT_SECURE_NO_WARNINGS</Defines>
+		<ConfigProperties>
+			<ConfigAndPlatform>
+				<Name>Debug:x64</Name>
+				<BuildCommand>$(WorkspaceDirectory)\build.bat</BuildCommand>
+				<RebuildCommand>$(WorkspaceDirectory)\build.bat</RebuildCommand>
+				<BuildFileCommand></BuildFileCommand>
+				<CleanCommand></CleanCommand>
+				<BuildWorkingDirectory>$(WorkspaceDirectory)</BuildWorkingDirectory>
+				<FileSyntaxCheckCommand></FileSyntaxCheckCommand>
+				<CancelBuild></CancelBuild>
+				<Exe>$(WorkspaceDirectory)\bin\suii.exe</Exe>
+				<Args></Args>
+				<WorkingDirectory>$(WorkspaceDirectory)</WorkingDirectory>
+				<DebugCommand></DebugCommand>
+				<DebuggerExe></DebuggerExe>
+				<DebugSln></DebugSln>
+				<Defines>_DEBUG</Defines>
+				<ForceIncludes></ForceIncludes>
+				<PrioritiseFiles></PrioritiseFiles>
+			</ConfigAndPlatform>
+			<ConfigAndPlatform>
+				<Name>Release:x64</Name>
+				<BuildCommand>$(WorkspaceDirectory)\build.bat release</BuildCommand>
+				<RebuildCommand>$(WorkspaceDirectory)\build.bat release</RebuildCommand>
+				<BuildFileCommand></BuildFileCommand>
+				<CleanCommand></CleanCommand>
+				<BuildWorkingDirectory>$(WorkspaceDirectory)</BuildWorkingDirectory>
+				<FileSyntaxCheckCommand></FileSyntaxCheckCommand>
+				<CancelBuild></CancelBuild>
+				<Exe>$(WorkspaceDirectory)\bin\suii.exe</Exe>
+				<Args></Args>
+				<WorkingDirectory>$(WorkspaceDirectory)</WorkingDirectory>
+				<DebugCommand></DebugCommand>
+				<DebuggerExe></DebuggerExe>
+				<DebugSln></DebugSln>
+				<Defines>NDEBUG</Defines>
+				<ForceIncludes></ForceIncludes>
+				<PrioritiseFiles></PrioritiseFiles>
+			</ConfigAndPlatform>
+			<Config>
+				<Name>Debug</Name>
+				<Defines></Defines>
+			</Config>
+			<Config>
+				<Name>Release</Name>
+				<Defines></Defines>
+			</Config>
+			<Platform>
+				<Name>x64</Name>
+				<Defines></Defines>
+			</Platform>
+		</ConfigProperties>
+		<TerminalDirectory>$(WorkspaceDirectory)</TerminalDirectory>
+		<Children></Children>
+	</Workspace>
+</N10X>
