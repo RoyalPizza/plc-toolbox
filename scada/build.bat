@@ -14,7 +14,8 @@ rem Object files still go to obj\debug\ and obj\release\, because debug and
 rem release objects share a file name and would otherwise overwrite each other.
 rem
 rem Each project also has its own build.bat and can be built on its own.
-rem hmi-library is built first because everything else links against it.
+rem hmi-library is built first because the hmi programs link against it. data-logger is different: it
+rem links library\obj\plc.lib, which must be of the same configuration, and its exes have no _debug.
 rem ===========================================================================
 
 setlocal
@@ -42,6 +43,11 @@ call :build_one hmi-runtime-client
 if errorlevel 1 goto failed
 
 call :build_one hmi-runtime-server
+if errorlevel 1 goto failed
+
+rem data-logger links the repo's shared library, not hmi-library.
+if not exist "%HMI_ROOT%\..\library\obj\plc.lib" call "%HMI_ROOT%\..\library\build.bat" %HMI_CONFIG%
+call :build_one data-logger
 if errorlevel 1 goto failed
 
 echo.
@@ -76,6 +82,7 @@ for %%p in (hmi-library hmi-cli hmi-editor hmi-runtime-client hmi-runtime-server
     type nul > "%~dp0%%p\obj\.gitkeep"
     if not "%%p"=="hmi-library" type nul > "%~dp0%%p\bin\.gitkeep"
 )
+for %%d in (obj bin) do if exist "%~dp0data-logger\%%d" rmdir /s /q "%~dp0data-logger\%%d"
 echo Done.
 endlocal
 exit /b 0

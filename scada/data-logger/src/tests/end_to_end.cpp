@@ -1,0 +1,727 @@
+// data-logger-e2e.exe: runs datalogger.exe against data-logger-sim.exe and compares the file with
+// what the simulated PLCs did. Run it from scada\data-logger.
+//
+//     data-logger-e2e                       the test, about two minutes. Exit code 1 if it failed
+//     data-logger-e2e measure <tags> <s>    what the logger costs with so many tags each second
+
+#include "log.hpp"
+#include "plc.hpp"
+#include "utf8.hpp"
+
+#include "sqlite3.h"
+
+#include <windows.h>
+#include <psapi.h>
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#pragma comment(lib, "psapi.lib")
+
+constexpr const char* DATABASE = "obj\\e2e.datalog";
+constexpr const char* JOURNAL = "obj\\e2e.journal";
+constexpr int LINE_TAGS = 2000;
+constexpr int SLACK_MS = 2500;      // from a change in the PLC to its row
+constexpr int AWAY_SLACK_MS = 9000; // from coming back to being read: a retry, then a lookup
+
+struct Change
+{
+    int64_t t = 0;
+    std::string value; // "bad" in the database for a bad one
+};
+typedef std::map<std::string, std::vector<Change>> Changes; // by "plc name"
+
+struct Span
+{
+    int64_t from = 0;
+    int64_t to = 0;
+};
+
+static int checks = 0;
+static int failures = 0;
+
+static int run_test();
+static int measure(int tags, int seconds);
+static void check(bool ok, const char* format, ...);
+static bool setup(int line_tags, int period_ms, bool all_plcs);
+static int logger(const std::string& arguments);
+static PROCESS_INFORMATION start(const std::string& command);
+static int finish(PROCESS_INFORMATION& process, int timeout_ms);
+static void read_journal(Changes& journal, std::vector<Change> events[3]);
+static void read_database(Changes& logged);
+static int64_t ask(const char* sql);
+static void check_commands();
+static void compare(const std::string& name, const std::vector<Change>& truth,
+                    const std::vector<Change>& rows, int64_t end_ms);
+static void check_gaps(const Changes& logged, const std::vector<Span>& off,
+                       const std::vector<Change> events[3]);
+static void check_line(const Changes& logged);
+static void check_drift(const Changes& logged);
+static void check_alarms(const Changes& journal, const std::vector<Span>& off);
+
+int main(int argc, char** argv)
+{
+    if (argc == 4 && strcmp(argv[1], "measure") == 0)
+    {
+        return measure(atoi(argv[2]), atoi(argv[3]));
+    }
+    return run_test();
+}
+
+static int run_test()
+{
+    PROCESS_INFORMATION sim = start("bin\\data-logger-sim.exe --tags " +
+                                    std::to_string(LINE_TAGS) + " --for 200 --journal " + JOURNAL);
+    if (WaitForSingleObject(sim.hProcess, 1000) != WAIT_TIMEOUT)
+    {
+        log_error("the simulator did not start");
+        return 1;
+    }
+    check(setup(LINE_TAGS, 500, true), "set up six PLCs");
+    check_commands();
+    std::string run = std::string("bin\\datalogger.exe run ") + DATABASE;
+    std::vector<Span> off;
+
+    // Killed without warning, in the middle of whatever it does.
+    PROCESS_INFORMATION process = start(run);
+    Sleep(1500);
+    check(logger(std::string("run ") + DATABASE + " --for 1") != 0, "a second logger is refused");
+    Sleep(43500);
+    TerminateProcess(process.hProcess, 9);
+    off.push_back({ plc_wall_ms(), 0 });
+    finish(process, 1000);
+    check(ask("PRAGMA integrity_check = 'ok'") != 0, "the file is whole after a kill");
+    Sleep(4000);
+
+    // Stopped as with Ctrl+C.
+    off.back().to = plc_wall_ms();
+    process = start(run);
+    Sleep(35000);
+    GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process.dwProcessId);
+    check(finish(process, 5000) == 0, "Ctrl+Break stops it cleanly");
+    off.push_back({ ask("SELECT alive FROM runs ORDER BY id DESC LIMIT 1"), 0 });
+    Sleep(7000);
+
+    off.back().to = plc_wall_ms();
+    process = start(run + " --for 20");
+    check(finish(process, 30000) == 0, "it stops by itself after --for");
+    int64_t end_ms = ask("SELECT alive FROM runs ORDER BY id DESC LIMIT 1");
+    TerminateProcess(sim.hProcess, 0);
+    finish(sim, 1000);
+
+    Changes journal;
+    Changes logged;
+    std::vector<Change> events[3]; // away/back, download, mode
+    read_journal(journal, events);
+    read_database(logged);
+    int rows = 0;
+    for (const auto& [name, truth] : journal)
+    {
+        check(logged.count(name) == 1, "%s was logged", name.c_str());
+        compare(name, truth, logged[name], end_ms);
+        rows += (int)logged[name].size();
+    }
+    check(logged["texts Never"].size() >= 1 && logged["texts Never"][0].value.empty(),
+          "an empty string is a value");
+    check_gaps(logged, off, events);
+    check_line(logged);
+    check_drift(logged);
+    check_alarms(journal, off);
+    check(ask("SELECT COUNT(*) FROM plc_states s JOIN plcs p ON p.id = s.plc_id "
+              "WHERE p.name = 'download' AND mode = 2") >= 2,
+          "program mode is kept");
+    check(ask("SELECT COUNT(*) FROM plc_states s JOIN plcs p ON p.id = s.plc_id "
+              "WHERE p.name = 'away' AND up = 0 AND error <> ''") >= 2,
+          "why a PLC was away is kept");
+
+    log_output("%d values with a journal, %d rows compared with it", (int)journal.size(), rows);
+    log_output("%d checks, %d failed", checks, failures);
+    return failures > 0 ? 1 : 0;
+}
+
+static void check(bool ok, const char* format, ...)
+{
+    checks++;
+    if (ok)
+    {
+        return;
+    }
+    char text[512];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    failures++;
+    log_error("FAILED: %s", text);
+}
+
+static bool setup(int line_tags, int period_ms, bool all_plcs)
+{
+    for (const char* ending : { "", "-wal", "-shm", ".log" })
+    {
+        DeleteFileA((std::string(DATABASE) + ending).c_str());
+    }
+    // In UTF-16, as PowerShell's > writes it.
+    FILE* file = fopen("obj\\e2e-tags.txt", "wb");
+    fwrite("\xFF\xFE", 1, 2, file);
+    for (int i = 0; i < line_tags; i++)
+    {
+        wchar_t name[32];
+        int length = swprintf(name, 32, L"Tag_%05d\r\n", i);
+        fwrite(name, sizeof(wchar_t), (size_t)length, file);
+    }
+    fclose(file);
+
+    std::string db = DATABASE;
+    std::string period = std::to_string(period_ms);
+    int failed = logger("create " + db);
+    failed += logger("add-plc " + db + " line 127.0.8.1");
+    failed += logger("add-group " + db + " line all " + period);
+    failed += logger("add-tags " + db + " line all obj\\e2e-tags.txt");
+    if (!all_plcs)
+    {
+        return failed == 0;
+    }
+
+    const char* names[] = { "pumps", "texts", "analog", "away", "download" };
+    for (int i = 0; i < 5; i++)
+    {
+        std::string plc = names[i];
+        failed += logger("add-plc " + db + " " + plc + " 127.0.8." + std::to_string(2 + i));
+        failed += logger("add-group " + db + " " + plc + " all " + period);
+    }
+    const char* tags[] = { "pumps all Pump1",
+                           "pumps all Pump2",
+                           "pumps all Pumps",
+                           "texts all Operator",
+                           "texts all Recipe",
+                           "texts all Long",
+                           "texts all Never",
+                           "analog all Temperature",
+                           "analog all Pressure",
+                           "analog all Jammed",
+                           "analog all Drift --deadband 0.5",
+                           "away all Counter",
+                           "away all Steady",
+                           "download all A",
+                           "download all B",
+                           "download all C",
+                           "download all Spare" };
+    for (const char* tag : tags)
+    {
+        failed += logger("add-tag " + db + " " + tag);
+    }
+    const char* alarms[] = {
+        "analog Temperature above 80 --deadband 5 --severity high --message hot",
+        "analog Pressure outside 60 100", "analog Jammed true", "download A.Step above 10000"
+    }; // one on a UDT's member, always on
+    for (const char* alarm : alarms)
+    {
+        failed += logger("add-alarm " + db + " " + alarm);
+    }
+    return failed == 0;
+}
+
+// What a command refuses, and that looking does not get in the way of changing.
+static void check_commands()
+{
+    std::string db = DATABASE;
+    check(logger("create " + db) != 0, "an existing file is not made again");
+    check(logger("add-plc " + db + " x 192.168.1") != 0, "half an address is refused");
+    check(logger("add-plc " + db + " x press.local") != 0, "so is a name for an address");
+    check(logger("add-plc " + db + " LINE 127.0.8.1") != 0, "and a name that is taken");
+    check(logger("add-tag " + db + " line all \"a\x01z\"") != 0, "and a control character");
+    check(logger("add-tag " + db + " LINE ALL tag_00001") == 0, "a tag it has already is skipped");
+    check(ask("SELECT COUNT(*) FROM tags WHERE name = 'tag_00001'") == 1, "whatever its letters");
+    // What browse prints goes into add-tags as it is, UDTs too.
+    std::string tagged =
+        "cmd /c bin\\datalogger.exe browse " + db + " pumps > obj\\e2e-browse.txt";
+    PROCESS_INFORMATION browse = start(tagged);
+    check(finish(browse, 10000) == 0 &&
+              logger("add-tags " + db + " pumps all obj\\e2e-browse.txt") == 0,
+          "browse, and add what it found");
+    check(ask("SELECT COUNT(*) FROM tags t JOIN groups g ON g.id = t.group_id "
+              "JOIN plcs p ON p.id = g.plc_id WHERE p.name = 'pumps'") == 3,
+          "which were there already, by the same names");
+    check(logger("values " + db + " nobody") != 0, "values of a PLC that is not there");
+
+    std::vector<PROCESS_INFORMATION> looking;
+    for (int i = 0; i < 12; i++)
+    {
+        looking.push_back(start("bin\\datalogger.exe status " + db));
+        check(logger("set-deadband " + db + " analog Drift 0.5") == 0, "a change next to a look");
+    }
+    for (PROCESS_INFORMATION& process : looking)
+    {
+        check(finish(process, 5000) == 0, "a look next to a change");
+    }
+}
+
+// Runs a command of datalogger.exe to its end.
+static int logger(const std::string& arguments)
+{
+    PROCESS_INFORMATION process = start("bin\\datalogger.exe " + arguments);
+    return finish(process, 20000);
+}
+
+// In a group of its own, so that Ctrl+Break reaches it alone.
+static PROCESS_INFORMATION start(const std::string& command)
+{
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process = {};
+    std::wstring line = utf8_to_wide(command.c_str());
+    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NEW_PROCESS_GROUP,
+                        nullptr, nullptr, &startup, &process))
+    {
+        log_error("can't start %s", command.c_str());
+    }
+    return process;
+}
+
+static int finish(PROCESS_INFORMATION& process, int timeout_ms)
+{
+    DWORD code = 1;
+    if (WaitForSingleObject(process.hProcess, (DWORD)timeout_ms) != WAIT_OBJECT_0)
+    {
+        TerminateProcess(process.hProcess, 1);
+        log_error("it did not end in %d ms", timeout_ms);
+    }
+    else
+    {
+        GetExitCodeProcess(process.hProcess, &code);
+        if (code != 0)
+        {
+            log_error("it ended with code 0x%08lX", code);
+        }
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return (int)code;
+}
+
+// Only real changes: the simulator notes a value it sets to what it was as well.
+static void read_journal(Changes& journal, std::vector<Change> events[3])
+{
+    FILE* file = fopen(JOURNAL, "rb");
+    char line[512];
+    while (file != nullptr && fgets(line, sizeof(line), file) != nullptr)
+    {
+        line[strcspn(line, "\n")] = 0;
+        char* plc = strchr(line, '\t');
+        char* name = plc ? strchr(plc + 1, '\t') : nullptr;
+        char* value = name ? strchr(name + 1, '\t') : nullptr;
+        if (value == nullptr)
+        {
+            continue;
+        }
+        *plc++ = *name++ = *value++ = 0;
+        Change change = { _atoi64(line), value };
+        if (strcmp(name, "*") == 0)
+        {
+            int kind = strcmp(plc, "away") == 0 ? 0 : strstr(value, "download") ? 1 : 2;
+            events[kind].push_back(change);
+            continue;
+        }
+        std::vector<Change>& changes = journal[std::string(plc) + " " + name];
+        if (changes.empty() || changes.back().value != change.value)
+        {
+            changes.push_back(change);
+        }
+    }
+    if (file != nullptr)
+    {
+        fclose(file);
+    }
+}
+
+static void read_database(Changes& logged)
+{
+    sqlite3* db = nullptr;
+    sqlite3_stmt* statement = nullptr;
+    sqlite3_open(DATABASE, &db);
+    sqlite3_prepare_v2(db,
+                       "SELECT c.name || ' ' || p.name, t, good, value FROM history v "
+                       "JOIN points p ON p.id = v.point_id JOIN plcs c ON c.id = p.plc_id "
+                       "ORDER BY p.id, t",
+                       -1, &statement, nullptr);
+    while (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        Change change;
+        change.t = sqlite3_column_int64(statement, 1);
+        if (sqlite3_column_int(statement, 2) == 0)
+        {
+            change.value = "bad";
+        }
+        else if (sqlite3_column_type(statement, 3) == SQLITE_FLOAT)
+        {
+            char text[32];
+            snprintf(text, sizeof(text), "%.9g", sqlite3_column_double(statement, 3));
+            change.value = text;
+        }
+        else
+        {
+            change.value = (const char*)sqlite3_column_text(statement, 3);
+        }
+        logged[(const char*)sqlite3_column_text(statement, 0)].push_back(change);
+    }
+    sqlite3_finalize(statement);
+    sqlite3_close(db);
+}
+
+static int64_t ask(const char* sql)
+{
+    sqlite3* db = nullptr;
+    sqlite3_stmt* statement = nullptr;
+    int64_t answer = -1;
+    sqlite3_open(DATABASE, &db);
+    sqlite3_busy_timeout(db, 2000);
+    bool pragma = strncmp(sql, "PRAGMA integrity_check", 22) == 0;
+    sqlite3_prepare_v2(db, pragma ? "PRAGMA integrity_check" : sql, -1, &statement, nullptr);
+    if (sqlite3_step(statement) == SQLITE_ROW)
+    {
+        answer = pragma ? strcmp((const char*)sqlite3_column_text(statement, 0), "ok") == 0
+                        : sqlite3_column_int64(statement, 0);
+    }
+    sqlite3_finalize(statement);
+    sqlite3_close(db);
+    return answer;
+}
+
+// The index of the last change no later than t, or -1.
+static int in_force(const std::vector<Change>& truth, int64_t t)
+{
+    int found = -1;
+    for (size_t i = 0; i < truth.size() && truth[i].t <= t; i++)
+    {
+        found = (int)i;
+    }
+    return found;
+}
+
+// Between two bad rows the log must be an unbroken run of what the PLC did, each in time.
+static void compare(const std::string& name, const std::vector<Change>& truth,
+                    const std::vector<Change>& rows, int64_t end_ms)
+{
+    int at = -1; // index in truth of the last row, -1 after a bad one
+    for (size_t i = 0; i < rows.size(); i++)
+    {
+        const Change& row = rows[i];
+        int64_t t = i > 0 ? rows[i - 1].t : 0;
+        check(row.t > t, "%s: rows are in order", name.c_str());
+        if (row.value == "bad")
+        {
+            check(i == 0 || rows[i - 1].value != "bad", "%s: bad twice at %lld", name.c_str(),
+                  (long long)row.t);
+            if (at >= 0 && at + 1 < (int)truth.size())
+            {
+                check(truth[at + 1].t + SLACK_MS > row.t,
+                      "%s: '%s' at %lld was missed before a gap", name.c_str(),
+                      truth[at + 1].value.c_str(), (long long)truth[at + 1].t);
+            }
+            at = -1;
+            continue;
+        }
+
+        if (at < 0)
+        {
+            at = in_force(truth, row.t);
+            if (at > 0 && truth[at].value != row.value && truth[at].t + SLACK_MS > row.t)
+            {
+                at--; // it changed just after it was read
+            }
+            check(at >= 0 && truth[at].value == row.value, "%s: '%s' at %lld is not what it was",
+                  name.c_str(), row.value.c_str(), (long long)row.t);
+            continue;
+        }
+        at++;
+        bool right = at < (int)truth.size() && truth[at].value == row.value;
+        check(right, "%s: '%s' at %lld is wrong, missing or doubled", name.c_str(),
+              row.value.c_str(), (long long)row.t);
+        if (!right)
+        {
+            return;
+        }
+        check(row.t >= truth[at].t - 20 && row.t <= truth[at].t + SLACK_MS,
+              "%s: '%s' was logged %lld ms after it happened", name.c_str(), row.value.c_str(),
+              (long long)(row.t - truth[at].t));
+    }
+    if (at >= 0 && at + 1 < (int)truth.size())
+    {
+        check(truth[at + 1].t + SLACK_MS > end_ms, "%s: the last changes are missing",
+              name.c_str());
+    }
+}
+
+// Every gap has a reason, and every reason its gap.
+static void check_gaps(const Changes& logged, const std::vector<Span>& off,
+                       const std::vector<Change> events[3])
+{
+    for (const auto& [name, rows] : logged)
+    {
+        bool away = name.compare(0, 5, "away ") == 0;
+        bool comes_and_goes = strstr(name.c_str(), ".Extra") || strstr(name.c_str(), "Spare");
+        int unexplained = 0;
+        for (size_t i = 0; i < rows.size(); i++)
+        {
+            if (rows[i].value != "bad")
+            {
+                continue;
+            }
+            int64_t t = rows[i].t;
+            bool explained = false;
+            for (const Span& span : off)
+            {
+                // A kill loses at most the last moments that were not written yet.
+                explained = explained || (t > span.from - 1500 && t <= span.to);
+            }
+            for (size_t e = 0; away && e < events[0].size(); e++)
+            {
+                explained = explained || (events[0][e].value == "away" && t >= events[0][e].t &&
+                                          t < events[0][e].t + 2 * SLACK_MS);
+            }
+            for (size_t e = 0; comes_and_goes && e < events[1].size(); e++)
+            {
+                explained =
+                    explained || (t >= events[1][e].t && t < events[1][e].t + AWAY_SLACK_MS);
+            }
+            unexplained += explained ? 0 : 1;
+        }
+        check(unexplained == 0, "%s: %d gaps without a reason", name.c_str(), unexplained);
+
+        for (const Span& span : off)
+        {
+            int good_in_span = 0;
+            bool gap = false;
+            for (const Change& row : rows)
+            {
+                good_in_span += row.value != "bad" && row.t > span.from + 300 && row.t < span.to;
+                gap = gap || (row.value == "bad" && row.t <= span.to);
+            }
+            check(good_in_span == 0 && gap, "%s: the time the logger was off is a gap",
+                  name.c_str());
+        }
+    }
+
+    const std::vector<Change>& steady = logged.at("away Steady");
+    for (size_t e = 0; e + 1 < events[0].size(); e++)
+    {
+        if (events[0][e].value != "away")
+        {
+            continue;
+        }
+        int64_t from = events[0][e].t;
+        int64_t to = events[0][e + 1].t;
+        bool watched = to < steady.back().t;
+        for (const Span& span : off)
+        {
+            watched = watched && (from > span.to + AWAY_SLACK_MS || to < span.from);
+        }
+        bool bad = false;
+        bool back = false;
+        for (const Change& row : steady)
+        {
+            bad = bad || (row.value == "bad" && row.t >= from && row.t < to);
+            back = back || (row.value == "7" && row.t >= to && row.t < to + AWAY_SLACK_MS);
+        }
+        check(!watched || (bad && back), "a PLC that went away is a gap, and is read again after");
+    }
+}
+
+// Each goes up by one every ten seconds: nothing may be skipped, doubled or swapped with another.
+static void check_line(const Changes& logged)
+{
+    int tags = 0;
+    int wrong = 0;
+    for (const auto& [name, rows] : logged)
+    {
+        if (name.compare(0, 5, "line ") != 0)
+        {
+            continue;
+        }
+        tags++;
+        int64_t last = -1;
+        bool after_gap = false;
+        for (const Change& row : rows)
+        {
+            if (row.value == "bad")
+            {
+                after_gap = true;
+                continue;
+            }
+            int64_t value = _atoi64(row.value.c_str());
+            bool right = last < 0 || value == last + 1 || (after_gap && value - last <= 1);
+            wrong += right && value >= last ? 0 : 1;
+            last = value;
+            after_gap = false;
+        }
+    }
+    check(tags == LINE_TAGS, "%d of %d plain tags were logged", tags, LINE_TAGS);
+    check(wrong == 0, "%d wrong steps among the plain tags", wrong);
+}
+
+static void check_drift(const Changes& logged)
+{
+    const std::vector<Change>& rows = logged.at("analog Drift");
+    double last = NAN;
+    int good = 0;
+    for (const Change& row : rows)
+    {
+        if (row.value == "bad")
+        {
+            last = NAN;
+            continue;
+        }
+        double value = atof(row.value.c_str());
+        check(isnan(last) || fabs(value - last) >= 0.5 - 1e-6,
+              "a step within the deadband was logged");
+        check(isnan(last) || fabs(value - last) < 0.8, "the drift was not followed");
+        last = value;
+        good++;
+    }
+    check(good >= 15 && good <= 30, "the drift was logged %d times", good);
+}
+
+// What the alarms should have done, worked out from the journal alone.
+static void expect_alarms(const std::vector<Change>& truth, int alarm_id, double low, double high,
+                          double back, const std::vector<Span>& off)
+{
+    std::string events =
+        "SELECT COUNT(*) FROM alarm_events WHERE alarm_id = " + std::to_string(alarm_id);
+    int64_t first = ask("SELECT started FROM runs ORDER BY id LIMIT 1");
+    int64_t end = ask("SELECT alive FROM runs ORDER BY id DESC LIMIT 1");
+    std::vector<Span> times_on; // whether a logger was there to see it or not
+    bool on = false;
+    for (size_t i = 0; i < truth.size(); i++)
+    {
+        int64_t from = truth[i].t;
+        int64_t to = i + 1 < truth.size() ? truth[i + 1].t : end;
+        bool seen = from > first + SLACK_MS && to < end - SLACK_MS;
+        for (const Span& span : off)
+        {
+            seen = seen && (from > span.to + SLACK_MS || to < span.from - SLACK_MS);
+        }
+        double value = atof(truth[i].value.c_str());
+        bool is_on =
+            value < low || value > high || (on && (value < low + back || value > high - back));
+        std::string in_time =
+            std::to_string(from - 20) + " AND " + std::to_string(from + SLACK_MS);
+        if (is_on && !on)
+        {
+            times_on.push_back({ from, to });
+            check(!seen || ask((events + " AND began BETWEEN " + in_time).c_str()) == 1,
+                  "alarm %d began when %s came at %lld", alarm_id, truth[i].value.c_str(),
+                  (long long)from);
+        }
+        else if (is_on)
+        {
+            times_on.back().to = to;
+        }
+        else if (on)
+        {
+            std::string ended = events + " AND end_seen = 1 AND ended BETWEEN " + in_time;
+            check(!seen || ask(ended.c_str()) == 1, "alarm %d ended when %s came at %lld",
+                  alarm_id, truth[i].value.c_str(), (long long)from);
+        }
+        on = is_on;
+    }
+
+    int explained = 0;
+    for (const Span& span : times_on)
+    {
+        std::string began = events + " AND began BETWEEN " + std::to_string(span.from - 20) +
+                            " AND " + std::to_string(span.to + SLACK_MS / 2);
+        int count = (int)ask(began.c_str());
+        check(count <= 1, "alarm %d was raised %d times for one reason", alarm_id, count);
+        explained += count;
+    }
+    int count = (int)ask(events.c_str());
+    check(explained == count && count >= 4, "alarm %d: %d of %d have a reason", alarm_id,
+          explained, count);
+}
+
+static void check_alarms(const Changes& journal, const std::vector<Span>& off)
+{
+    expect_alarms(journal.at("analog Temperature"), 1, -INFINITY, 80, 5, off);
+    expect_alarms(journal.at("analog Pressure"), 2, 60, 100, 0, off);
+    expect_alarms(journal.at("analog Jammed"), 3, -INFINITY, 0.5, 0, off);
+    check(ask("SELECT COUNT(*) FROM alarm_events WHERE alarm_id = 4") == 1 &&
+              ask("SELECT ended IS NULL FROM alarm_events WHERE alarm_id = 4") == 1,
+          "an alarm that stays on is one alarm through a kill, a stop, and downloads");
+    check(ask("SELECT COUNT(*) FROM (SELECT alarm_id FROM alarm_events WHERE ended IS NULL "
+              "GROUP BY alarm_id HAVING COUNT(*) > 1)") == 0,
+          "no alarm is on twice");
+    check(ask("SELECT COUNT(*) FROM alarm_events a JOIN alarm_events b ON a.alarm_id = b.alarm_id "
+              "AND a.began < b.began AND (a.ended IS NULL OR a.ended > b.began)") == 0,
+          "no alarm begins before its last one ended");
+}
+
+// ---------------------------------------------------------------------------
+//  What it costs.
+// ---------------------------------------------------------------------------
+
+static int64_t file_time(const FILETIME& time)
+{
+    return (int64_t)(((uint64_t)time.dwHighDateTime << 32) | time.dwLowDateTime);
+}
+
+static double cpu_ms(HANDLE process)
+{
+    FILETIME created;
+    FILETIME ended;
+    FILETIME kernel;
+    FILETIME user;
+    GetProcessTimes(process, &created, &ended, &kernel, &user);
+    return (double)(file_time(kernel) + file_time(user)) / 10000.0;
+}
+
+static int measure(int tags, int seconds)
+{
+    constexpr int SETTLE_MS = 15000;
+    PROCESS_INFORMATION sim =
+        start("bin\\data-logger-sim.exe --tags " + std::to_string(tags) + " --for 300");
+    Sleep(1000);
+    if (!setup(tags, 1000, false))
+    {
+        TerminateProcess(sim.hProcess, 0);
+        return 1;
+    }
+    int64_t started = plc_wall_ms();
+    PROCESS_INFORMATION process = start(std::string("bin\\datalogger.exe run ") + DATABASE);
+    Sleep(SETTLE_MS);
+
+    const char* COUNT = "SELECT COUNT(*) FROM history";
+    int64_t rows = ask(COUNT);
+    int64_t pages = ask("PRAGMA page_count");
+    double cpu = cpu_ms(process.hProcess);
+    int64_t from = plc_monotonic_ms();
+    Sleep((DWORD)seconds * 1000);
+    cpu = cpu_ms(process.hProcess) - cpu;
+    double took = (double)(plc_monotonic_ms() - from);
+    rows = ask(COUNT) - rows;
+    PROCESS_MEMORY_COUNTERS memory = {};
+    GetProcessMemoryInfo(process.hProcess, &memory, sizeof(memory));
+    int64_t new_pages = ask("PRAGMA page_count") - pages;
+    int64_t page_size = ask("PRAGMA page_size");
+    int64_t busy = ask("SELECT busy_percent FROM plcs");
+
+    GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process.dwProcessId);
+    finish(process, 5000);
+    TerminateProcess(sim.hProcess, 0);
+    finish(sim, 1000);
+
+    int64_t first = ask("SELECT MAX(t) FROM (SELECT MIN(t) AS t FROM history GROUP BY point_id)");
+    log_output("%d tags: CPU %.1f%% of a core, memory %.0f MB (peak %.0f), all read once after %d "
+               "ms, %.0f rows/s, %.1f bytes a row, %.1f GB a day, connection %d%% busy",
+               tags, 100.0 * cpu / took, (double)memory.WorkingSetSize / 1e6,
+               (double)memory.PeakWorkingSetSize / 1e6, (int)(first - started),
+               1000.0 * (double)rows / took, (double)(new_pages * page_size) / (double)rows,
+               (double)(new_pages * page_size) / took * 86400000.0 / 1e9, (int)busy);
+    return 0;
+}

@@ -1,20 +1,21 @@
 # scada
 
-A 2D SCADA HMI: draw screens, bind them to tags, and run them. Not a market product, and not
-the historian or alarm parts of a SCADA package.
+The SCADA: a data logger, and a 2D HMI to draw screens, bind them to tags, and run them. Not a market
+product.
 
-**Status:** design only. The design doc is a draft, and each project below is a
-compiling stub (about 20 lines each).
+**Status:** the data logger works, on simulated PLCs so far. The HMI is design only: its design doc is
+a draft, and each `hmi-` project below is a compiling stub (about 20 lines each).
 
 | Project | What it will be |
 | --- | --- |
+| [`data-logger`](data-logger/README.md) | Polls PLCs, writes what changed to a SQLite file, raises alarms. Built on the repo's shared `library/`. |
 | `hmi-library` | Shared code: project model, tags, expressions, the play/run path. Most of the code goes here. |
 | `hmi-editor` | Desktop editor for screens and projects. |
 | `hmi-cli` | Command-line tool. Can build a whole project without the editor, and is the test harness. |
 | `hmi-runtime-server` | Thin. Reads tag values from connections and streams them over TCP. |
 | `hmi-runtime-client` | Loads a project, draws screens, evaluates bindings from the server's values. |
 
-All four executables link `hmi-library`.
+The four `hmi-` executables link `hmi-library`.
 
 ## Build
 
@@ -22,7 +23,7 @@ All four executables link `hmi-library`.
 scada\build.bat [debug|release|clean]
 ```
 
-`hmi-library` builds first, then the four executables. Each project also has its own
+`hmi-library` builds first, then the four `hmi-` executables, then `data-logger`. Each project also has its own
 `build.bat`. Output goes to each project's `bin\`: `<name>.exe` for release,
 `<name>_debug.exe` for debug.
 
@@ -34,4 +35,4 @@ ImGui's **docking** branch, and `hmi-library` uses tomlc17.
 
 ## Docs
 
-Design: `docs/scada-design.md`.
+Design: `docs/datalogger-design.md` for the data logger, `docs/scada-design.md` for the HMI.
