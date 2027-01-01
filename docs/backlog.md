@@ -19,7 +19,7 @@ owner has not seen it), **done**.
 | 10 | A status code for every tag and value, in place of good/bad | building |
 | 11 | Alarm names, descriptions, and severities with colors | building |
 | 12 | Live and historical data kept apart | building |
-| 13 | Counters | idea, the owner will explain |
+| 13 | Counters, from the history | building |
 | 8 | An app to set up the data logger | idea |
 | 5 | SCADA: counters, colours, editor, runtime | idea, the owner will explain |
 
@@ -131,9 +131,19 @@ To find out on a real PLC: what a tag with External Access None looks like. Prob
 ## 12. Live and historical data
 
 - **Live data is one row per tag, overwritten.** It does not grow. Screens read it every second or so.
-- **Historical data is slow, for reports.** All alarms are historical. Values only where a tag is marked so;
-  off by default. Until now every change of every tag was kept.
+- **Historical data is slow, for reports.** Everything has a history, 30 days by default; a tag can keep its
+  own longer. `tag_values_live` and `tag_values_history`.
+- **Except what is only there for alarms:** a bool, or a DINT of packed bits. Their history is the alarm: when
+  it was set and when it cleared.
 - **Alarms:** the active ones in one table, the cleared ones in another. An alarm moves at the moment it
   clears, so it is always in exactly one of them and a screen never has to merge the two. The owner also
   thought of moving them at midnight; this way there is no job that can be missed.
 - A year of data is another matter, to be thought about when it comes up.
+
+## 13. Counters
+
+- No table for counters and no stored deltas: the raw values are in the history, and a report works it out.
+- Last minus first is wrong when the counter was reset in between, so the report goes through the changes:
+  up adds the difference, a drop is a reset and adds the new value.
+- If reports over many counters and months turn out slow: hourly totals, then.
+- Open: does any counter count down on purpose? For those only a drop to zero would be a reset.
