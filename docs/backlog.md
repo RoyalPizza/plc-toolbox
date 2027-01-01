@@ -21,7 +21,8 @@ owner has not seen it), **done**.
 | 12 | Live and historical data kept apart | building |
 | 13 | Counters, from the history | building |
 | 8 | An app to set up the data logger | idea |
-| 5 | SCADA: counters, colours, editor, runtime | idea, the owner will explain |
+| 14 | How the SCADA's programs fit together: one service, and screens that talk to it | design talk |
+| 5 | SCADA: screens, colours, editor, runtime | idea, the owner will explain |
 
 ## 1. The library under an app
 
@@ -147,3 +148,22 @@ To find out on a real PLC: what a tag with External Access None looks like. Prob
   up adds the difference, a drop is a reset and adds the new value.
 - If reports over many counters and months turn out slow: hourly totals, then.
 - Open: does any counter count down on purpose? For those only a drop to zero would be a reset.
+
+## 14. How the SCADA's programs fit together (design talk, nothing to build yet)
+
+Agreed so far:
+
+- **Live values do not go through a database.** The data logger has them in memory; screens get them from it
+  over TCP. SQLite keeps the setup, the history and the alarms.
+- **Writes go the same way:** screen to service to PLC, and the result back. A screen has no code for PLCs.
+- **No separate SCADA server.** `hmi-runtime-server` in `scada-design.md` would fall away.
+- When the service is gone, a screen says that it lost the connection to the server.
+
+Proposed, the owner has not answered yet:
+
+- A screen says which tags it needs, gets them all once, and then only what changes.
+- The service does only what must never stop or needs the PLC: PLCs, live values, alarms, history, writes.
+  The editor, the setup app and reports are programs of their own.
+- The service also hands out the screens: one folder with a version; clients keep a copy.
+- Dedicated stations talk to the PLC directly with the library, and do not depend on the service.
+- OPC later, for other people's software only. A database server later, for history and reports.
