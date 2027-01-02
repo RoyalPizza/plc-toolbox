@@ -37,17 +37,19 @@
 
 ## From the code review (2026-12-24)
 
-Found by reading, not reproduced. Nothing here is fixed yet.
+Found by reading, not reproduced, and not fixed but for those marked.
 
 - `enip-scan-tests --reset-connections <ip>` resets counters without the checks the app makes
   first (`tests_main.cpp`).
 - A counter reset does not read the identity again first, so a device swapped since the scan
   would be reset (`probe.cpp`, `scan.cpp`). The counts from before a reset can be lost.
-- Minimized, the window uses a full CPU core (`gui_main.cpp`, the `IsIconic` branch).
+- Fixed 2027-01-02, measured: minimized, the window used a full CPU core (`gui_main.cpp`, the `IsIconic`
+  branch).
 - Counters that could not be read show as 0 (`tables.cpp`, `details_view.cpp`, `report.cpp`).
 - Find Devices, Add Selected can drop mistyped lines and comments from the list (`gui_main.cpp`,
   `scan.cpp`).
 - Read Web Pages: look again at which links it follows, and at its second login attempt
   (`web_page.cpp`, `web_scan.cpp`).
 - A low `timeout_ms` loses the rack (`scan.cpp`, `probe.cpp`).
-- The row menu can act on another device if the table re-sorts while it is open (`tables.cpp`).
+- Fixed 2027-01-02, a re-sort under an open menu not tried: the row menu could act on another device if the
+  table re-sorts while it is open (`tables.cpp`). It closes now.

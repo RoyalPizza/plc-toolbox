@@ -344,6 +344,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
         }
         if (IsIconic(gui.hwnd))
         {
+            WaitMessage(); // nothing to draw until it is back
             continue;
         }
         if (gui.occluded && gui.swap_chain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED)

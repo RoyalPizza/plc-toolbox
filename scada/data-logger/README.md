@@ -168,6 +168,7 @@ than 50 ms, the longest 0.24 s. The file stayed at 0.65 GB, and the next ten min
 | --- | --- |
 | `bin\data-logger-tests.exe` | The logic and the file, without a PLC. Ten seconds. |
 | `bin\data-logger-e2e.exe` | The real program against six simulated PLCs, two and a half minutes. It is killed, stopped and restarted on the way, then every row is compared with the simulator's own journal. |
+| `bin\data-logger-e2e.exe soak 150` | The same over hours, here two and a half: half of it in one run, then runs that are killed and stopped at random. More than two hours see the history sorted. |
 | `bin\data-logger-e2e.exe measure 10000 45` | The first table above: so many tags, for so many seconds. |
 | `bin\data-logger-e2e.exe alarms` | The 70,000 alarms, two minutes. |
 | `bin\data-logger-tests.exe big 30` | The second: a file with so many million rows. Needs 1 GB of disk in `obj\`. With `delete` after it, the deleting. |
