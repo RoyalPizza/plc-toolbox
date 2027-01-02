@@ -41,6 +41,11 @@
 #define SCROLL_STEP 60.0f
 #define CURVE_PIXELS 1500    // a curve that moved by less than one of these is not read again
 #define CURVE_BUDGET_MS 12.0 // a frame, for reading curves
+#define BOX_PADDING 3.0f
+#define BOX_SPACING 2.0f
+#define BOX_DISTANCE 8.0f  // from the bar
+#define BOX_MAX_SHARE 0.7f // of a plot's height, for all its boxes together
+#define DOT_RADIUS 3.0f
 #define MIN_VIEW_SECONDS 0.02
 #define MAX_VIEW_SECONDS (366.0 * 24 * 3600)
 
@@ -65,6 +70,19 @@ struct KeptCurve
 static KeptCurve kept_curves[MAX_TAGS];
 static double curve_budget_ms; // left for reading curves in this frame
 
+// Where the bar crosses a curve, in pixels, and the box beside it.
+struct Crossing
+{
+    ImU32 color;
+    float y;
+    float box_y;
+    float width;
+    char text[64];
+};
+
+static Crossing crossings[MAX_TAGS];
+static ImVec2 tooltip_size; // as it was in the frame before
+
 // Recorded while drawing, done once the frame is drawn: every chart call
 // reloads the project arrays, and the rest of the frame is holding indices
 // into them.
@@ -87,6 +105,7 @@ struct PlotMouse
     bool hovered;
     double time; // unix seconds
     float plot_x, plot_width;
+    float boxes_from, boxes_to; // the values beside the bar, on the plot under the mouse
 };
 
 // ---------------------------------------------------------------------------
@@ -547,27 +566,27 @@ static void draw_legend(Project* project, Ui* ui, const Chart* c)
     }
 }
 
-// What a series was at a moment, as recorded: not read off the drawn line.
-static void value_text(Project* project, int tag_index, int64_t at_ms, int64_t newest_ms,
+// What a series was at a moment, as recorded: not read off the drawn line. False if nobody knows.
+static bool value_text(Project* project, int tag_index, int64_t at_ms, int64_t newest_ms,
                        char* text, int size)
 {
     Value v = {};
     if (at_ms <= newest_ms && project_value_at(project, tag_index, at_ms, &v) > 0 && v.good)
     {
         plc_value_text(v, text, size);
-        return;
+        return true;
     }
     snprintf(text, (size_t)size, "no data");
+    return false;
 }
 
-// Swatch and name on the left, the value on the right: the newest, or the one under the mouse.
-static void draw_lane_header(Project* project, const Ui* ui, const ChartTag* ct, int64_t newest_ms)
+// Swatch and name on the left, the newest value on the right.
+static void draw_lane_header(Project* project, const ChartTag* ct, int64_t newest_ms)
 {
     char label[MAX_NAME * 2 + 8];
     char text[64];
     tag_label(project, ct->tag_index, label, sizeof(label));
-    value_text(project, ct->tag_index, ui->chart_cursor_ms ? ui->chart_cursor_ms : newest_ms,
-               newest_ms, text, sizeof(text));
+    value_text(project, ct->tag_index, newest_ms, newest_ms, text, sizeof(text));
 
     ImVec2 at = ImGui::GetCursorScreenPos();
     float line = ImGui::GetTextLineHeight();
@@ -614,17 +633,45 @@ static void clock_text(int64_t at_ms, char* text, int size)
              (int)(at_ms % 1000));
 }
 
-// Next to the mouse: the time, how long a stretch is selected, and with one plot for all of
-// them, every value.
-static void draw_cursor_tooltip(Project* project, const Ui* ui, const Chart* c, int64_t at_ms,
-                                int64_t newest_ms)
+// Text in a frame of its own, over whatever is there.
+static void draw_box(ImDrawList* draw, ImVec2 at, float width, ImU32 border, const char* text)
 {
-    char text[64];
+    ImVec2 to(at.x + width, at.y + ImGui::GetTextLineHeight() + 2.0f * ui_px(1.0f));
+    draw->AddRectFilled(at, to, ImGui::GetColorU32(ImGuiCol_PopupBg), ui_px(BOX_PADDING));
+    draw->AddRect(at, to, border, ui_px(BOX_PADDING));
+    draw->AddText(ImVec2(at.x + ui_px(BOX_PADDING), at.y + ui_px(1.0f)),
+                  ImGui::GetColorU32(ImGuiCol_Text), text);
+}
+
+static float box_width(const char* text)
+{
+    return ImGui::CalcTextSize(text).x + 2.0f * ui_px(BOX_PADDING);
+}
+
+// Next to the mouse, clear of the boxes: how long a stretch is selected, and with one plot for
+// all of them, whose the values at the bar are.
+static void draw_cursor_tooltip(Project* project, const Ui* ui, const Chart* c,
+                                const PlotMouse* mouse, int64_t newest_ms)
+{
+    if (!ui->chart_selecting && !ui->chart_together)
+    {
+        return;
+    }
+    ImVec2 at = ImGui::GetMousePos();
+    ImVec2 room = ImGui::GetMainViewport()->Size;
+    float apart = ui_px(2.0f * BOX_DISTANCE);
+    float right = fmaxf(at.x, mouse->boxes_to) + apart;
+    float left = (mouse->boxes_to > 0.0f ? fminf(at.x, mouse->boxes_from) : at.x) - apart;
+    bool fits = right + tooltip_size.x <= room.x;
+    float x = fits ? right : fmaxf(0.0f, left - tooltip_size.x);
+    float y = fmaxf(0.0f, fminf(at.y + apart, room.y - tooltip_size.y));
+    ImGui::SetNextWindowPos(ImVec2(x, y));
     if (!ImGui::BeginTooltip())
     {
         return;
     }
-    clock_text(at_ms, text, sizeof(text));
+    char text[64];
+    clock_text(ui->chart_cursor_ms, text, sizeof(text));
     ImGui::TextUnformatted(text);
     if (ui->chart_selecting)
     {
@@ -641,17 +688,18 @@ static void draw_cursor_tooltip(Project* project, const Ui* ui, const Chart* c, 
                 continue;
             }
             char label[MAX_NAME * 2 + 8];
-            value_text(project, ct->tag_index, at_ms, newest_ms, text, sizeof(text));
+            value_text(project, ct->tag_index, ui->chart_cursor_ms, newest_ms, text, sizeof(text));
             ImGui::TextColored(rgb_to_vec4(ct->color), "%s", text);
             ImGui::SameLine(ui_px(CURSOR_VALUE_WIDTH));
             tag_label(project, ct->tag_index, label, sizeof(label));
             ImGui::TextUnformatted(label);
         }
     }
+    tooltip_size = ImGui::GetWindowSize();
     ImGui::EndTooltip();
 }
 
-// The time under the mouse and the stretch being selected, drawn on every plot.
+// The bar and the stretch being selected, drawn on every plot.
 static void draw_marks(const Ui* ui)
 {
     ImPlotRect view = ImPlot::GetPlotLimits();
@@ -669,10 +717,129 @@ static void draw_marks(const Ui* ui)
     if (ui->chart_cursor_ms)
     {
         double at = (double)ui->chart_cursor_ms / 1000.0;
-        draw->AddLine(ImPlot::PlotToPixels(at, view.Y.Min), ImPlot::PlotToPixels(at, view.Y.Max),
-                      ImGui::GetColorU32(ImGuiCol_TextDisabled));
+        draw->AddLine(
+            ImPlot::PlotToPixels(at, view.Y.Min), ImPlot::PlotToPixels(at, view.Y.Max),
+            ImGui::GetColorU32(ui->chart_pin_ms ? ImGuiCol_Text : ImGuiCol_TextDisabled));
     }
     ImPlot::PopPlotClipRect();
+}
+
+// How high the line is at a moment, as it is drawn. False where there is none.
+static bool curve_height(const KeptCurve& curve, double at, double* height)
+{
+    if (curve.count <= 0 || at < curve.times[0] || at > curve.times[curve.count - 1])
+    {
+        return false;
+    }
+    int low = 0; // the last point that is not later
+    int high = curve.count;
+    while (high - low > 1)
+    {
+        int middle = (low + high) / 2;
+        (curve.times[middle] <= at ? low : high) = middle;
+    }
+    double value = curve.values[low];
+    if (curve.type != TAG_BOOL && low + 1 < curve.count && curve.times[low] < at)
+    {
+        double part = (at - curve.times[low]) / (curve.times[low + 1] - curve.times[low]);
+        value += part * (curve.values[low + 1] - value);
+    }
+    *height = value;
+    return isfinite(value);
+}
+
+// Each box beside its line, moved no further than it takes for none to lie on another.
+static void place_boxes(int count, float top, float bottom, float height)
+{
+    for (int i = 1; i < count; i++) // from the top down
+    {
+        Crossing moving = crossings[i];
+        int to = i;
+        for (; to > 0 && crossings[to - 1].y > moving.y; to--)
+        {
+            crossings[to] = crossings[to - 1];
+        }
+        crossings[to] = moving;
+    }
+    float step = height + ui_px(BOX_SPACING);
+    for (int i = 0; i < count; i++)
+    {
+        float least = i > 0 ? crossings[i - 1].box_y + step : top;
+        crossings[i].box_y = fmaxf(crossings[i].y - height / 2.0f, least);
+    }
+    for (int i = count - 1; i >= 0; i--)
+    {
+        float most = i + 1 < count ? crossings[i + 1].box_y - step : bottom - height;
+        crossings[i].box_y = fminf(crossings[i].box_y, most);
+    }
+}
+
+// The value of each series where the bar crosses its line. With more of them than there is room
+// for, the first ones on the chart; the tooltip has the rest.
+static void draw_values(Project* project, const Ui* ui, const ChartTag* series, int series_count,
+                        int64_t newest_ms, PlotMouse* mouse)
+{
+    double at = (double)ui->chart_cursor_ms / 1000.0;
+    ImPlotRect view = ImPlot::GetPlotLimits();
+    if (ui->chart_cursor_ms == 0 || at < view.X.Min || at > view.X.Max)
+    {
+        return;
+    }
+    ImVec2 from = ImPlot::GetPlotPos();
+    ImVec2 to(from.x + ImPlot::GetPlotSize().x, from.y + ImPlot::GetPlotSize().y);
+    float height = ImGui::GetTextLineHeight() + 2.0f * ui_px(1.0f);
+    int most = (int)((to.y - from.y) * BOX_MAX_SHARE / (height + ui_px(BOX_SPACING)));
+    most = most < 1 ? 1 : most;
+
+    int count = 0;
+    float widest = 0.0f;
+    for (int s = 0; s < series_count && count < most; s++)
+    {
+        int tag_index = series[s].tag_index;
+        const KeptCurve& curve = kept_curves[tag_index];
+        Crossing& crossing = crossings[count];
+        double value = 0.0;
+        if ((series_count > 1 && series_is_hidden(project, ui, tag_index)) ||
+            ui->curve_tag_id[tag_index] != project->tags[tag_index].id ||
+            !curve_height(curve, at, &value) ||
+            !value_text(project, tag_index, ui->chart_cursor_ms, newest_ms, crossing.text,
+                        sizeof(crossing.text)))
+        {
+            continue;
+        }
+        crossing.color = ImGui::GetColorU32(rgb_to_vec4(series[s].color));
+        crossing.y = ImPlot::PlotToPixels(at, value).y;
+        crossing.width = box_width(crossing.text);
+        widest = fmaxf(widest, crossing.width);
+        count++;
+    }
+    if (count == 0)
+    {
+        return;
+    }
+    place_boxes(count, from.y, to.y, height);
+
+    float bar = ImPlot::PlotToPixels(at, view.Y.Min).x;
+    float apart = ui_px(BOX_DISTANCE);
+    bool left = bar + apart + widest > to.x && bar - from.x > to.x - bar;
+    ImDrawList* draw = ImPlot::GetPlotDrawList();
+    ImPlot::PushPlotClipRect();
+    for (int i = 0; i < count; i++)
+    {
+        const Crossing& crossing = crossings[i];
+        float x = left ? bar - apart - crossing.width : bar + apart;
+        float edge = left ? bar - apart : bar + apart;
+        ImVec2 dot(bar, crossing.y);
+        draw->AddLine(dot, ImVec2(edge, crossing.box_y + height / 2.0f), crossing.color);
+        draw->AddCircleFilled(dot, ui_px(DOT_RADIUS), crossing.color);
+        draw_box(draw, ImVec2(x, crossing.box_y), crossing.width, crossing.color, crossing.text);
+    }
+    ImPlot::PopPlotClipRect();
+    if (ImPlot::IsPlotHovered())
+    {
+        mouse->boxes_from = left ? bar - apart - widest : bar;
+        mouse->boxes_to = left ? bar : bar + apart + widest;
+    }
 }
 
 // Whether the kept curve would look the same as a new one: moved by less than a pixel or so,
@@ -801,6 +968,7 @@ static void draw_plot(Project* project, Ui* ui, const Chart* c, int first, int c
         }
     }
     draw_marks(ui);
+    draw_values(project, ui, series, count, newest_ms, mouse);
 
     mouse->plot_x = ImPlot::GetPlotPos().x;
     mouse->plot_width = ImPlot::GetPlotSize().x;
@@ -812,10 +980,12 @@ static void draw_plot(Project* project, Ui* ui, const Chart* c, int first, int c
     ImPlot::EndPlot();
 }
 
-// The one time axis for every plot. It stays put while the lanes scroll.
+// The one time axis for every plot, with the bar's time on it. It stays put while the lanes
+// scroll.
 static void draw_time_axis(Ui* ui, const PlotMouse* mouse)
 {
     float pad = ImPlot::GetStyle().PlotPadding.x;
+    float top = ImGui::GetCursorScreenPos().y;
     ImGui::SetCursorScreenPos(ImVec2(mouse->plot_x - pad, ImGui::GetCursorScreenPos().y));
     ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(pad, 0.0f));
     ImPlot::PushStyleVar(ImPlotStyleVar_PlotMinSize, ImVec2(1.0f, 1.0f));
@@ -828,6 +998,19 @@ static void draw_time_axis(Ui* ui, const PlotMouse* mouse)
         ImPlot::EndPlot();
     }
     ImPlot::PopStyleVar(2);
+
+    double at = (double)ui->chart_cursor_ms / 1000.0;
+    if (ui->chart_cursor_ms != 0 && at >= ui->chart_from && at <= ui->chart_to)
+    {
+        char text[32];
+        clock_text(ui->chart_cursor_ms, text, sizeof(text));
+        float width = box_width(text);
+        double part = (at - ui->chart_from) / (ui->chart_to - ui->chart_from);
+        float x = mouse->plot_x + (float)part * mouse->plot_width - width / 2.0f;
+        x = fmaxf(mouse->plot_x, fminf(x, mouse->plot_x + mouse->plot_width - width));
+        ImU32 color = ImGui::GetColorU32(ui->chart_pin_ms ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+        draw_box(ImGui::GetWindowDrawList(), ImVec2(x, top), width, color, text);
+    }
 }
 
 // Heights that fill the page; with too many lanes for that, the smallest useful ones, and the
@@ -865,7 +1048,7 @@ static void draw_lanes(Project* project, Ui* ui, const Chart* c, int64_t newest_
         ImGui::PushID(ct->tag_index);
         if (ImGui::IsRectVisible(ImVec2(1.0f, header + height)))
         {
-            draw_lane_header(project, ui, ct, newest_ms);
+            draw_lane_header(project, ct, newest_ms);
             draw_plot(project, ui, c, s, 1, height, newest_ms, mouse);
         }
         else // scrolled away: nothing to read from the file
@@ -885,14 +1068,51 @@ static void draw_lanes(Project* project, Ui* ui, const Chart* c, int64_t newest_
     }
 }
 
+// A click that was not a drag leaves the bar where it is, and the next one lets go of it, as does
+// Escape. The second half of a double click takes back what the first did.
+static void use_pin(Ui* ui, const PlotMouse* mouse)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+    {
+        ui->chart_pressed = mouse->hovered;
+    }
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+    {
+        float moved = io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left];
+        bool is_click = ui->chart_pressed && mouse->hovered &&
+                        moved < io.MouseDragThreshold * io.MouseDragThreshold;
+        ui->chart_pressed = 0;
+        if (is_click && io.MouseClickedLastCount[ImGuiMouseButton_Left] >= 2)
+        {
+            ui->chart_pin_ms = ui->chart_pin_before_ms;
+        }
+        else if (is_click)
+        {
+            ui->chart_pin_before_ms = ui->chart_pin_ms;
+            ui->chart_pin_ms = ui->chart_pin_ms ? 0 : (int64_t)(mouse->time * 1000.0);
+        }
+    }
+    bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !popup && !ui->chart_popup_was_open &&
+        !ui->chart_selecting)
+    {
+        ui->chart_pin_ms = 0;
+    }
+    ui->chart_popup_was_open = popup;
+}
+
 // What the mouse did on the plots: point at a moment, move, select a stretch, open the menu.
 static void use_mouse(Project* project, Ui* ui, const Chart* c, const PlotMouse* mouse,
                       int64_t newest_ms)
 {
-    ui->chart_cursor_ms = mouse->hovered ? (int64_t)(mouse->time * 1000.0) : 0;
+    use_pin(ui, mouse);
+    ui->chart_cursor_ms = ui->chart_pin_ms ? ui->chart_pin_ms
+                          : mouse->hovered ? (int64_t)(mouse->time * 1000.0)
+                                           : 0;
     if (mouse->hovered)
     {
-        draw_cursor_tooltip(project, ui, c, ui->chart_cursor_ms, newest_ms);
+        draw_cursor_tooltip(project, ui, c, mouse, newest_ms);
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
         {
             open_popup(ui, "chartmenu", ImGui::GetMousePos());
@@ -931,7 +1151,9 @@ static void use_mouse(Project* project, Ui* ui, const Chart* c, const PlotMouse*
         ui->chart_selecting = 0;
         double from = fmin(ui->chart_select_from, ui->chart_select_to);
         double to = fmax(ui->chart_select_from, ui->chart_select_to);
-        if (to - from >= MIN_VIEW_SECONDS)
+        bool dragged = ImGui::GetIO().MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] >=
+                       ImGui::GetIO().MouseDragThreshold * ImGui::GetIO().MouseDragThreshold;
+        if (dragged && to - from >= MIN_VIEW_SECONDS)
         {
             remember_view(ui);
             ui->chart_from = from;

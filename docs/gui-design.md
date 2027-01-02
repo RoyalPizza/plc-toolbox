@@ -253,9 +253,18 @@ the same as an hour: about 10 ms a tag, where reading every row took 500 ms and 
 An on/off pulse shorter than a step still shows. **The peaks of a number that never stops moving are
 approximate** until zoomed in; exact ones would need a stored summary (`tasks.md`).
 
-**Hovering** draws a line at that moment on every lane, and each lane's value changes from the
-newest to the one at the line. They come from `project_value_at`: recorded values, not ones read
-off the drawn line. With one plot for everything, the tooltip lists them.
+**The bar** (owner, 2027-01-02) stands at the moment under the mouse on every lane, with its time on the
+time axis. Where it crosses a line there is a dot, and beside it a small box with the value.
+
+- The value comes from `project_value_at`: recorded, not read off the drawn line. The height is the
+  line's, as drawn. Nothing in a gap, for a bad value, or for a hidden tag.
+- The boxes are on the right, and on the left near the right edge. On one plot they move apart so that
+  none covers another, each tied to its dot. They take at most 70 % of the plot's height; past that, the
+  first tags on the chart have one. The tooltip there lists them all, and keeps clear of the boxes.
+- A lane's header always shows the newest value, so then and now can be compared. Lanes have no tooltip
+  but while selecting: the boxes and the time axis say it already.
+- **A click pins the bar**, drawn brighter. It stays at its time while the chart moves and when the mouse
+  leaves; another click or Escape lets go. A drag is no click, and a double click changes nothing.
 
 `project_curve` hands back `double` times in Unix **seconds** so ImPlot's time
 axis takes them directly, and `double` values pulled from whichever column the row filled. A

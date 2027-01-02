@@ -42,7 +42,11 @@ struct Ui
     int chart_view_id;           // the chart the view was last fitted to
     int chart_together;          // every series on one plot, instead of a lane each
     double chart_from, chart_to; // the time on screen, unix seconds
-    int64_t chart_cursor_ms;     // the moment under the mouse, 0 for none
+    int64_t chart_cursor_ms;     // where the bar is: under the mouse or pinned, 0 for none
+    int64_t chart_pin_ms;        // where a click left the bar, 0 when it follows the mouse
+    int64_t chart_pin_before_ms; // before the last click, for when it turns out a double one
+    int chart_pressed;           // the button went down on a plot
+    int chart_popup_was_open;    // in the frame before: Escape was for that
     int chart_select;            // dragging selects a stretch to zoom into, not moves
     int chart_selecting;         // the button is down, and from and to are what it covers
     double chart_select_from, chart_select_to;
