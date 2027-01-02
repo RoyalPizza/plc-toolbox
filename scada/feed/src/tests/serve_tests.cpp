@@ -28,6 +28,7 @@ constexpr const char* FILE_NAME = "obj\\serve.datalog";
 constexpr const char* TAG_LIST = "obj\\serve-tags.txt";
 constexpr const char* LOGGER = "..\\data-logger\\bin\\datalogger.exe ";
 constexpr int WATCH_MS = 46000; // the simulator repeats itself every 40 s
+constexpr int BETWEEN_ROUNDS_MS = 300;
 constexpr int OFF_MOST_MS = 5000;
 constexpr int BACK_MOST_MS = 15000;
 
@@ -71,6 +72,7 @@ int main()
     screen_init(screen, "127.0.0.1", PORT);
     check(wait_until(screen, true, BACK_MOST_MS) >= 0, "the screen connects");
     Seen seen;
+    int64_t from_ms = plc_monotonic_ms();
     watch(screen, WATCH_MS, seen);
     log_output("%d updates, %d lists, at most %lld ms apart; values good %d, not good %d; alarms "
                "%d; PLCs away %d",
@@ -80,8 +82,15 @@ int main()
     check(seen.good > 0 && seen.bad > 0 && seen.alarms > 0 && seen.down > 0,
           "with something of everything");
 
-    // The values that were good in the last round, against the file after a clean stop. One may
-    // have changed between the two.
+    // The values that were good in the last round, against the file after a clean stop. Stopped
+    // between two rounds: one that is read as the logger stops goes to the file and not to the
+    // screens, and they are told that nothing is live.
+    Seen last;
+    while (last.updates == 0 && plc_monotonic_ms() - from_ms < WATCH_MS + 3000)
+    {
+        watch(screen, 5, last);
+    }
+    net_sleep(BETWEEN_ROUNDS_MS);
     GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, log.process.dwProcessId);
     int64_t took_ms = wait_until(screen, false, OFF_MOST_MS);
     log_output("stopped: not live %lld ms later", (long long)took_ms);
