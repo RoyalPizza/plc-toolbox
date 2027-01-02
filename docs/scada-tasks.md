@@ -15,7 +15,7 @@ None of it has been on a real PLC yet. The screens have not been tried over a re
 ## Decided on 2027-01-02
 
 **The screens connect to the data logger: design 1.** One program, and with 100,000 tags and 20 screens 0.53 s from the
-PLC to the screen, 3.4 % of a processor core and 55 GB written to the disk a day. Design 2, a service in between, is in
+PLC to the screen, 3.4 % of a processor core and about 280 GB written to the disk a day (`scada-sizing.md`). Design 2, a service in between, is in
 `scada-design-2.md`, with how to change to it.
 
 ## Next, in this order

@@ -35,23 +35,19 @@ Known and not fixed:
   again each time.
 - A screen on a very slow link can show an update as live that took over 3 seconds to arrive.
 
-## On a real PLC (the owner has one from 2027-01-04)
+## On a real PLC
 
-Use a test PLC, not a running line. In this order; the first three only read.
+The owner allows **reading only** for now.
 
-1. `plcspeed <address> <DINT array> 10000`, its README says what to make. Keep `plcspeed.csv` and what it
-   prints above the table. Run it with the key in RUN and again in PROG: how we read the two status
-   words is a guess.
-2. `datalogger browse`, then log a few tags, a UDT with a UDT inside it, and a STRING. Compare with Studio.
-3. While it logs, download a changed program (add a tag, change the UDT). It must look everything up
-   again, and log nothing wrong. This is the one that matters most.
-4. The station, with its UDT and the README's structured text, which has never been in Studio.
+`test/plccheck` comes first, before any app; its README has the steps. `--list` gets every tag without a value, then
+a few of each kind are picked and polled with `--tags`, each read by number and by name and compared. About five
+values are compared with Studio by hand. After that `test/plcspeed`, which also only reads, on a large DINT array that is
+there already.
 
-Set one tag's External Access to None and log it, to see whether the PLC says anything but "no such tag".
+Keep the reports on the laptop: they hold real tag names and never go into this repo.
 
-Look at how the logger says it reads the tags: "by name" on firmware 21 or later means that it did not
-understand the PLC's change markers. It works, but slower; keep what it prints. "The answer has the wrong
-length" is the other message to keep.
+Only if the owner wants them, as they are not reading: the key to PROG and back, a download of a changed program
+while it reads (the one that matters most), the cable pulled, writing to `LT_W_` tags, and the station.
 
 Only a real PLC can also tell: how an element of a BOOL array is numbered (`protocol-ethernet-ip.md`
 §5.5), what it answers for a UDT that may not be read whole, and whether connections survive a download. Also unproven: TIMER and

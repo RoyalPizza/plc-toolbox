@@ -53,22 +53,38 @@ Speeds are in bits: divide by 8 for bytes.
 - Two network ports in the service's computer keep the PLCs apart from the office.
 - Wi-Fi and VPN are slower and unsteady.
 
-## Disk
+## The data logger, by size
 
-| | |
-| --- | --- |
-| M | About 22 bytes a logged change. 10,000 tags, a tenth changing every second: 1.9 GB a day |
-| C | The same for 30 days: 57 GB. An SSD |
+Measured 2027-01-02: every tag read once a second, half whole numbers and half REALs, logged around the clock,
+live values saved once a minute (design 1). Of two full hours the second counts, so moving the rows into the
+history is in it, and deleting what is over 30 days old. Made with `data-logger-tests size` and `month`, which
+run the logger's own code without PLCs.
 
-**Wear.** An SSD is rated for so many terabytes written (TBW): about 150 to 600 for cheap and ordinary ones,
-far more for server ones. Look at that number before buying. SQLite writes whole blocks of 4 KB, so what is
-written is far more than what is kept:
+| Tags | Change each second | File of 30 days | Memory | Written a day | Read a day | Last 100 of one value |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20,000 | 1 % | 13 GB | 78 MB | 19 GB | 16 GB | 0.03 s |
+| 20,000 | 10 % | 124 GB | 152 MB | 50 GB | 42 GB | 0.3 s |
+| 50,000 | 1 % | 32 GB | 131 MB | 48 GB | 42 GB | 0.07 s |
+| 50,000 | 10 % | 310 GB | 313 MB | 131 GB | 109 GB | 0.7 s |
+| 100,000 | 1 % | 65 GB | 221 MB | 104 GB | 89 GB | 0.1 s |
+| 100,000 | 10 % | 620 GB | 579 MB | 278 GB | 228 GB | 1.4 s |
+| 300,000 | 1 % | 194 GB | 586 MB | 491 GB | 365 GB | 0.4 s |
+| 300,000 | 10 % | 1.9 TB | 2.0 GB | 894 GB | 17 TB | 7 s |
 
-| | |
-| --- | --- |
-| M | The live table, 30,000 tags, rewritten every second: about 90 GB a day, whether a tenth or all of them change |
-| M | History of 3,000 changes a second on a file of 30 million rows: about 42 GB a day, as it is sorted by tag once an hour (121 when sorted every ten minutes) |
-| ? | The same with the live table saved once a minute |
+CPUTABLE
+
+- **What counts is how many values change, not how many there are.** A change takes 24 to 25 bytes: measured on a
+  file of 30 days with 26 million rows, and multiplied up to the sizes above. Texts take more.
+- **About 30,000 changes a second is the end.** The last row only just keeps up. Reading its history is slow, and it
+  reads the file all day long.
+- Memory grows for the first hour, as the numbers of the rows not yet moved are kept.
+- Saving the live values once a second instead of once a minute, as without screens, writes 62 GB a day more
+  with 20,000 tags, 185 with 50,000, 418 with 100,000 and 1,700 with 300,000.
+- Steady change day and night is a harsh case. What a real site does is not known yet.
+
+**Wear.** An SSD is rated for so many terabytes written (TBW): about 150 to 600 for cheap and ordinary ones, far
+more for server ones. Look at that number before buying. With 600 TBW: 100,000 tags at 10 % take 6 years, 300,000
+at 10 % under 2. Up to 100,000 an ordinary good one will do; for 300,000 a server SSD. Reading wears nothing.
 
 The drive itself knows how worn it is (percentage used, spare left); CrystalDiskInfo shows it.
 

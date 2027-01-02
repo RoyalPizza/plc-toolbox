@@ -42,7 +42,8 @@ design 1, with the same code (`scada/feed`), so a screen cannot tell which of th
 | The part that feeds the screens dies | it is the logger: logging stops as well | logging goes on |
 | That part gets an update | restart the logger, a short gap in the history | logging goes on |
 
-No wrong value and no lost change in either. Memory and disk are of short runs on a new file; the hour of new
+No wrong value and no lost change in either. Memory and disk are of short runs on a new file. Over full hours design 1
+writes about 280 GB a day and design 2 about 700 (`scada-sizing.md`), as rows are also moved and deleted; the hour of new
 rows that the logger keeps track of comes on top, in both.
 
 In both the screens have nothing live while the logger is down. Design 2 does not help with that.

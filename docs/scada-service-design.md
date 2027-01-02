@@ -171,6 +171,6 @@ is the wait for the next reading.
 | 20 | 3.4 % | 534 ms | 1.07 s | 55 GB |
 | 50 | 4.5 % | 545 ms | 1.09 s | 54 GB |
 
-- 223 MB of memory in so short a run; an hour of new rows takes more (`scada-sizing.md`).
+- Memory and disk are of so short a run. Over full hours it is 579 MB and about 280 GB a day: `scada-sizing.md`.
 - No wrong value, no lost update. Killed and started again: no change missing but the gap itself.
 - A real network, and a second computer, are not measured yet.
