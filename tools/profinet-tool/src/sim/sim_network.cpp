@@ -660,6 +660,18 @@ static void take_rpc(SimNetwork* sim, const SimRpc& rpc)
         answer[at + 39] = (uint8_t)record.size();
         answer.insert(answer.end(), record.begin(), record.end());
         SOCKET out = device->other_port ? rpc.other : rpc.socket;
+        // First what must be ignored: a piece, another conversation's answer, and another
+        // question's.
+        std::vector<uint8_t> strays[] = {
+            std::vector<uint8_t>(answer.begin(), answer.begin() + 30), answer, answer
+        };
+        strays[1][45] ^= 1;
+        strays[2][little ? 64 : 67] ^= 1;
+        for (const std::vector<uint8_t>& stray : strays)
+        {
+            sendto(out, (const char*)stray.data(), (int)stray.size(), 0, (const sockaddr*)&from,
+                   sizeof(from));
+        }
         sendto(out, (const char*)answer.data(), (int)answer.size(), 0, (const sockaddr*)&from,
                sizeof(from));
     }

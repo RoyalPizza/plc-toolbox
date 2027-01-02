@@ -12,6 +12,9 @@ enum class DevicePage
 {
     DEVICES,
     EXPECTED,
+    PORTS,
+    CABLES,
+    SERIALS,
 };
 
 struct DeviceView

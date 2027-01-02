@@ -9,7 +9,7 @@
 //   --set                 and set it. Only with --simulator
 //   --ip <ip,mask,gateway>  instead open the dialog for the address
 //   --expected <file>     load a list of what should be there
-//   --page devices|expected
+//   --page devices|expected|ports|cables|serials
 //   --click <x>,<y>[,right|,double]   click there, once the search is over; any number of them,
 //   one
 //                         after the other. Only with --screenshot
@@ -492,7 +492,11 @@ static bool read_command_line()
         }
         else if (argument == "--page" && has_next)
         {
-            gui.devices.page = next == "expected" ? DevicePage::EXPECTED : DevicePage::DEVICES;
+            gui.devices.page = next == "expected"  ? DevicePage::EXPECTED
+                               : next == "ports"   ? DevicePage::PORTS
+                               : next == "cables"  ? DevicePage::CABLES
+                               : next == "serials" ? DevicePage::SERIALS
+                                                   : DevicePage::DEVICES;
             gui.devices.select_page = true;
             i++;
         }

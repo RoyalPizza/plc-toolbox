@@ -59,6 +59,11 @@ static void draw_details(const DeviceView& view, float dpi_scale);
 static void draw_detail(const char* label, const std::string& text, float dpi_scale);
 static void draw_devices_page(DeviceView& view, float dpi_scale);
 static void draw_expected_page(DeviceView& view, float dpi_scale);
+static void draw_read_page(DeviceView& view, float dpi_scale);
+static TextTable port_table(const DeviceView& view);
+static TextTable cable_table(const DeviceView& view);
+static TextTable serial_table(const DeviceView& view);
+static std::string details_text(const PnDevice& device);
 static TextTable expected_table(const DeviceView& view);
 static TextTable device_table(const DeviceView& view);
 static void draw_dialogs(DeviceView& view, float dpi_scale);
@@ -273,7 +278,8 @@ bool device_view_tick(DeviceView& view)
         }
         view.next_blink = now + BLINK_EVERY_MS;
     }
-    return finding || profinet_changing(view.pn) || view.blinking;
+    return finding || profinet_changing(view.pn) || view.blinking ||
+           profinet_details_left(view.pn) > 0;
 }
 
 // What the command line asked for.
@@ -459,6 +465,9 @@ void device_view_draw(DeviceView& view, float dpi_scale)
         } PAGES[] = {
             { DevicePage::DEVICES, "Devices", draw_devices_page },
             { DevicePage::EXPECTED, "Expected", draw_expected_page },
+            { DevicePage::PORTS, "Ports", draw_read_page },
+            { DevicePage::CABLES, "Cables", draw_read_page },
+            { DevicePage::SERIALS, "Serial Numbers", draw_read_page },
         };
         bool select = view.select_page;
         DevicePage wanted = view.page;
@@ -537,6 +546,202 @@ static void draw_expected_page(DeviceView& view, float dpi_scale)
                  text);
     ImGui::Unindent(ImGui::GetStyle().ItemSpacing.x);
     text_table_draw("expected", table, view.filter, dpi_scale);
+}
+
+// Ports, cables and serial numbers come from the devices themselves, one question after the other.
+static void draw_read_page(DeviceView& view, float dpi_scale)
+{
+    bool found = view.pn != nullptr && !profinet_devices(view.pn).empty();
+    int left = view.pn != nullptr ? profinet_details_left(view.pn) : 0;
+    ImGui::Indent(ImGui::GetStyle().ItemSpacing.x);
+    ImGui::BeginDisabled(!found || left > 0);
+    if (ImGui::Button("Read All"))
+    {
+        for (const PnDevice& device : profinet_devices(view.pn))
+        {
+            if (device.answered)
+            {
+                profinet_read_details(view.pn, device.dcp.mac);
+            }
+        }
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!device_view_has_selected(view));
+    if (ImGui::Button("Read Selected"))
+    {
+        profinet_read_details(view.pn, view.selected);
+    }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(left == 0);
+    if (ImGui::Button("Stop"))
+    {
+        profinet_stop_details(view.pn);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    if (left > 0)
+    {
+        ImGui::Text("Reading, %d to go.", left);
+    }
+    else
+    {
+        ImGui::TextDisabled(
+            "%s", found ? "Asks each device at its IP address. Only reads. This PC must be in "
+                          "the same subnet."
+                        : "Press Search first.");
+    }
+    ImGui::Unindent(ImGui::GetStyle().ItemSpacing.x);
+    TextTable table = view.page == DevicePage::PORTS    ? port_table(view)
+                      : view.page == DevicePage::CABLES ? cable_table(view)
+                                                        : serial_table(view);
+    if (!table.rows.empty())
+    {
+        text_table_draw(view.page == DevicePage::PORTS    ? "ports"
+                        : view.page == DevicePage::CABLES ? "cables"
+                                                          : "serials",
+                        table, view.filter, dpi_scale);
+    }
+}
+
+// Why there is nothing to show of a device, or "".
+static std::string details_text(const PnDevice& device)
+{
+    switch (device.details.state)
+    {
+        case PnDetailsState::NONE:
+            return "";
+        case PnDetailsState::READING:
+            return "reading...";
+        default:
+            return device.details.error;
+    }
+}
+
+static TextTable port_table(const DeviceView& view)
+{
+    TextTable table;
+    table.headers = { "Device",  "Port",     "Link",          "Ethernet",
+                      "Goes to", "Its port", "Errors in/out", "Discarded in/out",
+                      "Remark" };
+    table.widths = { 1.5f, 0.8f, 0.5f, 1.5f, 1.4f, 0.8f, 1.0f, 1.2f, 3.2f };
+    if (view.pn == nullptr)
+    {
+        return table;
+    }
+    const ThemeColors& colors = theme_colors();
+    const std::vector<PnDevice>& devices = profinet_devices(view.pn);
+    std::vector<PnCable> cables = pn_cables(devices);
+    for (const PnDevice& device : devices)
+    {
+        const PnDetails& details = device.details;
+        std::string name = name_text(device.dcp);
+        std::string text = details_text(device);
+        if (details.ports.empty() && details.state != PnDetailsState::NONE)
+        {
+            bool failed = details.state != PnDetailsState::READING;
+            text = failed && text.empty() ? "it doesn't say anything about its ports" : text;
+            table.rows.push_back({ { name, "", "", "", "", "", "", "", text },
+                                   !device.details.error.empty() ? colors.fault : 0 });
+            continue;
+        }
+        for (const PnPort& port : details.ports)
+        {
+            std::string remark = text;
+            std::string port_name = port.name.substr(0, port.name.find('.'));
+            for (const PnCable& cable : cables)
+            {
+                if (cable.from == name && cable.from_port == port_name && !cable.problem.empty())
+                {
+                    remark += (remark.empty() ? "" : "; ") + cable.problem;
+                }
+            }
+            std::string ethernet = pn_mau_text(port.mau);
+            bool up = port.link == 1;
+            if (up && ethernet.find("half") != std::string::npos)
+            {
+                remark += std::string(remark.empty() ? "" : "; ") + "PROFINET needs full duplex";
+            }
+            bool errors = port.in_errors != 0 || port.out_errors != 0;
+            std::string to;
+            std::string to_port;
+            for (const PnPeer& peer : port.peers)
+            {
+                size_t dot = peer.port.find('.');
+                to += (to.empty() ? "" : ", ") +
+                      (dot != std::string::npos ? peer.port.substr(dot + 1) : peer.station);
+                to_port += (to_port.empty() ? "" : ", ") + peer.port.substr(0, dot);
+            }
+            std::string number = port_name.empty() ? std::to_string(port.number) : port_name;
+            table.rows.push_back(
+                { { name, number, pn_link_text(port.link), up ? ethernet : "", to, to_port,
+                    port.has_counters
+                        ? std::to_string(port.in_errors) + " / " + std::to_string(port.out_errors)
+                        : "",
+                    port.has_counters ? std::to_string(port.in_discards) + " / " +
+                                            std::to_string(port.out_discards)
+                                      : "",
+                    remark },
+                  !remark.empty() ? colors.fault
+                  : errors        ? colors.warning
+                                  : 0 });
+        }
+    }
+    return table;
+}
+
+static TextTable cable_table(const DeviceView& view)
+{
+    TextTable table;
+    table.headers = { "From", "Port", "To", "Port", "Remark" };
+    table.widths = { 2.0f, 0.8f, 2.0f, 0.8f, 3.0f };
+    if (view.pn == nullptr)
+    {
+        return table;
+    }
+    const ThemeColors& colors = theme_colors();
+    for (const PnCable& cable : pn_cables(profinet_devices(view.pn)))
+    {
+        bool wrong = !cable.problem.empty();
+        std::string remark = wrong        ? cable.problem
+                             : cable.both ? "both ends say so"
+                                          : "only this end was asked";
+        table.rows.push_back({ { cable.from, cable.from_port, cable.to, cable.to_port, remark },
+                               wrong        ? colors.fault
+                               : cable.both ? colors.ok
+                                            : 0 });
+    }
+    return table;
+}
+
+static TextTable serial_table(const DeviceView& view)
+{
+    TextTable table;
+    table.headers = { "Device",   "Order number", "Serial number", "Hardware", "Software",
+                      "Function", "Location",     "Description",   "Remark" };
+    table.widths = { 1.5f, 1.5f, 1.3f, 0.8f, 0.8f, 1.4f, 1.1f, 1.1f, 3.0f };
+    if (view.pn == nullptr)
+    {
+        return table;
+    }
+    for (const PnDevice& device : profinet_devices(view.pn))
+    {
+        const PnDetails& details = device.details;
+        if (details.state == PnDetailsState::NONE)
+        {
+            continue;
+        }
+        bool known = details.has_identity;
+        std::string text = details_text(device);
+        text = text.empty() && !known ? "it doesn't say" : text;
+        table.rows.push_back({ { name_text(device.dcp), details.order_id, details.serial,
+                                 known ? std::to_string(details.hardware) : "", details.software,
+                                 details.function, details.location, details.description, text },
+                               !details.error.empty() ? theme_colors().fault : 0 });
+    }
+    return table;
 }
 
 static TextTable expected_table(const DeviceView& view)
@@ -799,6 +1004,13 @@ static void draw_row_menu(DeviceView& view, const PnDevice& device)
     if (ImGui::MenuItem("Assign IP...", nullptr, false, this_one && !view.blinking))
     {
         device_view_assign_ip(view);
+    }
+    bool can_read = this_one && device.dcp.ip != 0 && profinet_details_left(view.pn) == 0;
+    if (ImGui::MenuItem("Read Its Ports", nullptr, false, can_read))
+    {
+        profinet_read_details(view.pn, device.dcp.mac);
+        view.page = DevicePage::PORTS;
+        view.select_page = true;
     }
     if (ImGui::MenuItem("Blink", nullptr, view.blinking && this_one, this_one))
     {
@@ -1202,6 +1414,12 @@ std::string device_view_text(const DeviceView& view, char separator)
     {
         case DevicePage::EXPECTED:
             return text_table_text(expected_table(view), view.filter, separator);
+        case DevicePage::PORTS:
+            return text_table_text(port_table(view), view.filter, separator);
+        case DevicePage::CABLES:
+            return text_table_text(cable_table(view), view.filter, separator);
+        case DevicePage::SERIALS:
+            return text_table_text(serial_table(view), view.filter, separator);
         default:
             return text_table_text(device_table(view), view.filter, separator);
     }

@@ -5,6 +5,8 @@ by PI or Siemens.
 
 ![Devices found, two of them with the same name](docs/screenshots/devices.png)
 
+![Ports of every device, with errors and a cable whose ends contradict each other](docs/screenshots/ports.png)
+
 ## Features
 
 - **Finds every device** on the network the PC is plugged into, whatever address it has: name, IP, mask, gateway, MAC,
@@ -14,6 +16,8 @@ by PI or Siemens.
   device what it is called now. When the device refuses, it says why.
 - **Assigns an IP address**, until the device's power goes off or for good, with the same care.
 - **Compares with a list** of the devices that should be there: missing, unexpected, another type, a name twice.
+- **Reads the ports, when asked:** link, speed, errors, and which cable goes where. Two ends that contradict each other
+  are pointed out. Also order and serial numbers, versions, and the function and location somebody typed in.
 - **Blinks** a device's light, to see which one it is.
 - Filter, copy for Excel, save as CSV.
 
@@ -55,6 +59,17 @@ drive-7
 ```
 
 From Excel, save it as *CSV UTF-8*.
+
+## Ports, cables and serial numbers
+
+The pages **Ports**, **Cables** and **Serial Numbers** fill when you press **Read All** or **Read Selected**. The tool then
+asks each device at its IP address, over UDP, and only reads. So the device needs an address, and this PC one in the same
+subnet. Not every device offers this; one that doesn't answer is shown as such.
+
+Errors are counted since the device was switched on. Read twice, a while apart: only a number that grows is a problem
+now.
+
+If nothing answers, Windows' firewall may be the reason: some devices answer from another port than they were asked at.
 
 ## When something is odd
 

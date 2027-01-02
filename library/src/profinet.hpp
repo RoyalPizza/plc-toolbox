@@ -98,9 +98,10 @@ const PnChange& profinet_change(const Profinet* pn);
 bool profinet_changing(const Profinet* pn);
 
 // Reads the device's details by its IP address: one after the other, in the order asked for. False
-// if it has none.
+// if it has none, or one in another subnet than this PC's.
 bool profinet_read_details(Profinet* pn, const MacAddress& mac);
 int profinet_details_left(const Profinet* pn);
+void profinet_stop_details(Profinet* pn);
 
 // ---------------------------------------------------------------------------
 //  Looking at what was found. These send nothing.

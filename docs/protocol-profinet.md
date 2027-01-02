@@ -10,7 +10,8 @@ The standard (IEC 61158-5-10, -6-10) is sold and was not read. Each fact says wh
 - **[S]** Siemens' manuals, `docs/downloaded/siemens/`. **[C706]** The Open Group's DCE RPC.
 - **[?]** Our understanding, not found in a source we could read. Look at these first when a device is odd.
 
-**Nothing here has been tried on a real device yet.**
+**Nothing here has been tried on a real device yet.** The tests and the simulator were written from this page, so they
+can't show a mistake in it.
 
 ## 1. Frames
 
@@ -80,6 +81,9 @@ implicit* [W]: no connection, one packet each way. The PC must be in the device'
 - We send numbers big-endian, and read either, as the header says.
 - 20 bytes of lengths, then a block of 64 (`0009`): slot, subslot, index, and how much we take. We ask for no more
   than fits one packet, since we don't put fragments together.
+- Only devices in this PC's subnet are asked, so that nothing leaves through another network. Three tries, a second
+  apart; then the device is left alone.
+- The device's own MAC (`8080`) is compared with the one DCP told: with an address used twice, another device answers.
 - The answer has a status first: 0, or `DE 80 B0 00` for "no such record". The answer may come from another port [?]; the
   number in the header says what it belongs to.
 
