@@ -23,7 +23,7 @@ by PI or Siemens.
 
 ## Status
 
-Version 0.1.0. **Tried on a simulator only, not on a real device yet.**
+Has the version of the whole toolbox. **Tried on a simulator only, not on a real device yet.**
 
 ## Requirements
 
