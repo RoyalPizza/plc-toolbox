@@ -79,8 +79,7 @@ PLCs of `test/library`: long recordings, writes, browse, reconnecting.
 
 ## Next, unless they say otherwise
 
-The open list is at the end of `docs/tasks.md`. The ones closest to what they are doing: picking tags
-from a list in the window, pasting a whole list of tags, changing a chart while recording, lane order.
+The open list is at the end of `docs/tasks.md`. The ones closest to what they are doing: pasting a whole list of tags, changing a chart while recording, lane order.
 
 Bugs found by reading `enet-tool` and `enip-scan`, not reproduced and not fixed, are listed in
 `docs/enet-tool-tasks.md` and `tools/enip-scan/TASKS.md`.

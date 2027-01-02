@@ -71,7 +71,18 @@ run the logger's own code without PLCs.
 | 300,000 | 1 % | 194 GB | 586 MB | 491 GB | 365 GB | 0.4 s |
 | 300,000 | 10 % | 1.9 TB | 2.0 GB | 894 GB | 17 TB | 7 s |
 
-CPUTABLE
+**The whole program**, reading simulated PLCs of 10,000 tags each and feeding 5 screens, a tenth changing each second. Runs
+of 20 seconds, so without the hourly moving and deleting:
+
+| Tags | CPU, of one core | Memory at the start | After an hour (C) | Worst delay to a screen |
+| ---: | ---: | ---: | ---: | ---: |
+| 20,000 | 0.7 % | 52 MB | 160 MB | 1.0 s |
+| 50,000 | 1.4 % | 117 MB | 330 MB | 1.0 s |
+| 100,000 | 2.9 % | 227 MB | 610 MB | 1.1 s |
+| 300,000 | 9.2 % | 699 MB | 2.2 GB | 1.1 s |
+
+Moving and deleting add at most 0.5, 1.3, 3 and 28 % of a core: that is all of the logger's own work over the full hour
+of the first table.
 
 - **What counts is how many values change, not how many there are.** A change takes 24 to 25 bytes: measured on a
   file of 30 days with 26 million rows, and multiplied up to the sizes above. Texts take more.

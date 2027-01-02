@@ -18,7 +18,8 @@ package.
   gap.
 - Charts each tag in a lane of its own, with its own scale, as many as you like. They pan and zoom
   together, live or over any part of the history. Drag over a stretch of time to zoom into it.
-- Hover to read every value at that moment.
+- A bar through all charts shows the value where it crosses each line. Click to pin it.
+- Loads the PLC's list of tags, and finds one by any part of its name while you type.
 - Writes tags, and says so when the PLC refuses.
 - Checks that every PLC answers and every tag exists.
 - `plc.exe` does the same from the command line, and lists a PLC's tags with `plc browse`.
@@ -32,19 +33,17 @@ The repo also holds:
 
 ## Status
 
-Suii 0.5, a test version. The Allen-Bradley driver has connected to one real Logix processor
+Suii 0.6, a test version. The Allen-Bradley driver has connected to one real Logix processor
 and read its tags; long recordings and writes have only been tried on a fake one. Writing a tag
 changes the running PLC, with no confirmation.
 
-Not there yet: picking tags from a list in the window (type the name, or copy it from
-`plc browse`), whole structures and strings, Siemens S7, Linux.
+Not there yet: whole structures and strings, Siemens S7, Linux.
 
 ## Requirements
 
 - Windows 10 or later. The programs are single exe files that need nothing installed.
 - To build: Visual Studio or its Build Tools with "Desktop development with C++", and git. The
   build scripts find the compiler themselves.
-- To run the tests: Python 3.
 
 ## Building
 
