@@ -120,6 +120,7 @@ test/                    Test tools, one folder each, each with its own build.ba
   vplc/                  Tests of the library's virtual PLC.
   bulk/                  Tests and measurements of the bulk reader.
   plcspeed/              Read-only speed test for a real AB processor, with its simulator.
+  plccheck/              Checks the library against a real AB processor, tag by tag. Reads only. With simulator.
   enetprobe/             Read-only probe of EtherNet/IP discovery, on enet-tool's library.
   station/               Operator station: a test app on live tags, with its simulated PLC.
 ```
