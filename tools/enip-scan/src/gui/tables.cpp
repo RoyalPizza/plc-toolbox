@@ -605,7 +605,21 @@ static void name_cells(const DeviceReport& report, bool problem)
     }
     if (ImGui::BeginPopupContextItem("row menu"))
     {
-        draw_row_menu(report);
+        // The table may be sorted anew while the menu is open. It must not go over to the device
+        // that is in this row then.
+        static std::string menu_ip;
+        if (ImGui::IsWindowAppearing())
+        {
+            menu_ip = report.ip;
+        }
+        if (menu_ip == report.ip)
+        {
+            draw_row_menu(report);
+        }
+        else
+        {
+            ImGui::CloseCurrentPopup();
+        }
         ImGui::EndPopup();
     }
     ImGui::PopID();
