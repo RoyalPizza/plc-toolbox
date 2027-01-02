@@ -130,20 +130,10 @@ library/
   src/                   Library sources and headers.
   third-party/sqlite/    SQLite amalgamation.
   obj/                   Build output (git-ignored), plc.lib included.
-cli/
-  build.bat
-  src/
-  obj/  bin/
-gui/
-  build.bat
-  src/
-  third-party/imgui/     Dear ImGui (git submodule).
-  third-party/implot/    ImPlot (git submodule), for the charts page.
-  third-party/fontawesome/  The icon font, built into the exe.
-  assets/                The app icon.
-  obj/  bin/
+tools/                   Suii and the one-off tools, a folder and build script each (§13). README.md lists them.
+  suii/gui/              Suii, with Dear ImGui and ImPlot (git submodules) and the icon font.
+  suii/cli/              suii-cli.exe, its command line.
 scada/                   SCADA HMI, its own build scripts (§13).
-tools/                   One-off tools, a folder and build script each (§13). README.md lists them.
 ```
 
 Every build puts only executables in `bin/`. Everything else it makes — `.obj`, `.lib`,
@@ -182,9 +172,9 @@ PLC and needs the same communications code, so it lives together and builds toge
 versioning, no submodules of our own code, one `build.bat`. Three kinds of thing:
 
 - **The library.** Every way of talking to a PLC, in one place (§13.4).
-- **The products.** Suii (`gui/`, with `cli/`), and the SCADA system in `scada/`: an editor, a
+- **The products.** Suii (`tools/suii/`), and the SCADA system in `scada/`: an editor, a
   runtime, and in time a service for data logging, alarms and reports.
-- **The one-off tools**, in `tools/`. Small, specific, built when needed. Some do not talk to a PLC
+- **The one-off tools**, in `tools/` beside Suii. Small, specific, built when needed. Some do not talk to a PLC
   at all. Expect a dozen or more.
 
 ### 13.1 What is in it
@@ -192,8 +182,8 @@ versioning, no submodules of our own code, one `build.bat`. Three kinds of thing
 | Folder       | What it is                                            | Came from              |
 | ------------ | ----------------------------------------------------- | ---------------------- |
 | `library/`   | The shared library. Protocols, engine, project file.  | here                   |
-| `cli/`       | One-shot commands over the library.                   | here                   |
-| `gui/`       | Config, live values, writes, logging, charts.         | here                   |
+| `tools/suii/gui/` | Suii: config, live values, writes, logging, charts. | here              |
+| `tools/suii/cli/` | The same from the command line.                  | here                   |
 | `scada/`     | The SCADA HMI: library, editor, runtimes, cli.        | `scada-toolbox` repo   |
 | `tools/enet-tool/` | EtherNet/IP device finder and commissioning tool. | `plc-enet-tool` repo |
 | `tools/enip-scan/` | EtherNet/IP diagnostics scanner, saves CSV.   | `controls-tools` repo  |
@@ -230,13 +220,13 @@ Four apps on one communications library:
 | Enet tool  | Find and commission EtherNet/IP devices.                      |
 
 All of them use one `library/`. Its recording half (engine, storage, SQLite) is only linked into the
-apps that record; the rest get the protocols, the sockets and live tags (§5.1, §14). Today's `gui/` is
+apps that record; the rest get the protocols, the sockets and live tags (§5.1, §14). Today's Suii is
 the trend app. `scada/` and `tools/enet-tool/` move onto the library's communications code instead of
 their own.
 
 ### 13.3 Known mismatches
 
-- `scada/hmi-editor` uses the Dear ImGui **docking** branch. `gui/` uses master. Each
+- `scada/hmi-editor` uses the Dear ImGui **docking** branch. Suii uses master. Each
   product owns its `third-party/`, so both can stay; pick one if they ever share UI code.
 - `scada/` and `tools/enet-tool/` each find MSVC their own way instead of using `setup_msvc.bat`.
   They skip that step when `cl` is already on the path, so the top-level build only pays

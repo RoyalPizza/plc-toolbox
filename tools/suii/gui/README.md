@@ -15,7 +15,7 @@ File → New / Open / Close manages the project file. Configuration is locked wh
 ## Build
 
 ```
-gui\build.bat [debug|release]
+tools\suii\gui\build.bat [debug|release]
 ```
 
 Needs `library\obj\plc.lib` first, and the submodules:
@@ -24,7 +24,7 @@ Needs `library\obj\plc.lib` first, and the submodules:
 git submodule update --init --recursive
 ```
 
-Output: `gui\bin\suii.exe`.
+Output: `tools\suii\gui\bin\suii.exe`.
 
 ## Run
 

@@ -1,20 +1,20 @@
-# cli
+# suii-cli
 
-`plc.exe`, the one-shot command tool. Every command opens the project, does one thing,
+`suii-cli.exe`, Suii without a window: the one-shot command tool. Every command opens the project, does one thing,
 prints, and exits. It is a thin shell over the library, and the library's test harness.
 
 ## Build
 
 ```
-cli\build.bat [debug|release]
+tools\suii\cli\build.bat [debug|release]
 ```
 
-Needs `library\obj\plc.lib` first. Output: `cli\bin\plc.exe`.
+Needs `library\obj\plc.lib` first. Output: `tools\suii\cli\bin\suii-cli.exe`.
 
 ## Usage
 
 ```
-plc <command> <project> [args...]
+suii-cli <command> <project> [args...]
 ```
 
 | Command | Arguments |
@@ -47,12 +47,12 @@ Exit codes: `0` success, `1` error (message on stderr), `2` `health` ran but fou
 ## Example
 
 ```
-plc create test.plcproj
-plc add-plc test.plcproj sim1 sim local
-plc add-group test.plcproj sim1 fast 100
-plc add-tag test.plcproj sim1 fast Counter dint
-plc run test.plcproj 10
-plc history test.plcproj sim1 fast Counter
+suii-cli create test.plcproj
+suii-cli add-plc test.plcproj sim1 sim local
+suii-cli add-group test.plcproj sim1 fast 100
+suii-cli add-tag test.plcproj sim1 fast Counter dint
+suii-cli run test.plcproj 10
+suii-cli history test.plcproj sim1 fast Counter
 ```
 
 ## Docs

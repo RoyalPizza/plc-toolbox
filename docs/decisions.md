@@ -380,3 +380,7 @@ station sees that on its next read. It is a test app; no `ClearNumber`.
 sends every value to every screen once a second (`scada-service-design.md`). Design 2, a second service that reads
 the SQLite file, is written down in `scada-design-2.md` in case we want to change; its code is under the git tag
 `scada-design-2`.
+
+**Settled 2027-01-02 (Suii has a folder of its own):** `gui/` and `cli/` at the root are now `tools/suii/gui/` and
+`tools/suii/cli/`, and `plc.exe` is `suii-cli.exe`. They were at the root because the repo began as Suii alone. Older
+entries here and in `tasks.md` have the old names.

@@ -1,8 +1,8 @@
 [submodule "gui/third-party/imgui"]
-	path = gui/third-party/imgui
+	path = tools/suii/gui/third-party/imgui
 	url = https://github.com/ocornut/imgui.git
 [submodule "gui/third-party/implot"]
-	path = gui/third-party/implot
+	path = tools/suii/gui/third-party/implot
 	url = https://github.com/epezent/implot
 [submodule "enet-tool/third-party/imgui"]
 	path = tools/enet-tool/third-party/imgui

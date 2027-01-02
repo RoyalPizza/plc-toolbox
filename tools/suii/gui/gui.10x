@@ -19,7 +19,7 @@
 			<Platform>x64</Platform>
 		</Platforms>
 		<AdditionalIncludePaths>
-			<AdditionalIncludePath>$(WorkspaceDirectory)\..\library\src</AdditionalIncludePath>
+			<AdditionalIncludePath>$(WorkspaceDirectory)\..\..\..\library\src</AdditionalIncludePath>
 			<AdditionalIncludePath>$(WorkspaceDirectory)\third-party\imgui</AdditionalIncludePath>
 			<AdditionalIncludePath>$(WorkspaceDirectory)\third-party\imgui\backends</AdditionalIncludePath>
 			<AdditionalIncludePath>$(WorkspaceDirectory)\third-party\implot</AdditionalIncludePath>

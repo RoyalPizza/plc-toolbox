@@ -19,7 +19,7 @@ if not exist ..\..\library\obj\plc.lib (
 )
 
 rem  Dear ImGui and the screenshot code are the trend app's: this is a test tool, not a product.
-set "IMGUI=..\..\gui\third-party\imgui"
+set "IMGUI=..\..\tools\suii\gui\third-party\imgui"
 if not exist "%IMGUI%\imgui.cpp" (
     echo [station] ERROR: the Dear ImGui submodule is empty.
     echo [station]        Run: git submodule update --init --recursive
@@ -30,7 +30,7 @@ if not exist obj mkdir obj
 if not exist bin mkdir bin
 if exist obj\*.obj del /q obj\*.obj
 
-set "OURS=%PLC_CFLAGS% /DWIN32_LEAN_AND_MEAN /DNOMINMAX /Isrc /I..\..\library\src /I..\..\gui\src"
+set "OURS=%PLC_CFLAGS% /DWIN32_LEAN_AND_MEAN /DNOMINMAX /Isrc /I..\..\library\src /I..\..\tools\suii\gui\src"
 
 echo [station] imgui
 cl %PLC_CFLAGS_TP% /MP /I%IMGUI% /I%IMGUI%\backends ^
@@ -41,7 +41,7 @@ if errorlevel 1 exit /b 1
 
 echo [station] src
 cl %OURS% /external:W0 /external:I %IMGUI% /external:I %IMGUI%\backends ^
-   src\station.cpp src\gui\gui_main.cpp ..\..\gui\src\screenshot.cpp /Foobj\ /Fdobj\station.pdb
+   src\station.cpp src\gui\gui_main.cpp ..\..\tools\suii\gui\src\screenshot.cpp /Foobj\ /Fdobj\station.pdb
 if errorlevel 1 exit /b 1
 
 echo [station] station.exe

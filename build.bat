@@ -1,6 +1,6 @@
 @echo off
 rem ---------------------------------------------------------------------------
-rem  Builds everything, in order: library, cli, gui, scada, then tools\.
+rem  Builds everything, in order: library, Suii, scada, then the other tools\.
 rem  Usage:  build.bat [debug|release]
 rem ---------------------------------------------------------------------------
 setlocal
@@ -14,10 +14,10 @@ if errorlevel 1 goto :failed
 call "%~dp0library\build.bat" %1
 if errorlevel 1 goto :failed
 
-call "%~dp0cli\build.bat" %1
+call "%~dp0tools\suii\cli\build.bat" %1
 if errorlevel 1 goto :failed
 
-call "%~dp0gui\build.bat" %1
+call "%~dp0tools\suii\gui\build.bat" %1
 if errorlevel 1 goto :failed
 
 rem  scada and enet-tool came from their own repos and keep their own build
@@ -40,8 +40,8 @@ if errorlevel 1 goto :failed
 
 echo.
 echo [build] everything built.
-echo [build]   cli\bin\plc.exe
-echo [build]   gui\bin\suii.exe
+echo [build]   tools\suii\cli\bin\suii-cli.exe
+echo [build]   tools\suii\gui\bin\suii.exe
 echo [build]   scada\*\bin\
 echo [build]   test\plccheck\bin\plccheck.exe
 echo [build]   tools\enet-tool\bin\

@@ -22,13 +22,13 @@ package.
 - Loads the PLC's list of tags, and finds one by any part of its name while you type.
 - Writes tags, and says so when the PLC refuses.
 - Checks that every PLC answers and every tag exists.
-- `plc.exe` does the same from the command line, and lists a PLC's tags with `plc browse`.
+- `suii-cli.exe` does the same from the command line, and lists a PLC's tags with `suii-cli browse`.
 
 The repo also holds:
 
 | | |
 | --- | --- |
-| [`tools/`](tools/README.md) | Small one-off tools: EtherNet/IP diagnostics and commissioning, ABB AC500 SD cards. |
+| [`tools/`](tools/README.md) | Suii, and small one-off tools: EtherNet/IP diagnostics and commissioning, ABB AC500 SD cards. |
 | `scada/` | A SCADA HMI: library, editor, runtimes, CLI. |
 
 ## Status
@@ -53,12 +53,12 @@ cd plc-toolbox
 build.bat release
 ```
 
-`build.bat` alone builds debug. Each folder also has its own `build.bat`; `cli` and `gui` need
+`build.bat` alone builds debug. Each folder also has its own `build.bat`; those of Suii in `tools\suii` need
 `library` built first, in the same configuration.
 
 ## Running
 
-Suii is `gui\bin\suii.exe`:
+Suii is `tools\suii\gui\bin\suii.exe`:
 
 1. **File > New** and choose where to save the project.
 2. On **Tags**, press **Add PLC**. For Allen-Bradley the address is its IP, which means slot 0; add
@@ -70,12 +70,12 @@ Suii is `gui\bin\suii.exe`:
 
 Messages are also written to `suii.log` beside the exe.
 
-`cli\bin\plc.exe` with no arguments lists its commands:
+`tools\suii\cli\bin\suii-cli.exe` with no arguments lists its commands:
 
 ```
-plc create line.plcproj
-plc add-plc line.plcproj Press abcip 192.168.1.10
-plc browse line.plcproj Press
+suii-cli create line.plcproj
+suii-cli add-plc line.plcproj Press abcip 192.168.1.10
+suii-cli browse line.plcproj Press
 ```
 
 ## Tests
@@ -84,7 +84,7 @@ Each folder in `test` has a `build.bat`; build `library` first, in the same conf
 
 | | |
 | --- | --- |
-| `test\library` | The library's tests, the Allen-Bradley driver included, against virtual PLCs on loopback addresses. Needs Python 3. |
+| `test\library` | The library's tests, the Allen-Bradley driver included, against virtual PLCs on loopback addresses. |
 | `test\vplc` | Tests of the virtual PLC itself. |
 | `test\bulk` | Tests and measurements of the bulk reader, for programs that poll tens of thousands of tags. |
 | [`test\station`](test/station/README.md) | A small operator station that shows how an app uses the library, with a simulated PLC. |
@@ -107,9 +107,9 @@ Each folder in `test` has a `build.bat`; build `library` first, in the same conf
 | | |
 | --- | --- |
 | SQLite | Amalgamation, vendored at `library/third-party/sqlite/`. Compiled straight into the static library. |
-| Dear ImGui | Git submodule at `gui/third-party/imgui`, `master` branch — **not** the docking branch. Compiled straight into the GUI executable. |
-| ImPlot | Git submodule at `gui/third-party/implot`. Charts only. Compiled the same way. |
-| Font Awesome 6 Free | The Solid font, vendored at `gui/third-party/fontawesome/` with its license. Built into the GUI executable. |
+| Dear ImGui | Git submodule at `tools/suii/gui/third-party/imgui`, `master` branch — **not** the docking branch. Compiled straight into the GUI executable. |
+| ImPlot | Git submodule at `tools/suii/gui/third-party/implot`. Charts only. Compiled the same way. |
+| Font Awesome 6 Free | The Solid font, vendored at `tools/suii/gui/third-party/fontawesome/` with its license. Built into the GUI executable. |
 | Dear ImGui (enet-tool) | Git submodule at `tools/enet-tool/third-party/imgui`, `master` branch. |
 | Dear ImGui (enip-scan) | Git submodule at `tools/enip-scan/third-party/imgui`, v1.93.1. |
 | Dear ImGui (abb-plc) | Git submodule at `tools/abb-plc/third-party/imgui`, v1.93.1. |

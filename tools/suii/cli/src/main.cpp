@@ -121,7 +121,7 @@ static int cmd_version(int argc, char** argv)
 {
     (void)argc;
     (void)argv;
-    log_output("plc-toolbox %s (sqlite %s)", plc_version(), plc_sqlite_version());
+    log_output("suii-cli %s (sqlite %s)", plc_version(), plc_sqlite_version());
     return 0;
 }
 
@@ -703,12 +703,12 @@ static int cmd_help(int argc, char** argv)
             log_error("there is no '%s' command", argv[0]);
             return 1;
         }
-        log_output("plc %s", c->usage);
+        log_output("suii-cli %s", c->usage);
         return 0;
     }
 
-    log_output("plc-toolbox %s\n", plc_version());
-    log_output("usage: plc <command> <project> [args...]\n");
+    log_output("suii-cli %s\n", plc_version());
+    log_output("usage: suii-cli <command> <project> [args...]\n");
     for (int i = 0; i < COMMAND_COUNT; i++)
     {
         log_output("  %s", COMMANDS[i].usage);
@@ -736,7 +736,7 @@ static int run_command(int argc, char** argv)
     Command* c = find_command(argv[1]);
     if (!c)
     {
-        log_error("there is no '%s' command. Try: plc help", argv[1]);
+        log_error("there is no '%s' command. Try: suii-cli help", argv[1]);
         return 1;
     }
 
@@ -745,7 +745,7 @@ static int run_command(int argc, char** argv)
 
     if (args < c->min_args || args > c->max_args)
     {
-        log_error("usage: plc %s", c->usage);
+        log_error("usage: suii-cli %s", c->usage);
         return 1;
     }
 

@@ -47,7 +47,7 @@ builds and its tests pass. What is not proven on real hardware says so in the re
 - Third-party code comes in as git submodules under each product's `third-party/`, pinned
   to a commit, except SQLite, which is vendored. After cloning:
   `git submodule update --init --recursive`.
-- `library/`, `cli/`, `gui/` and `test/` follow `D:\royal-git\dev-standards` (C++20, `.hpp`,
+- `library/`, `tools/suii/` and `test/` follow `D:\royal-git\dev-standards` (C++20, `.hpp`,
   `#pragma once`, no `g_`, `/W4 /WX`, static runtime, clang-format). Known differences: `int`
   status returns where 0 is success and -1 is failure, plain enums, fixed `char[]` names, and
   `.pdb` in `obj/`. `tools/enip-scan/` and `tools/abb-plc/` follow it too.
@@ -96,24 +96,22 @@ library/                 Static library. All the real work.
   src/                   Sources.
   third-party/sqlite/    SQLite amalgamation.
   obj/                   Build output (ignored), plc.lib included.
-cli/                     One-shot command executable.
-  build.bat  src/  obj/  bin/
-gui/                     Dear ImGui executable.
-  build.bat  src/  obj/  bin/
-  third-party/imgui/     Dear ImGui submodule (master, not docking).
-  third-party/implot/    ImPlot submodule, charts only. Compiled like ImGui.
-  third-party/fontawesome/  Icon font, a resource in the exe (src/icons.hpp names the icons).
-  assets/                App icon.
+tools/                   Suii and the one-off tools, a folder each, with own build script and README.
+  README.md              The list of them. A new tool gets a line here and in build.bat.
+  suii/gui/              Suii, the trend app: suii.exe, Dear ImGui.
+    third-party/imgui/   Dear ImGui submodule (master, not docking).
+    third-party/implot/  ImPlot submodule, charts only. Compiled like ImGui.
+    third-party/fontawesome/  Icon font, a resource in the exe (src/icons.hpp names the icons).
+    assets/              App icon.
+  suii/cli/              suii-cli.exe: Suii's projects from the command line.
+  enet-tool/             EtherNet/IP commissioning tool.
+  enip-scan/             EtherNet/IP diagnostics scanner.
+  abb-plc/               ABB AC500 SD card reader and PLC finder.
 scada/                   The SCADA. Own build scripts (build_config.bat, not setup_msvc).
   data-logger/           Data logger, on the library (setup_msvc). docs/datalogger-design.md.
   feed/                  Values to screens: feed.cpp for the service, screen.cpp for a screen, pretend
                          screens and a bench in src/sim. docs/scada-service-design.md.
   hmi-*/                 2D HMI: editor, runtimes, CLI. Stubs so far.
-tools/                   One-off tools, a folder each, with own build script and CLAUDE.md.
-  README.md              The list of them. A new tool gets a line here and in build.bat.
-  enet-tool/             EtherNet/IP commissioning tool.
-  enip-scan/             EtherNet/IP diagnostics scanner.
-  abb-plc/               ABB AC500 SD card reader and PLC finder.
 test/                    Test tools, one folder each, each with its own build.bat.
   abprobe/               Read-only probe of a real AB processor (task 10d).
   library/               Library tests, and library-sim, the virtual PLCs they run against.
@@ -168,11 +166,11 @@ through a `switch` in `protocol.cpp`. Connecting never waits: each tick moves it
 
 ## Releases
 
-- The trend app is **Suii** (推移): `suii.exe`, built from `gui/`. The repo stays `plc-toolbox`, for all the
+- The trend app is **Suii** (推移): `suii.exe`, built from `tools/suii/gui/`. The repo stays `plc-toolbox`, for all the
   tools. Releases up to 0.4.0 were called PLC Toolbox and tagged `plc-toolbox-v*`.
 - One version for library, CLI and GUI, in `library/src/version.hpp`: all four macros.
 - Release build, tests, then a zip `suii-<version>.zip` holding a folder of that name with
-  `suii.exe`, `plc.exe` and `README.md`. Tag `suii-v<version>`. `enip-scan` and `abb-plc` have
+  `suii.exe`, `suii-cli.exe` and `README.md`. Tag `suii-v<version>`. `enip-scan` and `abb-plc` have
   their own versions, tagged `enip-scan-v*` and `ac500-card-v*`.
 - Release notes are short and say what changed for the person using it. Download the zip and run
   it before calling it done.

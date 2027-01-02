@@ -21,10 +21,10 @@ series, and chart-CRUD additions in §7.10.
 
 ### 7.1 One window, one thread, one loop
 
-One top-level window, Win32 + Direct3D 11, the backends that already compile in `gui/`.
+One top-level window, Win32 + Direct3D 11, the backends that already compile in `tools/suii/gui/`.
 No docking, no viewports, no multi-window. A title row, a toolbar, one page, a status bar.
 
-**Charts are drawn by ImPlot**, vendored as a second submodule at `gui/third-party/implot`.
+**Charts are drawn by ImPlot**, vendored as a second submodule at `tools/suii/gui/third-party/implot`.
 It is a header and three `.cpp` files with no build system of its own — the same deal as Dear
 ImGui — so it compiles straight into `suii.exe` and breaks no rule in §2. It buys axes,
 tick labels, time formatting, legends, pan and zoom, and auto-fit, which is the whole of the
@@ -359,7 +359,7 @@ device; the same seed makes the same moves. It only ever dials 127.0.0.x, so run
 got done. For memory errors, add `/fsanitize=address` to the debug flags of `setup_msvc.bat` in a copy
 of the repo.
 
-Under `gui/src/`. The CLI is one file because it is one dispatch table; the GUI is
+Under `tools/suii/gui/src/`. The CLI is one file because it is one dispatch table; the GUI is
 three pages plus a shell, and one file per page is the split that stops it sprawling.
 
 | File | Contents |

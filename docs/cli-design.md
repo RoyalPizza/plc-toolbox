@@ -1,6 +1,6 @@
 # PLC Toolbox — CLI Design
 
-`plc.exe`, the one-shot command tool.
+`suii-cli.exe`, the one-shot command tool (`plc.exe` until 0.6.0).
 
 Section numbers are shared across the design docs, so a reference like §5.4 always means one place: §1–4, §9, §13 `overview.md` · §5, §8, §11, §12, §14, §15, §16 `library-design.md` · §6 `cli-design.md` · §7 `gui-design.md` · §10 `decisions.md`. `[proto §n]` is `protocol-ethernet-ip.md`.
 
@@ -89,7 +89,7 @@ split is the one thing to keep straight about the command set.
 
 ### 6.3 Shape of the code
 
-One file, `cli/src/main.cpp`. Dispatch is a plain table:
+One file, `tools/suii/cli/src/main.cpp`. Dispatch is a plain table:
 
 ```c
 struct Command {
