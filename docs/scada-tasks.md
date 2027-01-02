@@ -1,13 +1,13 @@
 # SCADA — where it is, and what is next
 
-Kept short on purpose. Last changed 2027-01-01, evening. Details are in the documents named here.
+Kept short on purpose. Last changed 2027-01-02, morning. Details are in the documents named here.
 
 ## Done
 
 | What | Where |
 | --- | --- |
 | **Data logger**: reads PLCs, logs changes, 30 days of history, alarms (single bits of a DINT too), a status for every value | `scada/data-logger`, on `main` |
-| **PLC test kit 0.2.0**: data logger, speed test, station, probe | GitHub releases |
+| **PLC test kit 0.2.1**: data logger, speed test, station, probe | GitHub releases |
 | **Two ways to feed the HMI screens**, built and measured | branch `scada-service`, not on `main` |
 
 None of it has been on a real PLC yet. The screens have not been tried over a real network.
@@ -46,13 +46,12 @@ the next reading of the PLC. No screen showed a wrong value.
 3. **Talk through the HMI:** screens, colours, buttons that write to a PLC, the editor.
 4. **An app to set up the data logger** (`backlog.md` item 8).
 
-## Loose ends on the branch `scada-service`
+## The branch `scada-service`
 
-It is checked out at `D:\royal-git\plc-toolbox-service`.
+Checked out at `D:\royal-git\plc-toolbox-service`. Everything is committed and its tests pass.
 
-- Four changed files there are not committed and not tested (`scada/feed/src`: `screen.cpp`, `screen.hpp`,
-  `sim/pretend.cpp`, `tests/feed_tests.cpp`).
-- One test failed once in four runs on another computer: a screen getting a new list of tags while it runs
-  (`test_list_changes`). Cause not known.
-- Killing each program, and slow or frozen screens, were tried with made-up values only, not with the real
-  logger.
+- The test that failed once (`test_list_changes`): the cause is found and fixed. A new list of tags could wait
+  behind an update.
+- Killing the logger and the relay, and slow and frozen screens, were tried with the real programs: no change was
+  lost, and no screen showed a wrong value.
+- Not tried: a real network, and a second computer.
