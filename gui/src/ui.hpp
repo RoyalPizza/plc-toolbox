@@ -76,6 +76,14 @@ struct Ui
     int delete_ask;             // open that question at the next draw
     char tag_filter[MAX_NAME];
 
+    // Choosing from a PLC's tags while typing a name (section 7.4).
+    char suggest_text[MAX_NAME]; // what the suggestions are for
+    int64_t suggest_loaded_ms;   // and which load of the list
+    int suggest_open;
+    int suggest_at;     // the highlighted one, -1 for none
+    int suggest_scroll; // bring it into view
+    int caret_to_end;   // after the name was filled in for the person
+
     // One write box per row of the tag table. Sharing a single box across a
     // table of tags would be a good way to write the right value to the wrong
     // one, and a fixed array is cheaper than being clever about it.

@@ -420,8 +420,9 @@ Still open. None of them block milestone 1:
   human, 2026-10-19.
 - **dev-standards in `scada/` and `tools/enet-tool/`.** The library, CLI, GUI and tests were moved to
   it on 2026-12-24; those two were not.
-- **Browse in the GUI.** Tag names have to be typed; `plc browse` lists them. Names this long make
-  it worth more than it was.
+- ~~Browse in the GUI.~~ *Load tags* and suggestions while typing (`gui-design.md` §7.4, 2027-01-02). Not
+  tried on a real processor yet. Still open there: one BOOL of a BOOL array, and 64-bit numbers, which
+  Suii can not trend.
 - **Pasting a list of tags.** One name at a time goes into the box; a copied column does not become
   several tags.
 - **Charts can only be changed while stopped** (`gui-design.md` §7.5). Choosing tags or settings

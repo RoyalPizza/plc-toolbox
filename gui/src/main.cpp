@@ -16,6 +16,7 @@
 #include "stress.hpp"
 #include "theme.hpp"
 #include "title_bar.hpp"
+#include "tag_list.hpp"
 #include "ui.hpp"
 #include "utf8.hpp"
 
@@ -41,10 +42,11 @@
 #define FONT_FILE "C:\\Windows\\Fonts\\segoeui.ttf"
 #define JAPANESE_FONT_FILE "C:\\Windows\\Fonts\\YuGothR.ttc" // for the title
 
-constexpr int INPUT_FRAME_MS = 16;  // while someone is using the mouse or keyboard
-constexpr int LIVE_FRAME_MS = 50;   // while recording and nobody is
-constexpr int CARET_FRAME_MS = 250; // a text box has the focus, so its caret blinks
-constexpr int FRAMES_PER_INPUT = 3; // Dear ImGui settles a click over a few frames
+constexpr int INPUT_FRAME_MS = 16;   // while someone is using the mouse or keyboard
+constexpr int LIVE_FRAME_MS = 50;    // while recording and nobody is
+constexpr DWORD LOADING_WAIT_MS = 1; // at most, while a PLC's answers are awaited
+constexpr int CARET_FRAME_MS = 250;  // a text box has the focus, so its caret blinks
+constexpr int FRAMES_PER_INPUT = 3;  // Dear ImGui settles a click over a few frames
 constexpr UINT DRAG_TIMER_ID = 1;
 constexpr UINT DRAG_TIMER_MS = 10;
 constexpr float FONT_SIZE = 17.0f;
@@ -59,8 +61,11 @@ constexpr int WINDOW_HEIGHT = 800;
 struct Click
 {
     int x, y;
-    int button;     // 0 left, 1 right
-    int to_x, to_y; // where the button comes up
+    int button;       // 0 left, 1 right
+    int to_x, to_y;   // where the button comes up
+    std::string text; // typed instead
+    ImGuiKey key;     // or pressed
+    int wait_ms;      // or nothing for so long
 };
 
 // What the command line asked for. Mostly for tests and README screenshots.
@@ -94,6 +99,7 @@ static int window_occluded;
 static bool graphics_lost;
 static int quit_requested;
 static int frames_owed = FRAMES_PER_INPUT;
+static bool tags_loading; // a PLC's list of tags
 static int64_t last_frame_ms;
 static int seen_event_count;
 static int64_t recording_since_ms;
@@ -751,6 +757,26 @@ static void pretend_mouse(void)
     if (step < (int)options.clicks.size())
     {
         const Click& click = options.clicks[step];
+        static int64_t wait_until_ms;
+        if (click.wait_ms > 0)
+        {
+            wait_until_ms = phase == 0 ? plc_monotonic_ms() + click.wait_ms : wait_until_ms;
+            click_frame += phase == 0 || plc_monotonic_ms() >= wait_until_ms ? 1 : 0;
+            return;
+        }
+        if (!click.text.empty() || click.key != ImGuiKey_None)
+        {
+            if (phase == 0 && click.key == ImGuiKey_None)
+            {
+                io.AddInputCharactersUTF8(click.text.c_str());
+            }
+            else if (phase <= 1 && click.key != ImGuiKey_None)
+            {
+                io.AddKeyEvent(click.key, phase == 0);
+            }
+            click_frame++;
+            return;
+        }
         bool moved = phase > CLICK_FRAMES / 3;
         options.mouse_x = moved ? click.to_x : click.x;
         options.mouse_y = moved ? click.to_y : click.y;
@@ -926,7 +952,7 @@ static DWORD ms_until_frame(void)
     {
         interval = INPUT_FRAME_MS;
     }
-    else if (app_project.running)
+    else if (app_project.running || tags_loading)
     {
         interval = LIVE_FRAME_MS;
     }
@@ -954,6 +980,9 @@ static void main_loop(void)
         }
 
         engine_tick(&app_project); // returns at once unless recording
+        bool was_loading = tags_loading;
+        tags_loading = tag_lists_tick();
+        frames_owed += was_loading && !tags_loading ? 1 : 0; // it is over: show it
 
         DWORD wait = ms_until_frame();
         if (wait == 0)
@@ -962,6 +991,7 @@ static void main_loop(void)
         }
         else if (!app_project.running)
         {
+            wait = tags_loading && wait > LOADING_WAIT_MS ? LOADING_WAIT_MS : wait;
             MsgWaitForMultipleObjectsEx(0, nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
     }
@@ -1014,6 +1044,27 @@ static bool read_options(void)
                 click.to_y = click.y;
             }
             options.clicks.push_back(click);
+        }
+        else if (name == "--type")
+        {
+            Click typing = {};
+            typing.text = value;
+            options.clicks.push_back(typing);
+        }
+        else if (name == "--wait")
+        {
+            Click typing = {};
+            typing.wait_ms = atoi(value.c_str());
+            options.clicks.push_back(typing);
+        }
+        else if (name == "--key")
+        {
+            Click typing = {};
+            typing.key = value == "down"    ? ImGuiKey_DownArrow
+                         : value == "up"    ? ImGuiKey_UpArrow
+                         : value == "enter" ? ImGuiKey_Enter
+                                            : ImGuiKey_Escape;
+            options.clicks.push_back(typing);
         }
 #ifndef NDEBUG
         else if (name == "--stress")
@@ -1179,6 +1230,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 
     main_loop();
 
+    tag_lists_close();
     project_close(&app_project); // stops recording first
     if (graphics_device != nullptr)
     {

@@ -126,14 +126,38 @@ const BulkStatus& bulk_status(const Bulk* bulk);
 // Sleeps until one of these has an answer waiting or something due, or until max_ms passed.
 void bulk_wait(Bulk* const* bulks, int count, int max_ms);
 
-// A tag of the PLC, for a person to choose from.
+// A tag of the PLC, or a member of a structure, for a person to choose from.
 struct BulkListed
 {
     std::string name; // "Pump1", "Program:Main.Count"
     std::string type; // "DINT", "STRING", or a UDT's name
     bool is_udt = false;
     int dimensions[3] = {}; // of an array, else zero
+    int tag_type = -1;      // TAG_* of plc.hpp that one value of it goes into, or -1
+    int structure = -1;     // which one in bulk_lister_structures. Strings have one too
 };
+
+struct BulkListedStructure
+{
+    std::string name;
+    bool is_text = false;            // a string
+    std::vector<BulkListed> members; // but hidden ones; none when the PLC does not tell
+};
+
+// Lists every tag without waiting, over a connection of its own. Tick it until that says it is
+// over, then look at the error, and at the rest if there is none. To stop halfway, cancel it and
+// go on ticking: it is over when the PLC has given the answer that was on its way, and let go of
+// the connection. Destroying it at once is fine too, but a PLC may hold the connection for
+// minutes.
+struct BulkLister;
+BulkLister* bulk_lister_create(const char* address);
+void bulk_lister_destroy(BulkLister* lister);
+bool bulk_lister_tick(BulkLister* lister); // false when it is over
+void bulk_lister_cancel(BulkLister* lister);
+const std::string& bulk_lister_error(const BulkLister* lister);
+// While it goes on, as far as it got. They may be taken with std::move when it is over.
+std::vector<BulkListed>& bulk_lister_tags(BulkLister* lister);
+std::vector<BulkListedStructure>& bulk_lister_structures(BulkLister* lister);
 
 // Every tag of the PLC but hidden and system ones. Connects, lists, disconnects, and WAITS for all
 // of it, many seconds on a large PLC: not for use inside a loop. False with the reason in error.

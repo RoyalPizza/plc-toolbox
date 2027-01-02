@@ -1212,3 +1212,12 @@ takes milliseconds to answer each message.
 
 `test/bulk` runs program downloads and online edits at every moment of the reading and compares every
 value with the tag it is meant to be.
+
+### 16.7 The list, for a person
+
+`bulk_lister_*` gives every tag and every UDT's members, a step at a time over a connection of its own: for a
+window that must not stop. `bulk_list` is the same and waits. It is not checked against the change markers, as
+nothing is read by these numbers: a list that is out of date only suggests a name that is gone.
+
+Cancelling takes the answer that is on its way first, and then closes the connection in the PLC. Left at once,
+a PLC keeps it for minutes.
