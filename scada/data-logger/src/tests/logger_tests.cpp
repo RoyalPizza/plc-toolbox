@@ -5,6 +5,9 @@
 //     data-logger-tests big <million rows> delete     and while all of them are deleted
 //     data-logger-tests moves <s> <min>       what is written to disk when a value changes every
 //                                             <s> seconds and rows are moved after <min> minutes
+//     data-logger-tests size <values> <percent>       what a full hour costs when so many of them
+//                                             change each second: memory, disk, deleting
+//     data-logger-tests month <percent>       how large a file of 30 days is, for each change
 //
 // The program itself is tested against data-logger-sim by end_to_end.cpp.
 
@@ -77,6 +80,8 @@ static void test_away_is_offline();
 static void test_many_members();
 static int measure_big(int million_rows, bool delete_old);
 static int measure_moves(int every_s, int minutes);
+static int measure_size(int values, int percent);
+static int measure_month(int percent);
 static void measure_deleting(Logger& logger, Bulk* bulk);
 
 int main(int argc, char** argv)
@@ -92,6 +97,14 @@ int main(int argc, char** argv)
     if (argc == 4 && strcmp(argv[1], "moves") == 0)
     {
         return measure_moves(atoi(argv[2]), atoi(argv[3]));
+    }
+    if (argc == 4 && strcmp(argv[1], "size") == 0)
+    {
+        return measure_size(atoi(argv[2]), atoi(argv[3]));
+    }
+    if (argc == 3 && strcmp(argv[1], "month") == 0)
+    {
+        return measure_month(atoi(argv[2]));
     }
     test_changed();
     test_alarms();
@@ -2609,5 +2622,224 @@ static int measure_moves(int every_s, int minutes)
         TAGS / every_s, minutes, gb[LIVE_ONLY], gb[UNMOVED], gb[MOVED] - gb[UNMOVED],
         gb[LIVE_ONLY] + gb[MOVED], (double)memory.PeakWorkingSetSize / 1e6,
         (double)ask("SELECT COUNT(*) FROM tag_values_recent") / 1e6, start_ms, history_ms);
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+//  Sizing. Half of the values are whole numbers and half are REALs that never repeat.
+// ---------------------------------------------------------------------------
+
+struct Cost
+{
+    double read = 0; // bytes
+    double written = 0;
+    double cpu_ms = 0;
+    double memory = 0; // bytes now
+};
+
+static Cost cost_now()
+{
+    IO_COUNTERS io = {};
+    PROCESS_MEMORY_COUNTERS memory = {};
+    FILETIME created;
+    FILETIME ended;
+    FILETIME kernel;
+    FILETIME user;
+    GetProcessIoCounters(GetCurrentProcess(), &io);
+    GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory));
+    GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user);
+    Cost cost;
+    cost.read = (double)io.ReadTransferCount;
+    cost.written = (double)io.WriteTransferCount;
+    cost.cpu_ms = (double)(((uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime) +
+                           ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime)) /
+                  10000.0;
+    cost.memory = (double)memory.WorkingSetSize;
+    return cost;
+}
+
+// So many seconds of logging as fast as they go. How things are now is saved every live_s seconds,
+// 0 for never. Returns how many of them took longer than a second.
+static int log_seconds(Logger& logger, Bulk* bulk, int seconds, int every_s, int live_s,
+                       int& clock_s)
+{
+    constexpr int WRITES_A_SECOND = 4; // as many as there are when rows are waiting to be moved
+    int late = 0;
+    int values = (int)logger.points.size();
+    logger.live_when_told = true;
+    for (int end_s = clock_s + seconds; clock_s < end_s; clock_s++)
+    {
+        int64_t from = plc_monotonic_ms();
+        for (int i = clock_s % every_s; i < values; i += every_s)
+        {
+            fake_bulk_set_leaf(bulk, i,
+                               i % 2 ? whole(100000 + clock_s) : real(20.0 + clock_s * 0.137));
+        }
+        logger.live_now = live_s > 0 && clock_s % live_s == 0;
+        for (int i = 0; i < WRITES_A_SECOND || (logger.live_now && !logger.dirty.empty()); i++)
+        {
+            flush(logger);
+        }
+        logger.live_now = false;
+        int64_t took_ms = plc_monotonic_ms() - from;
+        late += took_ms > 1000 ? 1 : 0;
+        for (LoggerRecent& recent : logger.recent) // as if the whole second had gone by
+        {
+            recent.since_ms -= std::max<int64_t>(0, 1000 - took_ms);
+        }
+    }
+    return late;
+}
+
+static int measure_size(int values, int percent)
+{
+    constexpr int HOUR_S = 3600; // as long as rows wait to be moved
+    constexpr int LIVE_S = 300;  // long enough to see what saving how things are now costs
+    constexpr int KEPT_ROWS = 400;
+    constexpr int MAX_OLD_ROWS = 720;
+    constexpr int PURGES_A_DAY = 4;
+    constexpr double DAY_S = 86400;
+    int every_s = 100 / percent;
+    int old_rows = std::min(6 * HOUR_S / every_s, MAX_OLD_ROWS);
+
+    std::vector<std::string> names;
+    std::vector<BulkLeaf> leaves;
+    for (int i = 0; i < values; i++)
+    {
+        names.push_back("Tag_" + std::to_string(1000000 + i));
+        leaves.push_back(leaf(names.back().c_str(), i % 2 ? whole(0) : real(0.5)));
+    }
+    make_file(names);
+    // Some rows that are too old by now, and some that are not.
+    int64_t now_ms = plc_wall_ms();
+    std::string fill =
+        "PRAGMA synchronous = OFF; BEGIN;"
+        "INSERT INTO points (id, plc_id, name, type) SELECT id, 1, name, 1 FROM tags;"
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < " +
+        std::to_string(old_rows + KEPT_ROWS) +
+        ") INSERT INTO tag_values_history SELECT p.id, CASE WHEN i <= " + std::to_string(old_rows) +
+        " THEN " + std::to_string(now_ms - 32 * 86400000LL) + " ELSE " +
+        std::to_string(now_ms - 20 * 86400000LL) +
+        " END + 10000 * i, 1, 1, CASE WHEN p.id % 2 THEN 20.0 + i * 0.137 ELSE 100000 + i END "
+        "FROM points p CROSS JOIN n;"
+        "INSERT INTO runs (started, alive) VALUES (1, 1);"
+        "COMMIT; PRAGMA wal_checkpoint(TRUNCATE)";
+    run_sql(fill.c_str());
+
+    Logger logger;
+    logger_start(logger, PATH);
+    Bulk* bulk = fake_bulk_find("P");
+    fake_bulk_layout(bulk, leaves);
+    for (Point& point : logger.points)
+    {
+        point.days = 0;
+    }
+    int clock_s = 0;
+    log_seconds(logger, bulk, 60, every_s, 60, clock_s);
+    Cost start = cost_now();
+    log_seconds(logger, bulk, HOUR_S - 60, every_s, 60, clock_s);
+
+    logger.counts = LoggerCounts();
+    Cost before = cost_now();
+    int late = log_seconds(logger, bulk, HOUR_S, every_s, 60, clock_s);
+    Cost hour = cost_now();
+    PROCESS_MEMORY_COUNTERS memory = {};
+    GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory));
+    log_output("%d values, %d%% change a second, %lld rows in the hour, %d seconds too slow, "
+               "longest write %d ms",
+               values, percent, (long long)logger.counts.changes, late,
+               logger.counts.longest_write_ms);
+    log_output("  memory: %.0f MB after a minute, %.0f at most in the second hour",
+               start.memory / 1e6, (double)memory.PeakWorkingSetSize / 1e6);
+    log_output("  CPU without the PLCs: %.1f%% of a core",
+               100.0 * (hour.cpu_ms - before.cpu_ms) / (HOUR_S * 1000.0));
+    double read = (hour.read - before.read) / HOUR_S * DAY_S / 1e9;
+    double written = (hour.written - before.written) / HOUR_S * DAY_S / 1e9;
+    log_output("  live values saved once a minute: GB a day read %.1f, written %.1f", read,
+               written);
+
+    logger.move_after_ms = INT_MAX;
+    Cost none = cost_now();
+    log_seconds(logger, bulk, LIVE_S, every_s, 0, clock_s);
+    Cost without = cost_now();
+    log_seconds(logger, bulk, LIVE_S, every_s, 1, clock_s);
+    Cost with = cost_now();
+    double live = ((with.written - without.written) - (without.written - none.written)) / LIVE_S *
+                  DAY_S / 1e9;
+    log_output("  and once a second: %.1f more written", live * 59 / 60);
+
+    for (Point& point : logger.points)
+    {
+        point.days = 30;
+    }
+    Cost purge_from = cost_now();
+    logger.next_purge_ms = 0;
+    int passes = 0;
+    do
+    {
+        flush(logger);
+        passes++;
+    } while (logger.purge_now_ms != 0);
+    Cost purged = cost_now();
+    log_output("  deleting what is too old, four times a day: GB a day read %.1f, written %.1f "
+               "(%lld rows in %d passes)",
+               (purged.read - purge_from.read) * PURGES_A_DAY / 1e9,
+               (purged.written - purge_from.written) * PURGES_A_DAY / 1e9,
+               (long long)logger.purged, passes);
+
+    int64_t recent = ask("SELECT COUNT(*) FROM tag_values_recent");
+    std::vector<HistoryRow> rows;
+    int64_t from = plc_monotonic_ms();
+    store_history(logger.store, logger.points[values / 2], 100, rows);
+    log_output("  the last 100 of one value read in %d ms, with %.1f million recent rows",
+               (int)(plc_monotonic_ms() - from), (double)recent / 1e6);
+    logger_stop(logger);
+    return 0;
+}
+
+// Thirty days, an hour at a time, as rows are moved: a point's rows of the hour go behind its
+// others, in the middle of the table. How full the pages are in the end decides the size.
+static int measure_month(int percent)
+{
+    constexpr int HOURS = 30 * 24;
+    int hour_rows = 36 * percent;
+    int values = 1000 / percent;
+    std::vector<std::string> names;
+    for (int i = 0; i < values; i++)
+    {
+        names.push_back("Tag_" + std::to_string(1000000 + i));
+    }
+    make_file(names);
+    run_sql("INSERT INTO points (id, plc_id, name, type) SELECT id, 1, name, 1 FROM tags");
+    int64_t empty = ask("PRAGMA page_count");
+    sqlite3* db = nullptr;
+    sqlite3_stmt* hour = nullptr;
+    sqlite3_open(PATH, &db);
+    sqlite3_exec(db, "PRAGMA synchronous = OFF", nullptr, nullptr, nullptr);
+    sqlite3_prepare_v2(
+        db,
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1) "
+        "INSERT INTO tag_values_history SELECT p.id, 1800000000000 + ?1 * 3600000 + i * 3600000 / "
+        "?2, 1, 1, CASE WHEN p.id % 2 THEN 20.0 + (?1 * ?2 + i) * 0.137 ELSE 100000 + ?1 * ?2 + i "
+        "END FROM points p CROSS JOIN n",
+        -1, &hour, nullptr);
+    for (int h = 0; h < HOURS; h++)
+    {
+        sqlite3_bind_int(hour, 1, h);
+        sqlite3_bind_int(hour, 2, hour_rows);
+        if (sqlite3_step(hour) != SQLITE_DONE)
+        {
+            log_error("%s", sqlite3_errmsg(db));
+            return 1;
+        }
+        sqlite3_reset(hour);
+    }
+    sqlite3_finalize(hour);
+    sqlite3_close(db);
+    int64_t rows = ask("SELECT COUNT(*) FROM tag_values_history");
+    int64_t bytes = (ask("PRAGMA page_count") - empty) * ask("PRAGMA page_size");
+    log_output("%d values, %d%% change a second, 30 days: %lld rows, %.2f GB, %.1f bytes each",
+               values, percent, (long long)rows, (double)bytes / 1e9,
+               (double)bytes / (double)rows);
     return 0;
 }

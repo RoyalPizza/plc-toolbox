@@ -6,7 +6,8 @@
 //                                           run, then runs that are killed and stopped at random
 //     data-logger-e2e measure <tags> <s> [live]    what the logger costs with so many tags each
 //                                           second; with live, without a history for any;
-//                                           with live-all, every one changing each second
+//                                           with live-all, every one changing each second;
+//                                           with a number, so many percent of them
 //     data-logger-e2e alarms                and with 70,000 alarms packed into DINTs, two minutes
 
 #include "log.hpp"
@@ -59,7 +60,7 @@ static int failures = 0;
 static int run_test();
 static int soak(int minutes);
 static void compare_all(const std::vector<Span>& off, int64_t end_ms, bool long_run);
-static int measure(int tags, int seconds, bool history, bool all_change);
+static int measure(int tags, int seconds, bool history, int percent);
 static int measure_alarms();
 static bool write_alarm_list(const char* path, const char* tag, int words);
 static void add_bits(Changes& journal);
@@ -85,9 +86,11 @@ int main(int argc, char** argv)
 {
     bool all_change = argc == 5 && strcmp(argv[4], "live-all") == 0;
     bool no_history = argc == 5 && (all_change || strcmp(argv[4], "live") == 0);
-    if ((argc == 4 || no_history) && strcmp(argv[1], "measure") == 0)
+    int percent = argc == 5 ? atoi(argv[4]) : 0;
+    if ((argc == 4 || no_history || percent > 0) && strcmp(argv[1], "measure") == 0)
     {
-        return measure(atoi(argv[2]), atoi(argv[3]), !no_history, all_change);
+        return measure(atoi(argv[2]), atoi(argv[3]), !no_history,
+                       all_change ? 100 : percent > 0 ? percent : 10);
     }
     if (argc == 3 && strcmp(argv[1], "soak") == 0)
     {
@@ -963,11 +966,11 @@ static double cpu_ms(HANDLE process)
     return (double)(file_time(kernel) + file_time(user)) / 10000.0;
 }
 
-static int measure(int tags, int seconds, bool history, bool all_change)
+static int measure(int tags, int seconds, bool history, int percent)
 {
     constexpr int SETTLE_MS = 15000;
     PROCESS_INFORMATION sim = start("bin\\data-logger-sim.exe --tags " + std::to_string(tags) +
-                                    " --for 300" + (all_change ? " --change all" : ""));
+                                    " --for 300 --change " + std::to_string(percent));
     Sleep(1000);
     if (!setup(tags, 1000, false))
     {
@@ -1005,6 +1008,7 @@ static int measure(int tags, int seconds, bool history, bool all_change)
     GetProcessMemoryInfo(process.hProcess, &memory, sizeof(memory));
     int64_t new_bytes = (ask("PRAGMA page_count") - pages) * ask("PRAGMA page_size");
     double written = (double)(after.WriteTransferCount - before.WriteTransferCount);
+    double read = (double)(after.ReadTransferCount - before.ReadTransferCount);
 
     GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process.dwProcessId);
     finish(process, 8000);
@@ -1014,11 +1018,12 @@ static int measure(int tags, int seconds, bool history, bool all_change)
     constexpr double DAY = 86400000.0;
     log_output(
         "%d tags%s: CPU %.1f%% of a core, memory %.0f MB (peak %.0f), all read once after %d "
-        "ms, %.0f rows/s, the file grows %.1f GB a day, %.0f GB a day written to disk",
+        "ms, %.0f rows/s, the file grows %.1f GB a day, %.0f GB a day written to disk, "
+        "%.1f read",
         tags, history ? "" : " without history", 100.0 * cpu / took,
         (double)memory.WorkingSetSize / 1e6, (double)memory.PeakWorkingSetSize / 1e6,
         (int)(first - started), 1000.0 * (double)rows / took, (double)new_bytes / took * DAY / 1e9,
-        written / took * DAY / 1e9);
+        written / took * DAY / 1e9, read / took * DAY / 1e9);
     return 0;
 }
 

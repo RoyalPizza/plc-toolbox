@@ -47,6 +47,12 @@ Little-endian. Each begins with its size in bytes (4) and its kind (1). To the b
 - An update that goes by another list, or has another count, is not used. The service sends the new list
   first whenever it changes: a program change in the PLC, for example.
 - No update for 3 seconds: the screen says that it lost the connection, and shows nothing as if it were live.
+- Nothing at all for 10 seconds: it closes the connection and connects again. A service whose computer died or
+  whose cable was pulled never says goodbye. Bytes of a large message on a slow link count as something.
+- The logger's port is taken or not there yet when it starts: it logs, and tries the port again every 5 seconds.
+- The relay (S5) finds a round older than 3.5 seconds when it starts: nothing is live, and it says to turn on
+  `save-live`.
+- **Known:** an update that took over 3 seconds to arrive, on a very slow link, is shown as live.
 - Everything from the network is taken as hostile, on both sides.
 
 ## S5. Two designs, to be compared
