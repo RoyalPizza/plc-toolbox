@@ -24,6 +24,8 @@ static void check(bool ok, const char* what);
 static void test_names();
 static void test_addresses();
 static void test_damaged_frames();
+static void test_expected();
+static void test_addresses_on_network(SimNetwork* sim, Profinet* pn);
 static void test_simulator();
 static void trace(bool sending, const uint8_t* frame, int len);
 static void run_for(SimNetwork* sim, Profinet* pn, int ms);
@@ -38,6 +40,7 @@ int main(int argc, char** argv)
     test_names();
     test_addresses();
     test_damaged_frames();
+    test_expected();
     if (argc < 2 || strcmp(argv[1], "quick") != 0)
     {
         test_simulator();
@@ -134,6 +137,55 @@ static void test_damaged_frames()
     }
 }
 
+static PnDevice made_up(const char* name, const char* type, uint8_t number)
+{
+    PnDevice device;
+    device.dcp.station_name = name;
+    device.dcp.type = type;
+    device.dcp.mac = { 2, 0, 0, 0, 0, number };
+    device.answered = true;
+    return device;
+}
+
+static void test_expected()
+{
+    std::vector<PnExpected> list;
+    std::string error;
+    check(pn_expected_parse(
+              "\xEF\xBB\xBFName;Type\r\nplc-1;S7\r\n\r\n# old\r\nRack-1 , \"ET 200SP\" \r\n"
+              "drive-7\tdrive # soon\nvalve",
+              list, error) &&
+              list.size() == 4 && list[0].name == "plc-1" && list[0].type == "S7" &&
+              list[1].name == "Rack-1" && list[1].type == "ET 200SP" && list[2].type == "drive" &&
+              list[3].name == "valve" && list[3].type.empty(),
+          "a list, as Excel and as people write it");
+    check(!pn_expected_parse("", list, error) && !pn_expected_parse("# nothing\n", list, error) &&
+              !pn_expected_parse("name\n", list, error),
+          "a list with nothing in it");
+    check(!pn_expected_parse("a\nb c\n", list, error) && error.find("line 2") == 0,
+          "a name that can't be, with its line");
+    check(!pn_expected_parse(std::string("\xFF\xFE"
+                                         "a\0b\0",
+                                         6),
+                             list, error),
+          "UTF-16");
+
+    pn_expected_parse("plc-1,S7\nrack-1,ET 200SP\ndrive-7,Sinamics\nvalve\npump\n", list, error);
+    std::vector<PnDevice> devices = {
+        made_up("plc-1", "S7-1500", 1),     made_up("RACK-1", "et 200sp", 2),
+        made_up("drive-7", "Movidrive", 3), made_up("pump", "VLT", 4),
+        made_up("pump", "VLT", 5),          made_up("", "CM589-PNIO", 6),
+        made_up("valve", "gone", 7)
+    };
+    devices[6].answered = false;
+    std::vector<PnExpectedRow> rows = pn_expected_compare(list, devices);
+    check(rows.size() == 6 && rows[0].match == PnMatch::FOUND && rows[1].match == PnMatch::FOUND &&
+              rows[2].match == PnMatch::OTHER_TYPE && rows[3].match == PnMatch::MISSING &&
+              rows[4].match == PnMatch::TWICE && rows[5].match == PnMatch::NOT_LISTED &&
+              rows[5].mac[5] == 6,
+          "found, another type, missing, twice, not listed");
+}
+
 static void test_simulator()
 {
     SimNetwork* sim = sim_network_create(0);
@@ -213,6 +265,8 @@ static void test_simulator()
     name_it(sim, pn, "liar", "gripper-1", PnChangeState::FAILED, "still 'liar'",
             "one that says yes and doesn't do it");
 
+    test_addresses_on_network(sim, pn);
+
     sim_network_destroy(sim);
     sets_sent = 0;
     check(profinet_set_name(pn, mac, "abb-line3", error), "begin, and the cable is pulled");
@@ -225,6 +279,49 @@ static void test_simulator()
     check(!by_name(pn, "io-rack-1")->answered && has_problem(pn, by_name(pn, "io-rack-1"), "last"),
           "devices that are gone are marked");
     profinet_close(pn);
+}
+
+static void test_addresses_on_network(SimNetwork* sim, Profinet* pn)
+{
+    constexpr uint32_t BASE = 0x7F000000;
+    constexpr uint32_t MASK = 0xFFFFFF00;
+    std::string error;
+    MacAddress mac = by_name(pn, "abb-line12")->dcp.mac;
+    sets_sent = 0;
+    frames_sent = 0;
+    check(!profinet_set_ip(pn, mac, BASE + 51, MASK, 0, false, error), "this PC's own address");
+    check(!profinet_set_ip(pn, mac, BASE + 255, MASK, 0, false, error), "one that can't be");
+    check(frames_sent == 0, "and nothing was sent");
+    check(profinet_set_ip(pn, mac, BASE + 53, MASK, 0, false, error) &&
+              finish_change(sim, pn).state == PnChangeState::FAILED &&
+              profinet_change(pn).text.find("io-rack-1 has it") == 0,
+          "one that another device has");
+    check(profinet_set_ip(pn, mac, BASE + 70, MASK, 0, false, error) &&
+              finish_change(sim, pn).state == PnChangeState::FAILED &&
+              profinet_change(pn).text.find("02-00-00-00-00-46 has it") == 0,
+          "one of something without PROFINET");
+    check(sets_sent == 0, "neither was sent");
+
+    check(profinet_set_ip(pn, mac, BASE + 75, MASK, BASE + 1, false, error) &&
+              finish_change(sim, pn).state == PnChangeState::DONE && sets_sent == 1 &&
+              !sim_network_last_was_permanent(sim),
+          "an address until the power goes off");
+    const DcpDevice& now = by_name(pn, "abb-line12")->dcp;
+    check(now.ip == BASE + 75 && now.mask == MASK && now.ip_info == 1, "the list shows it");
+    check(profinet_set_ip(pn, mac, BASE + 75, MASK, 0, true, error) &&
+              finish_change(sim, pn).state == PnChangeState::DONE &&
+              sim_network_last_was_permanent(sim),
+          "the same for good");
+    const PnDevice* robot = by_name(pn, "Old_Robot 1");
+    check(profinet_set_ip(pn, robot->dcp.mac, BASE + 76, MASK, 0, false, error) &&
+              finish_change(sim, pn).state == PnChangeState::FAILED &&
+              profinet_change(pn).text.find("DCP error 6") != std::string::npos,
+          "one in use refuses an address");
+    const PnDevice* liar = by_name(pn, "liar");
+    check(profinet_set_ip(pn, liar->dcp.mac, BASE + 77, MASK, 0, false, error) &&
+              finish_change(sim, pn).state == PnChangeState::FAILED &&
+              profinet_change(pn).text.find("still has 127.0.0.62") != std::string::npos,
+          "one that says yes and keeps its own");
 }
 
 static void trace(bool sending, const uint8_t* frame, int len)

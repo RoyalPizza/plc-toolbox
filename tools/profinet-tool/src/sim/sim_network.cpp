@@ -79,9 +79,11 @@ struct SimNetwork
     std::deque<SimLater> later;
     int sets = 0;
     int blinks = 0;
+    bool permanent = false; // the last thing set
 };
 
 static void add_devices(SimNetwork* sim, int many);
+static bool open_rpc(SimNetwork* sim, uint32_t ip);
 static SOCKET open_udp(uint32_t ip, uint16_t port);
 static void take_frame(SimNetwork* sim, const sockaddr_in& from, const uint8_t* frame, int len);
 static void answer_identify(SimNetwork* sim, const sockaddr_in& to, const uint8_t* request);
@@ -122,15 +124,7 @@ SimNetwork* sim_network_create(int many)
     bool ok = sim->wire != INVALID_SOCKET;
     for (const SimDevice& device : sim->devices)
     {
-        bool loopback = (device.ip & MASK) == (PC_IP & MASK);
-        bool there = std::any_of(sim->rpc.begin(), sim->rpc.end(),
-                                 [&](const SimRpc& rpc) { return rpc.ip == device.ip; });
-        if (loopback && !there && ok)
-        {
-            SimRpc rpc = { device.ip, open_udp(device.ip, RPC_PORT), open_udp(device.ip, 0) };
-            ok = rpc.socket != INVALID_SOCKET && rpc.other != INVALID_SOCKET;
-            sim->rpc.push_back(rpc);
-        }
+        ok = ok && open_rpc(sim, device.ip);
     }
     if (!ok)
     {
@@ -192,6 +186,20 @@ void sim_network_tick(SimNetwork* sim)
     }
 }
 
+// Once for each address of this PC's that a device has. True also for the others.
+static bool open_rpc(SimNetwork* sim, uint32_t ip)
+{
+    bool there = std::any_of(sim->rpc.begin(), sim->rpc.end(),
+                             [&](const SimRpc& rpc) { return rpc.ip == ip; });
+    if ((ip & MASK) != (PC_IP & MASK) || there)
+    {
+        return true;
+    }
+    SimRpc rpc = { ip, open_udp(ip, RPC_PORT), open_udp(ip, 0) };
+    sim->rpc.push_back(rpc);
+    return rpc.socket != INVALID_SOCKET && rpc.other != INVALID_SOCKET;
+}
+
 RawAdapter sim_network_adapter()
 {
     RawAdapter adapter;
@@ -211,6 +219,11 @@ int sim_network_set_count(const SimNetwork* sim)
 int sim_network_blink_count(const SimNetwork* sim)
 {
     return sim->blinks;
+}
+
+bool sim_network_last_was_permanent(const SimNetwork* sim)
+{
+    return sim->permanent;
 }
 
 // Addresses are 127.0.0.52 and on. Every name is made up.
@@ -476,6 +489,7 @@ static void answer_set(SimNetwork* sim, SimDevice& device, const sockaddr_in& to
     {
         sim->blinks += is_signal ? 1 : 0;
         sim->sets += is_signal ? 0 : 1;
+        sim->permanent = get16(block + 4) == 1;
         log_info("%s: %s", device.name.empty() ? "the one without a name" : device.name.c_str(),
                  is_signal ? "its light blinks"
                  : is_name
@@ -488,6 +502,7 @@ static void answer_set(SimNetwork* sim, SimDevice& device, const sockaddr_in& to
         if (device.habit != Habit::LIAR && is_ip)
         {
             device.ip = get32(value);
+            open_rpc(sim, device.ip);
         }
     }
     if (device.habit == Habit::SILENT && !is_signal)

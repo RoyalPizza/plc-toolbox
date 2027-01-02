@@ -1,6 +1,7 @@
 #include "gui/device_view.hpp"
 
 #include "file.hpp"
+#include "gui/text_table.hpp"
 #include "gui/theme.hpp"
 #include "log.hpp"
 #include "sim/sim_network.hpp"
@@ -22,6 +23,7 @@ constexpr ULONGLONG BLINK_EVERY_MS = 3500; // one blink lasts about three second
 constexpr float PROBLEM_COLUMN = 30.0f;    // at 100%
 constexpr float DETAILS_LABEL = 84.0f;
 constexpr float DIALOG_WIDTH = 620.0f;
+constexpr float IP_FIELD_WIDTH = 180.0f;
 constexpr float MAX_TOOLTIP_WIDTH = 700.0f;
 
 enum Column
@@ -55,7 +57,20 @@ static void draw_row(DeviceView& view, size_t index, float dpi_scale);
 static void draw_row_menu(DeviceView& view, const PnDevice& device);
 static void draw_details(const DeviceView& view, float dpi_scale);
 static void draw_detail(const char* label, const std::string& text, float dpi_scale);
-static void draw_dialog(DeviceView& view, float dpi_scale);
+static void draw_devices_page(DeviceView& view, float dpi_scale);
+static void draw_expected_page(DeviceView& view, float dpi_scale);
+static TextTable expected_table(const DeviceView& view);
+static TextTable device_table(const DeviceView& view);
+static void draw_dialogs(DeviceView& view, float dpi_scale);
+static void draw_name_dialog(DeviceView& view, const PnDevice& device, float dpi_scale);
+static void draw_ip_dialog(DeviceView& view, const PnDevice& device, float dpi_scale);
+static bool draw_ip_field(const char* label, const char* id, char* text, size_t size,
+                          float dpi_scale);
+static void draw_dialog_head(DeviceView& view, const PnDevice& device, bool changing,
+                             float dpi_scale);
+static bool draw_dialog_end(DeviceView& view, const char* button, bool possible);
+static bool is_changing(const DeviceView& view);
+static bool is_done(const DeviceView& view);
 static void draw_change(const DeviceView& view);
 static void draw_hint(const DeviceView& view);
 static void colored_text(ImU32 color, const std::string& text);
@@ -285,8 +300,20 @@ static void begin_later(DeviceView& view)
                 profinet_set_name(view.pn, view.selected, view.new_name, view.dialog_error);
         }
     }
+    size_t comma = view.ip_later.find(',');
+    size_t second = view.ip_later.find(',', comma + 1);
+    if (second != std::string::npos && view.has_selected)
+    {
+        device_view_assign_ip(view);
+        snprintf(view.new_ip, sizeof(view.new_ip), "%s", view.ip_later.substr(0, comma).c_str());
+        snprintf(view.new_mask, sizeof(view.new_mask), "%s",
+                 view.ip_later.substr(comma + 1, second - comma - 1).c_str());
+        snprintf(view.new_gateway, sizeof(view.new_gateway), "%s",
+                 view.ip_later.substr(second + 1).c_str());
+    }
     view.select_later.clear();
     view.rename_later.clear();
+    view.ip_later.clear();
 }
 
 bool device_view_has_selected(const DeviceView& view)
@@ -302,10 +329,60 @@ void device_view_rename(DeviceView& view)
         return;
     }
     snprintf(view.new_name, sizeof(view.new_name), "%s", device->dcp.station_name.c_str());
+    view.dialog = PnChangeKind::NAME;
     view.sure = false;
     view.was_set = false;
     view.dialog_error.clear();
     view.open_dialog = true;
+}
+
+void device_view_assign_ip(DeviceView& view)
+{
+    const PnDevice* device = selected_device(view);
+    if (device == nullptr || profinet_changing(view.pn))
+    {
+        return;
+    }
+    // Without one: this PC's subnet is the likely one.
+    const DcpDevice& dcp = device->dcp;
+    const RawAdapter& adapter = view.open_adapter;
+    bool has_ip = dcp.ip != 0;
+    std::string subnet = frame_ip_text(adapter.ip);
+    subnet = adapter.ip != 0 ? subnet.substr(0, subnet.rfind('.') + 1) : "";
+    snprintf(view.new_ip, sizeof(view.new_ip), "%s",
+             (has_ip ? frame_ip_text(dcp.ip) : subnet).c_str());
+    uint32_t mask = has_ip ? dcp.mask : adapter.mask != 0 ? adapter.mask : 0xFFFFFF00;
+    snprintf(view.new_mask, sizeof(view.new_mask), "%s", frame_ip_text(mask).c_str());
+    snprintf(view.new_gateway, sizeof(view.new_gateway), "%s",
+             frame_ip_text(has_ip ? dcp.gateway : 0).c_str());
+    view.for_good = false;
+    view.dialog = PnChangeKind::IP;
+    view.sure = false;
+    view.was_set = false;
+    view.dialog_error.clear();
+    view.open_dialog = true;
+}
+
+void device_view_load_expected(DeviceView& view, const std::string& path)
+{
+    std::string text;
+    std::vector<PnExpected> list;
+    view.expected_error.clear();
+    if (!file_read_all(path, text))
+    {
+        view.expected_error = "Can't read " + path + ".";
+    }
+    else if (!pn_expected_parse(text, list, view.expected_error))
+    {
+        view.expected_error = "Not loaded: " + view.expected_error;
+    }
+    else
+    {
+        view.expected = list;
+        view.expected_file = path.substr(path.find_last_of("\\/") + 1);
+    }
+    view.page = DevicePage::EXPECTED;
+    view.select_page = true;
 }
 
 void device_view_blink(DeviceView& view)
@@ -334,8 +411,8 @@ void device_view_draw_adapter(DeviceView& view, float width)
     ImGui::BeginDisabled(view.pn != nullptr &&
                          (profinet_finding(view.pn) || profinet_changing(view.pn)));
     ImGui::SetNextItemWidth(width);
-    std::string current =
-        view.adapters.empty() ? "No port connected"
+    std::string current = view.adapters.empty()
+                              ? "No port connected"
                               : adapter_text(view.adapters[(size_t)view.selected_adapter]);
     if (ImGui::BeginCombo("##adapter", current.c_str()))
     {
@@ -372,6 +449,38 @@ void device_view_draw(DeviceView& view, float dpi_scale)
         ImGui::PopStyleColor();
         ImGui::Unindent(ImGui::GetStyle().ItemSpacing.x);
     }
+    if (ImGui::BeginTabBar("pages"))
+    {
+        const struct
+        {
+            DevicePage page;
+            const char* name;
+            void (*draw)(DeviceView& view, float dpi_scale);
+        } PAGES[] = {
+            { DevicePage::DEVICES, "Devices", draw_devices_page },
+            { DevicePage::EXPECTED, "Expected", draw_expected_page },
+        };
+        bool select = view.select_page;
+        DevicePage wanted = view.page;
+        view.select_page = false;
+        for (const auto& page : PAGES)
+        {
+            ImGuiTabItemFlags flags = select && wanted == page.page ? ImGuiTabItemFlags_SetSelected
+                                                                    : ImGuiTabItemFlags_None;
+            if (ImGui::BeginTabItem(page.name, nullptr, flags))
+            {
+                view.page = select ? wanted : page.page;
+                page.draw(view, dpi_scale);
+                ImGui::EndTabItem();
+            }
+        }
+        ImGui::EndTabBar();
+    }
+    draw_dialogs(view, dpi_scale);
+}
+
+static void draw_devices_page(DeviceView& view, float dpi_scale)
+{
     bool empty = view.pn == nullptr || profinet_devices(view.pn).empty();
     if (empty)
     {
@@ -387,7 +496,90 @@ void device_view_draw(DeviceView& view, float dpi_scale)
             draw_details(view, dpi_scale);
         }
     }
-    draw_dialog(view, dpi_scale);
+}
+
+static void draw_expected_page(DeviceView& view, float dpi_scale)
+{
+    ImGui::Indent(ImGui::GetStyle().ItemSpacing.x);
+    view.want_list = ImGui::Button("Load List...");
+    if (!view.expected_error.empty())
+    {
+        colored_text(theme_colors().fault, view.expected_error);
+    }
+    if (view.expected.empty())
+    {
+        ImGui::TextWrapped(
+            "Load a list of the devices that should be here. A "
+            "text or CSV file, one device to a line: its name, and if you like a comma "
+            "and its type.");
+        ImGui::Unindent(ImGui::GetStyle().ItemSpacing.x);
+        return;
+    }
+    TextTable table = expected_table(view);
+    int wrong = 0; // missing ones and the like
+    int more = 0;
+    for (const TextRow& row : table.rows)
+    {
+        wrong += row.color == theme_colors().fault ? 1 : 0;
+        more += row.color == theme_colors().warning ? 1 : 0;
+    }
+    bool searched = view.pn != nullptr;
+    std::string text =
+        view.expected_file + ", " + std::to_string(view.expected.size()) + " devices. ";
+    text += !searched                 ? std::string("Press Search to compare it with the network.")
+            : wrong == 0 && more == 0 ? std::string("All there, and nothing else.")
+                                      : std::to_string(wrong) + " missing or wrong, " +
+                                            std::to_string(more) + " not on the list.";
+    colored_text(!searched   ? theme_colors().hint
+                 : wrong > 0 ? theme_colors().fault
+                 : more > 0  ? theme_colors().warning
+                             : theme_colors().ok,
+                 text);
+    ImGui::Unindent(ImGui::GetStyle().ItemSpacing.x);
+    text_table_draw("expected", table, view.filter, dpi_scale);
+}
+
+static TextTable expected_table(const DeviceView& view)
+{
+    TextTable table;
+    table.headers = { "Found", "Name", "Expected type", "Type", "MAC" };
+    table.widths = { 1.2f, 2.6f, 1.6f, 1.6f, 1.6f };
+    const ThemeColors& colors = theme_colors();
+    std::vector<PnDevice> none;
+    for (const PnExpectedRow& row :
+         pn_expected_compare(view.expected, view.pn != nullptr ? profinet_devices(view.pn) : none))
+    {
+        const char* text = "";
+        ImU32 color = colors.ok;
+        switch (row.match)
+        {
+            case PnMatch::FOUND:
+                text = "yes";
+                break;
+            case PnMatch::MISSING:
+                text = "MISSING";
+                color = colors.fault;
+                break;
+            case PnMatch::OTHER_TYPE:
+                text = "another type";
+                color = colors.fault;
+                break;
+            case PnMatch::TWICE:
+                text = "more than once";
+                color = colors.fault;
+                break;
+            case PnMatch::NOT_LISTED:
+                text = "not on the list";
+                color = colors.warning;
+                break;
+        }
+        bool there = row.mac != MacAddress{};
+        table.rows.push_back(
+            { { text, row.name.empty() ? "(no name)" : row.name, row.expected_type, row.found_type,
+                there ? frame_mac_text(row.mac) : "" },
+              color });
+    }
+    return table;
 }
 
 static void draw_hint(const DeviceView& view)
@@ -604,6 +796,10 @@ static void draw_row_menu(DeviceView& view, const PnDevice& device)
     {
         device_view_rename(view);
     }
+    if (ImGui::MenuItem("Assign IP...", nullptr, false, this_one && !view.blinking))
+    {
+        device_view_assign_ip(view);
+    }
     if (ImGui::MenuItem("Blink", nullptr, view.blinking && this_one, this_one))
     {
         device_view_blink(view);
@@ -684,23 +880,22 @@ static void draw_detail(const char* label, const std::string& text, float dpi_sc
 }
 
 // ---------------------------------------------------------------------------
-//  Giving it a name.
+//  Giving it a name, or an address.
 // ---------------------------------------------------------------------------
 
-static void draw_dialog(DeviceView& view, float dpi_scale)
+static void draw_dialogs(DeviceView& view, float dpi_scale)
 {
-    constexpr const char* TITLE = "Assign Name";
+    const char* title = view.dialog == PnChangeKind::NAME ? "Assign Name" : "Assign IP";
     if (view.open_dialog)
     {
-        ImGui::OpenPopup(TITLE);
+        ImGui::OpenPopup(title);
         view.open_dialog = false;
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(DIALOG_WIDTH * dpi_scale, 0.0f));
     bool open = ImGui::BeginPopupModal(
-        TITLE, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
-    const PnDevice* device = selected_device(view);
+        title, nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
     if (!open)
     {
         if (view.dialog_is_open) // closed with Esc
@@ -711,34 +906,28 @@ static void draw_dialog(DeviceView& view, float dpi_scale)
         return;
     }
     view.dialog_is_open = true;
+    const PnDevice* device = selected_device(view);
     if (device == nullptr)
     {
         ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        return;
     }
-
-    const DcpDevice& dcp = device->dcp;
-    const PnChange& change = profinet_change(view.pn);
-    bool changing = view.was_set && profinet_changing(view.pn);
-    bool done =
-        view.was_set && change.kind == PnChangeKind::NAME && change.state == PnChangeState::DONE;
-
-    draw_detail("Device", maker_text(dcp) + "  " + dcp.type, dpi_scale);
-    draw_detail("MAC", frame_mac_text(dcp.mac), dpi_scale);
-    draw_detail("IP", dcp.ip != 0 ? frame_ip_text(dcp.ip) : "none", dpi_scale);
-    draw_detail("Name now", dcp.station_name.empty() ? "none" : dcp.station_name, dpi_scale);
-    ImGui::Spacing();
-    ImGui::BeginDisabled(changing);
-    if (ImGui::Button(view.blinking ? "Stop Blinking" : "Blink Its Light"))
+    else if (view.dialog == PnChangeKind::NAME)
     {
-        device_view_blink(view);
+        draw_name_dialog(view, *device, dpi_scale);
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", view.blinking ? "Look for the light that blinks."
-                                            : "to see which one it is");
-    ImGui::Separator();
+    else
+    {
+        draw_ip_dialog(view, *device, dpi_scale);
+    }
+    ImGui::EndPopup();
+}
+
+static void draw_name_dialog(DeviceView& view, const PnDevice& device, float dpi_scale)
+{
+    const DcpDevice& dcp = device.dcp;
+    bool changing = is_changing(view);
+    bool done = is_done(view);
+    draw_dialog_head(view, device, changing, dpi_scale);
 
     ImGui::BeginDisabled(changing || done);
     ImGui::AlignTextToFramePadding();
@@ -762,7 +951,7 @@ static void draw_dialog(DeviceView& view, float dpi_scale)
     std::string problem = pn_name_problem(name, advice);
     for (const PnDevice& other : profinet_devices(view.pn))
     {
-        if (&other != device && lower(other.dcp.station_name) == name && !name.empty())
+        if (&other != &device && lower(other.dcp.station_name) == name && !name.empty())
         {
             problem = frame_mac_text(other.dcp.mac) + " has that name already";
         }
@@ -788,17 +977,146 @@ static void draw_dialog(DeviceView& view, float dpi_scale)
     {
         ImGui::TextDisabled("It must be exactly the name in the controller's project.");
     }
-
     if (!done && !dcp.station_name.empty())
     {
         colored_text(theme_colors().warning,
                      "It has a name. If a controller uses this device, another name can stop its "
                      "inputs and outputs.");
     }
-    ImGui::BeginDisabled(changing || done || !problem.empty() || same);
+
+    bool possible = problem.empty() && !same;
+    ImGui::BeginDisabled(changing || done || !possible);
     ImGui::Checkbox("This is the right device, and it may be renamed", &view.sure);
     ImGui::EndDisabled();
+    if (draw_dialog_end(view, "Set Name", possible))
+    {
+        view.was_set = profinet_set_name(view.pn, view.selected, name, view.dialog_error);
+        log_info("set name of %s to '%s': %s", frame_mac_text(view.selected).c_str(), name.c_str(),
+                 view.was_set ? "begun" : view.dialog_error.c_str());
+    }
+}
 
+static void draw_ip_dialog(DeviceView& view, const PnDevice& device, float dpi_scale)
+{
+    const DcpDevice& dcp = device.dcp;
+    bool changing = is_changing(view);
+    bool done = is_done(view);
+    draw_dialog_head(view, device, changing, dpi_scale);
+
+    ImGui::BeginDisabled(changing || done);
+    bool typed = draw_ip_field("IP", "##ip", view.new_ip, sizeof(view.new_ip), dpi_scale);
+    typed =
+        draw_ip_field("Mask", "##mask", view.new_mask, sizeof(view.new_mask), dpi_scale) || typed;
+    typed = draw_ip_field("Gateway", "##gateway", view.new_gateway, sizeof(view.new_gateway),
+                          dpi_scale) ||
+            typed;
+    ImGui::SameLine();
+    ImGui::TextDisabled("0.0.0.0 for none");
+    if (ImGui::RadioButton("Until its power goes off", !view.for_good))
+    {
+        typed = true;
+        view.for_good = false;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("For good", view.for_good))
+    {
+        typed = true;
+        view.for_good = true;
+    }
+    ImGui::EndDisabled();
+    if (typed)
+    {
+        view.sure = false;
+        view.was_set = false;
+        view.dialog_error.clear();
+    }
+
+    uint32_t ip = 0;
+    uint32_t mask = 0;
+    uint32_t gateway = 0;
+    std::string problem;
+    if (!pn_ip_parse(view.new_ip, ip) || !pn_ip_parse(view.new_mask, mask) ||
+        !pn_ip_parse(view.new_gateway, gateway))
+    {
+        problem = "each is four numbers with dots, such as 192.168.0.10";
+    }
+    else
+    {
+        problem = pn_ip_problem(ip, mask, gateway);
+    }
+    problem =
+        problem.empty() && ip == view.open_adapter.ip ? "that is this PC's own address" : problem;
+    for (const PnDevice& other : profinet_devices(view.pn))
+    {
+        if (&other != &device && other.dcp.ip == ip && problem.empty())
+        {
+            problem = name_text(other.dcp) + " has that address already";
+        }
+    }
+    if (!done && !changing && !problem.empty())
+    {
+        colored_text(theme_colors().fault, "Not possible: " + problem + ".");
+    }
+    if (!done)
+    {
+        colored_text(
+            theme_colors().warning,
+            "Its controller normally gives a device its address, by its name, and will give "
+            "it the one of its project again. If a controller uses this device, another "
+            "address can stop its inputs and outputs.");
+    }
+    bool same = ip == dcp.ip && mask == dcp.mask && gateway == dcp.gateway && !view.for_good;
+    bool possible = problem.empty() && !same;
+    ImGui::BeginDisabled(changing || done || !possible);
+    ImGui::Checkbox("This is the right device, and its address may be changed", &view.sure);
+    ImGui::EndDisabled();
+    if (draw_dialog_end(view, "Set IP", possible))
+    {
+        view.was_set = profinet_set_ip(view.pn, view.selected, ip, mask, gateway, view.for_good,
+                                       view.dialog_error);
+        log_info("set IP of %s to %s, %s: %s", frame_mac_text(view.selected).c_str(), view.new_ip,
+                 view.for_good ? "for good" : "until power off",
+                 view.was_set ? "begun" : view.dialog_error.c_str());
+    }
+}
+
+static bool draw_ip_field(const char* label, const char* id, char* text, size_t size,
+                          float dpi_scale)
+{
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(DETAILS_LABEL * dpi_scale);
+    ImGui::SetNextItemWidth(IP_FIELD_WIDTH * dpi_scale);
+    return ImGui::InputText(id, text, size, ImGuiInputTextFlags_CharsDecimal);
+}
+
+// Which one it is, and its light.
+static void draw_dialog_head(DeviceView& view, const PnDevice& device, bool changing,
+                             float dpi_scale)
+{
+    const DcpDevice& dcp = device.dcp;
+    draw_detail("Device", maker_text(dcp) + "  " + dcp.type, dpi_scale);
+    draw_detail("MAC", frame_mac_text(dcp.mac), dpi_scale);
+    draw_detail("IP", dcp.ip != 0 ? frame_ip_text(dcp.ip) : "none", dpi_scale);
+    draw_detail("Name now", dcp.station_name.empty() ? "none" : dcp.station_name, dpi_scale);
+    ImGui::Spacing();
+    ImGui::BeginDisabled(changing);
+    if (ImGui::Button(view.blinking ? "Stop Blinking" : "Blink Its Light"))
+    {
+        device_view_blink(view);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", view.blinking ? "Look for the light that blinks."
+                                            : "to see which one it is");
+    ImGui::Separator();
+}
+
+// What became of it, and the buttons. True when it is to be set now.
+static bool draw_dialog_end(DeviceView& view, const char* button, bool possible)
+{
+    bool changing = is_changing(view);
+    bool done = is_done(view);
     if (!view.dialog_error.empty())
     {
         colored_text(theme_colors().fault, "Nothing was sent: " + view.dialog_error + ".");
@@ -809,16 +1127,8 @@ static void draw_dialog(DeviceView& view, float dpi_scale)
     }
     ImGui::Spacing();
     bool busy = profinet_changing(view.pn); // also with a blink that isn't answered yet
-    ImGui::BeginDisabled(busy || done || !view.sure || !problem.empty() || same);
-    if (ImGui::Button("Set Name"))
-    {
-        view.blinking = false;
-        view.sure = false; // for each try anew
-        view.dialog_error.clear();
-        view.was_set = profinet_set_name(view.pn, view.selected, name, view.dialog_error);
-        log_info("set name of %s to '%s': %s", frame_mac_text(view.selected).c_str(), name.c_str(),
-                 view.was_set ? "begun" : view.dialog_error.c_str());
-    }
+    ImGui::BeginDisabled(busy || done || !view.sure || !possible);
+    bool pressed = ImGui::Button(button);
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(changing);
@@ -829,13 +1139,31 @@ static void draw_dialog(DeviceView& view, float dpi_scale)
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
-    ImGui::EndPopup();
+    if (pressed)
+    {
+        view.blinking = false;
+        view.sure = false; // for each try anew
+        view.dialog_error.clear();
+    }
+    return pressed;
+}
+
+static bool is_changing(const DeviceView& view)
+{
+    return view.was_set && profinet_changing(view.pn);
+}
+
+static bool is_done(const DeviceView& view)
+{
+    const PnChange& change = profinet_change(view.pn);
+    return view.was_set && change.kind == view.dialog && change.state == PnChangeState::DONE;
 }
 
 static void draw_change(const DeviceView& view)
 {
     const PnChange& change = profinet_change(view.pn);
-    if (change.kind != PnChangeKind::NAME)
+    bool is_name = change.kind == PnChangeKind::NAME;
+    if (change.kind != view.dialog)
     {
         return;
     }
@@ -845,13 +1173,15 @@ static void draw_change(const DeviceView& view)
         case PnChangeState::NONE:
             break;
         case PnChangeState::CHECKING:
-            colored_text(colors.hint, "Asking the network whether somebody has this name...");
+            colored_text(colors.hint,
+                         is_name ? "Asking the network whether somebody has this name..."
+                                 : "Asking the network whether somebody has this address...");
             break;
         case PnChangeState::SETTING:
             colored_text(colors.hint, "Sent. Waiting for the device's answer...");
             break;
         case PnChangeState::READING:
-            colored_text(colors.hint, "Asking the device for its name...");
+            colored_text(colors.hint, "Asking the device what it has now...");
             break;
         case PnChangeState::DONE:
             colored_text(colors.ok, "Done. " + change.text);
@@ -868,51 +1198,42 @@ static void draw_change(const DeviceView& view)
 
 std::string device_view_text(const DeviceView& view, char separator)
 {
-    const char* NAMES[] = { "Problems", "Name",  "IP",   "Mask", "Gateway",
-                            "MAC",      "Maker", "Type", "Role", "Vendor/Device ID" };
-    std::string text;
-    for (int column = COLUMN_NAME; column < COLUMN_COUNT; column++)
+    switch (view.page)
     {
-        text += std::string(NAMES[column]) + separator;
+        case DevicePage::EXPECTED:
+            return text_table_text(expected_table(view), view.filter, separator);
+        default:
+            return text_table_text(device_table(view), view.filter, separator);
     }
-    text += "Problems\r\n";
+}
+
+// Every column, hidden or not, in the order of the page.
+static TextTable device_table(const DeviceView& view)
+{
+    TextTable table;
+    table.headers = { "Name",  "IP",   "Mask", "Gateway",          "MAC",
+                      "Maker", "Type", "Role", "Vendor/Device ID", "Problems" };
     if (view.pn == nullptr)
     {
-        return text;
+        return table;
     }
     const std::vector<PnDevice>& devices = profinet_devices(view.pn);
     for (size_t i : view.rows)
     {
-        std::vector<std::string> cells;
+        TextRow row;
         for (int column = COLUMN_NAME; column < COLUMN_COUNT; column++)
         {
-            cells.push_back(column_text(devices[i], column));
+            row.cells.push_back(column_text(devices[i], column));
         }
         std::string problems;
         for (const PnProblem& problem : pn_problems(devices, i, view.open_adapter))
         {
             problems += (problems.empty() ? "" : " ") + problem.text;
         }
-        cells.push_back(problems);
-        for (size_t c = 0; c < cells.size(); c++)
-        {
-            std::string cell = cells[c];
-            // Quoted for CSV; and a name can't turn into a formula in Excel.
-            if (separator == ',')
-            {
-                bool formula = !cell.empty() && strchr("=+-@", cell[0]) != nullptr;
-                std::string quoted = formula ? "\"'" : "\"";
-                for (char letter : cell)
-                {
-                    quoted += letter == '"' ? "\"\"" : std::string(1, letter);
-                }
-                cell = quoted + "\"";
-            }
-            text += (c > 0 ? std::string(1, separator) : "") + cell;
-        }
-        text += "\r\n";
+        row.cells.push_back(problems);
+        table.rows.push_back(row);
     }
-    return text;
+    return table;
 }
 
 static void colored_text(ImU32 color, const std::string& text)

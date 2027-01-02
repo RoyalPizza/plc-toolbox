@@ -16,12 +16,14 @@ Applies inside `tools/profinet-tool/`, and wins over the root `CLAUDE.md` here. 
   `docs/protocol-profinet.md` has the bytes and where each fact is from. `tools/abb-plc` uses the questions of it
   (`profinet_frames`, `raw_ethernet`) and must never get `profinet.cpp`, which can change devices. Run its tests after a
   change to those two.
-- `src/gui/device_view`: the table, the details and the dialog. `gui_main`: the window.
+- `src/gui/device_view`: the pages, the details and the dialogs. `text_table`: the plain tables, copy and CSV.
+  `gui_main`: the window.
 - `src/sim/sim_network`: the pretend network, on 127.0.0.51 to .70. `profinet-sim.exe` runs it, and so do the tests, in
   their own process: not both at once.
 - `build.bat [release|asan]`, then `bin\profinet-tests.exe`, after every change.
 - Look at the window: start `bin\profinet-sim.exe`, then `bin\profinet-tool.exe --simulator --search --select - --rename
-  abb-line1 --set --screenshot out.bmp --delay 9000`. The options are at the top of `gui_main.cpp`.
+  abb-line1 --set --screenshot out.bmp --delay 9000`. The options are at the top of `gui_main.cpp`; `--click`
+  presses buttons, and what is copied then goes to a file.
 - Segoe UI, not the textbook font of Matsuri: a `1` must not look like an `l`.
 
 ## Releases

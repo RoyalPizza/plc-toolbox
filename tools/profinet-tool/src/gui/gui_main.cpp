@@ -7,8 +7,15 @@
 //   --select <name>       then select the device with this name, "-" for the one without
 //   --rename <name>       and open the dialog with this name in it
 //   --set                 and set it. Only with --simulator
+//   --ip <ip,mask,gateway>  instead open the dialog for the address
+//   --expected <file>     load a list of what should be there
+//   --page devices|expected
+//   --click <x>,<y>[,right|,double]   click there, once the search is over; any number of them,
+//   one
+//                         after the other. Only with --screenshot
 //   --screenshot <out.bmp> [--delay <ms>]
-//                         save the window after the delay and quit (for checking the UI)
+//                         save the window after the delay and quit (for checking the UI). What is
+//                         copied meanwhile goes to <out.bmp>.clip.txt, and Save to <out.bmp>.csv
 #include "file.hpp"
 #include "gui/device_view.hpp"
 #include "gui/theme.hpp"
@@ -75,16 +82,27 @@ constexpr float LOGO_SIDE = 0.18f;
 
 constexpr float TOOLBAR_GAP = 24.0f; // between groups of buttons, at 100%
 constexpr float ICON_LINE = 1.8f;
-constexpr float ADAPTER_WIDTH = 300.0f;
-constexpr float FILTER_WIDTH = 220.0f;
+constexpr float ADAPTER_WIDTH = 270.0f;
+constexpr float FILTER_WIDTH = 180.0f;
+constexpr ULONGLONG CLICK_EVERY_MS = 700;
 
 enum class ToolIcon
 {
     SCAN,
     NAME,
+    IP,
     BLINK,
     COPY,
     SAVE,
+};
+
+// For checking the UI.
+struct Click
+{
+    float x = 0.0f;
+    float y = 0.0f;
+    bool right = false;
+    bool twice = false;
 };
 
 // The window, the GPU, the devices and the UI state. One window per process.
@@ -121,6 +139,9 @@ struct Gui
     ULONGLONG status_until = 0;
 
     bool search_at_start = false;
+    std::vector<Click> clicks;
+    size_t clicked = 0;
+    ULONGLONG next_click = 0;
     std::string screenshot_path;
     ULONGLONG screenshot_at = 0;
 };
@@ -138,6 +159,9 @@ static void create_render_target();
 static void destroy_render_target();
 static void setup_imgui();
 static ImFont* add_font_file(const char* name, bool merge);
+static void click_next();
+static void clipboard_to_file(ImGuiContext* context, const char* text);
+static void load_expected();
 static void copy_devices();
 static void save_devices();
 static void tell(const std::string& text);
@@ -456,6 +480,31 @@ static bool read_command_line()
             gui.devices.select_later = next;
             i++;
         }
+        else if (argument == "--ip" && has_next)
+        {
+            gui.devices.ip_later = next;
+            i++;
+        }
+        else if (argument == "--expected" && has_next)
+        {
+            device_view_load_expected(gui.devices, next);
+            i++;
+        }
+        else if (argument == "--page" && has_next)
+        {
+            gui.devices.page = next == "expected" ? DevicePage::EXPECTED : DevicePage::DEVICES;
+            gui.devices.select_page = true;
+            i++;
+        }
+        else if (argument == "--click" && has_next)
+        {
+            Click click;
+            ok = sscanf_s(next.c_str(), "%f,%f", &click.x, &click.y) == 2;
+            click.right = next.find(",right") != std::string::npos;
+            click.twice = next.find(",double") != std::string::npos;
+            gui.clicks.push_back(click);
+            i++;
+        }
         else if (argument == "--rename" && has_next)
         {
             gui.devices.rename_later = next;
@@ -570,6 +619,10 @@ static void setup_imgui()
     add_font_file(JAPANESE_FONT, true); // the title
     io.FontDefault = font;
 
+    if (!gui.screenshot_path.empty()) // leave the clipboard of whoever works here alone
+    {
+        ImGui::GetPlatformIO().Platform_SetClipboardTextFn = clipboard_to_file;
+    }
     ImGui_ImplWin32_Init(gui.hwnd);
     ImGui_ImplDX11_Init(gui.device, gui.context);
 }
@@ -586,6 +639,57 @@ static ImFont* add_font_file(const char* name, bool merge)
     ImFontConfig config;
     config.MergeMode = merge;
     return ImGui::GetIO().Fonts->AddFontFromFileTTF(path.c_str(), UI_FONT_SIZE, &config);
+}
+
+static void click_next()
+{
+    ULONGLONG now = GetTickCount64();
+    bool ready = gui.devices.pn != nullptr && !device_view_searching(gui.devices);
+    if (!ready)
+    {
+        gui.next_click = now + CLICK_EVERY_MS; // a dialog has to open first
+    }
+    if (gui.screenshot_path.empty() || gui.clicked == gui.clicks.size() || now < gui.next_click)
+    {
+        return;
+    }
+    const Click& click = gui.clicks[gui.clicked++];
+    gui.next_click = now + CLICK_EVERY_MS;
+    ImGuiIO& io = ImGui::GetIO();
+    int button = click.right ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+    io.AddMousePosEvent(click.x * gui.dpi_scale, click.y * gui.dpi_scale);
+    for (int i = 0; i < (click.twice ? 2 : 1); i++)
+    {
+        io.AddMouseButtonEvent(button, true);
+        io.AddMouseButtonEvent(button, false);
+    }
+}
+
+static void clipboard_to_file(ImGuiContext*, const char* text)
+{
+    FILE* file = file_open(gui.screenshot_path + ".clip.txt", L"wb");
+    if (file != nullptr)
+    {
+        fputs(text, file);
+        fclose(file);
+    }
+}
+
+static void load_expected()
+{
+    wchar_t path[MAX_PATH] = L"";
+    OPENFILENAMEW dialog = {};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = gui.hwnd;
+    dialog.lpstrFilter = L"Text or CSV\0*.csv;*.txt\0All files\0*.*\0";
+    dialog.lpstrFile = path;
+    dialog.nMaxFile = MAX_PATH;
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    std::string name;
+    if (GetOpenFileNameW(&dialog) && utf8_from_wide(path, name))
+    {
+        device_view_load_expected(gui.devices, name);
+    }
 }
 
 static void copy_devices()
@@ -606,7 +710,11 @@ static void save_devices()
     dialog.lpstrDefExt = L"csv";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
     std::string name;
-    if (!GetSaveFileNameW(&dialog) || !utf8_from_wide(path, name))
+    if (!gui.screenshot_path.empty())
+    {
+        name = gui.screenshot_path + ".csv"; // nobody is there to choose
+    }
+    else if (!GetSaveFileNameW(&dialog) || !utf8_from_wide(path, name))
     {
         return;
     }
@@ -628,6 +736,7 @@ static void run_frame()
 {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    click_next();
     ImGui::NewFrame();
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -659,6 +768,11 @@ static void run_frame()
     ImGui::BeginChild("page", ImVec2(0.0f, -status_height));
     device_view_draw(gui.devices, gui.dpi_scale);
     ImGui::EndChild();
+    if (gui.devices.want_list)
+    {
+        gui.devices.want_list = false;
+        load_expected();
+    }
     draw_status_bar();
     draw_about();
     ImGui::End();
@@ -702,6 +816,11 @@ static void draw_menu()
         {
             device_view_search(gui.devices);
         }
+        if (ImGui::MenuItem("Load Expected List..."))
+        {
+            load_expected();
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Copy All", nullptr, false, found))
         {
             copy_devices();
@@ -852,7 +971,8 @@ static void draw_about()
         return;
     }
     ImGui::Text("PROFINET Tool %s", VERSION_TEXT);
-    ImGui::TextUnformatted("Finds the PROFINET devices on a network, and gives one a name.");
+    ImGui::TextUnformatted(
+        "Finds the PROFINET devices on a network, and gives one a name or an address.");
     ImGui::TextUnformatted(
         "Changes a device only after you confirm it. Not made by PI or Siemens.");
     ImGui::Spacing();
@@ -884,6 +1004,11 @@ static void draw_toolbar()
     if (tool_button(ToolIcon::NAME, colors.tool_open, "Assign Name"))
     {
         device_view_rename(devices);
+    }
+    ImGui::SameLine();
+    if (tool_button(ToolIcon::IP, colors.tool_card, "Assign IP"))
+    {
+        device_view_assign_ip(devices);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -957,6 +1082,13 @@ static void draw_tool_icon(ToolIcon icon, ImDrawList* draw, ImVec2 center, float
             draw->AddCircleFilled(ImVec2(x - half * 0.45f, y), line, theme_colors().panel);
             break;
         }
+
+        case ToolIcon::IP: // a house's sign: where it lives
+            draw->AddTriangleFilled(ImVec2(x - half * 1.1f, y), ImVec2(x, y - half),
+                                    ImVec2(x + half * 1.1f, y), color);
+            draw->AddRectFilled(ImVec2(x - half * 0.75f, y),
+                                ImVec2(x + half * 0.75f, y + half * 0.9f), color);
+            break;
 
         case ToolIcon::BLINK: // a light
             draw->AddCircleFilled(center, half * 0.45f, color);

@@ -12,6 +12,8 @@ by PI or Siemens.
 - **Says what is wrong:** no name, a name twice, an address twice, a name that isn't allowed.
 - **Assigns a name.** It checks the name, asks the network whether somebody has it, sets it for good, and asks the
   device what it is called now. When the device refuses, it says why.
+- **Assigns an IP address**, until the device's power goes off or for good, with the same care.
+- **Compares with a list** of the devices that should be there: missing, unexpected, another type, a name twice.
 - **Blinks** a device's light, to see which one it is.
 - Filter, copy for Excel, save as CSV.
 
@@ -39,6 +41,20 @@ connected.
 
 Some modules have switches for their name, such as ABB's CM589-PNIO. They may refuse one from the network, unless the
 switches are set to allow it: see the module's manual.
+
+## A list of what should be there
+
+On the page **Expected**, load a text or CSV file with one device to a line: its name, and if you like a comma and its type.
+Part of the type is enough. Lines that begin with `#` are left out.
+
+```
+name,type
+plc-main,S7-1500
+io-rack-1,ET 200SP
+drive-7
+```
+
+From Excel, save it as *CSV UTF-8*.
 
 ## When something is odd
 
