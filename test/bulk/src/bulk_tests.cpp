@@ -93,6 +93,8 @@ static void test_rates();
 static void test_change();
 static void test_lost();
 static void test_old();
+static void test_odd_marker_count();
+static void test_mode_by_name();
 static void test_small_connection();
 static void test_many();
 static int identity(const std::string& name);
@@ -154,6 +156,8 @@ int main(int argc, char** argv)
         test_names_that_fail();
         test_not_whole();
         test_old();
+        test_odd_marker_count();
+        test_mode_by_name();
         test_small_connection();
     }
     else if (part == "rates")
@@ -935,6 +939,53 @@ static void test_old()
               "structures included");
         stop(rig);
     }
+}
+
+static void test_odd_marker_count()
+{
+    Rig rig;
+    start(rig);
+    vplc_add_tag(rig.plc, "A", TAG_DINT, 1);
+    vplc_add_tag(rig.plc, "B", TAG_DINT, 1);
+    vplc_set_integer(rig.plc, "A", 1);
+    vplc_set_integer(rig.plc, "B", 2);
+    vplc_set_odd_marker_count(rig.plc, true);
+    vplc_listen(rig.plc, ADDRESS);
+    bulk_add(rig.bulk, "A", 20);
+    bulk_add(rig.bulk, "B", 20);
+    check(run_until_read(rig, 5000) && !bulk_status(rig.bulk).by_name,
+          "markers with the count of the manual's example are markers");
+    int lookups = bulk_status(rig.bulk).lookups;
+    vplc_download_begin(rig.plc);
+    vplc_download_end(rig.plc);
+    vplc_set_integer(rig.plc, "A", 1);
+    vplc_set_integer(rig.plc, "B", 2);
+    run(rig, 3000);
+    check(bulk_status(rig.bulk).lookups > lookups && is_number(rig, "A", 1) &&
+              is_number(rig, "B", 2),
+          "and tell of a download");
+    stop(rig);
+}
+
+// One tag in pieces, asked for again as soon as it is there, must not keep the mode from being
+// read.
+static void test_mode_by_name()
+{
+    Rig rig;
+    start(rig);
+    int large = vplc_add_type(rig.plc, "Large");
+    vplc_add_member(rig.plc, large, "Items", TAG_DINT, 3000);
+    vplc_add_tag(rig.plc, "Large", large, 1);
+    vplc_set_old_firmware(rig.plc, true);
+    vplc_listen(rig.plc, ADDRESS);
+    bulk_add(rig.bulk, "Large", 1);
+    check(run_until_read(rig, 5000) && bulk_status(rig.bulk).by_name, "a large one, by name");
+    run(rig, 1500);
+    check(bulk_status(rig.bulk).mode == BulkMode::RUN, "in run mode");
+    vplc_set_mode(rig.plc, VplcMode::PROGRAM);
+    run(rig, 2500);
+    check(bulk_status(rig.bulk).mode == BulkMode::PROGRAM, "and then in program mode");
+    stop(rig);
 }
 
 static void test_small_connection()

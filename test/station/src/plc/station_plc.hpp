@@ -5,13 +5,15 @@
 
 #include "vplc.hpp"
 
+#include <string>
+
 struct StationPlc
 {
     Vplc* vplc = nullptr;
-    int enabled = -1;
-    int heartbeat = -1;
-    int number = -1;
-    int clear = -1;
+    std::string enabled; // the members' names
+    std::string heartbeat;
+    std::string number;
+    std::string clear;
 
     // The tests change these. Both times at 0 is a PLC with a queue, that answers in one scan.
     bool answers_clear = true;
@@ -37,5 +39,5 @@ void station_plc_scan(StationPlc& plc);
 
 void station_plc_stop(StationPlc& plc);
 
-int station_plc_get(const StationPlc& plc, int tag);
-void station_plc_set(StationPlc& plc, int tag, int value);
+int station_plc_get(const StationPlc& plc, const std::string& tag);
+void station_plc_set(StationPlc& plc, const std::string& tag, int value);

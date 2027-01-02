@@ -10,12 +10,19 @@ bool station_plc_start(StationPlc& plc, const char* ip, const char* tag)
 {
     std::string name = tag;
     plc.vplc = vplc_create();
-    plc.enabled = vplc_add_tag(plc.vplc, (name + ".Enabled").c_str(), TAG_BOOL, 1);
-    plc.heartbeat = vplc_add_tag(plc.vplc, (name + ".Heartbeat").c_str(), TAG_BOOL, 1);
-    plc.number = vplc_add_tag(plc.vplc, (name + ".Number").c_str(), TAG_DINT, 1);
-    plc.clear = vplc_add_tag(plc.vplc, (name + ".Clear").c_str(), TAG_BOOL, 1);
+    plc.enabled = name + ".Enabled";
+    plc.heartbeat = name + ".Heartbeat";
+    plc.number = name + ".Number";
+    plc.clear = name + ".Clear";
     plc.empty_ms = plc_monotonic_ms();
-    bool ok = plc.enabled >= 0 && plc.heartbeat >= 0 && plc.number >= 0 && plc.clear >= 0;
+
+    // A real UDT, as README.md has it: two BOOLs share a byte there.
+    int type = vplc_add_type(plc.vplc, "StationType");
+    bool ok = vplc_add_member(plc.vplc, type, "Enabled", TAG_BOOL, 1) >= 0 &&
+              vplc_add_member(plc.vplc, type, "Heartbeat", TAG_BOOL, 1) >= 0 &&
+              vplc_add_member(plc.vplc, type, "Number", TAG_DINT, 1) >= 0 &&
+              vplc_add_member(plc.vplc, type, "Clear", TAG_BOOL, 1) >= 0 &&
+              vplc_add_tag(plc.vplc, tag, type, 1) >= 0;
     return ok && vplc_listen(plc.vplc, ip) >= 0;
 }
 
@@ -70,15 +77,12 @@ void station_plc_stop(StationPlc& plc)
     plc.vplc = nullptr;
 }
 
-int station_plc_get(const StationPlc& plc, int tag)
+int station_plc_get(const StationPlc& plc, const std::string& tag)
 {
-    return vplc_get(plc.vplc, tag, 0).i;
+    return (int)vplc_get_integer(plc.vplc, tag.c_str());
 }
 
-void station_plc_set(StationPlc& plc, int tag, int value)
+void station_plc_set(StationPlc& plc, const std::string& tag, int value)
 {
-    Value v = vplc_get(plc.vplc, tag, 0);
-    v.good = 1;
-    v.i = value;
-    vplc_set(plc.vplc, tag, 0, v);
+    vplc_set_integer(plc.vplc, tag.c_str(), value);
 }

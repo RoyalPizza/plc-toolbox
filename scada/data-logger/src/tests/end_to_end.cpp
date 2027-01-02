@@ -133,8 +133,19 @@ static int run_test()
     TerminateProcess(sim.hProcess, 0);
     finish(sim, 1000);
 
-    // Shortening it must not take anything by surprise.
+    // A time that is not one must not become another.
     std::string db = DATABASE;
+    std::string count = "count " + db + " line Tag_00001 2020-01-01 ";
+    check(logger(count + "\"2037-01-31 06:00\"") == 0 &&
+              logger(count + "2037-01-31T06:00:30") == 0 && logger(count + "2037-01-31") == 0,
+          "three ways to say until when");
+    for (const char* wrong : { "2037-02-31", "2037-13-01", "2037-01-31T", "2037-01-31T06",
+                               "2037-01-31T24:00", "\"2037-01-31 06:00 pm\"", "soon" })
+    {
+        check(logger(count + wrong) != 0, "no time: %s", wrong);
+    }
+
+    // Shortening it must not take anything by surprise.
     int64_t before = ask("SELECT COUNT(*) FROM tag_values");
     sqlite3* file = nullptr;
     sqlite3_open(DATABASE, &file);

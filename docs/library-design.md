@@ -776,7 +776,7 @@ declared `DINT` that is really a `REAL` is a genuine configuration mistake and m
 
 | CIP type | Accepted for | |
 | --- | --- | --- |
-| `0xC1` BOOL | `TAG_BOOL` | |
+| `0xC1` BOOL | `TAG_BOOL` | also `0x01C1` to `0x07C1`: which bit of its byte |
 | `0xC2` SINT | `TAG_INT`, `TAG_DINT` | widening |
 | `0xC3` INT | `TAG_INT`, `TAG_DINT` | widening |
 | `0xC4` DINT | `TAG_DINT` | |

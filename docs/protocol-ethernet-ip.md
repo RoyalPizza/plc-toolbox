@@ -813,6 +813,8 @@ differs from the last time, list the tags and templates again.
   first, then write.
 - A controller locked with CPU Lock answers `0x10`. Its tags cannot change while it is locked.
 - Refresh after every reconnect as well.
+- The manual's example reply (p. 55) says it holds 2 attributes and holds all 5. Perhaps a misprint; go by
+  the attribute numbers, not by the count.
 
 Not tried on a real processor yet.
 
@@ -1289,7 +1291,7 @@ All multi-byte values are little-endian. Floating point is IEEE 754.
 
 | Code | Name | Size | Encoding |
 | ---- | ---- | ---- | -------- |
-| `0xC1` | BOOL | 1 | `0x00` false, `0xFF` true. Any non-zero should be read as true. |
+| `0xC1` | BOOL | 1 | `0x00` false, `0xFF` true. Any non-zero should be read as true. The type word is `0x0nC1`: n is the bit's position in its byte, 0 to 7, for a BOOL in a UDT (PM020 p. 13). Mask it out. |
 | `0xC2` | SINT | 1 | Signed 8-bit, two's complement |
 | `0xC3` | INT | 2 | Signed 16-bit |
 | `0xC4` | DINT | 4 | Signed 32-bit |

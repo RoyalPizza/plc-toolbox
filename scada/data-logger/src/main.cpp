@@ -433,7 +433,26 @@ static int command_set_deadband(const std::vector<std::string>& args)
         }
         else if (ok)
         {
-            log_info("every change in '%s' is logged now", args[3].c_str());
+            std::unordered_map<std::string, int> others;
+            for (size_t i = 0; i < config.deadbands.size(); i++)
+            {
+                const ConfigDeadband& deadband = config.deadbands[i];
+                if (deadband.plc == plc && decide_fold(deadband.name) != decide_fold(args[3]))
+                {
+                    others[decide_fold(deadband.name)] = (int)i;
+                }
+            }
+            int above = decide_longest_part(others, decide_fold(args[3]));
+            if (above < 0)
+            {
+                log_info("every change in '%s' is logged now", args[3].c_str());
+            }
+            else
+            {
+                log_info("'%s' has none of its own now. That of '%s', %g, goes for it",
+                         args[3].c_str(), config.deadbands[above].name.c_str(),
+                         config.deadbands[above].amount);
+            }
         }
     }
     else
@@ -1144,7 +1163,7 @@ static int command_run(const std::vector<std::string>& args)
         if (plc_monotonic_ms() >= status_ms)
         {
             print_status(logger);
-            status_ms += STATUS_EVERY_MS;
+            status_ms = plc_monotonic_ms() + STATUS_EVERY_MS; // once, also after a long sleep
         }
         serve_wait(serve, logger);
     }
@@ -1639,14 +1658,25 @@ static std::string keep_text(const Config& config)
 static bool read_time(const std::string& text, int64_t& time_ms)
 {
     tm parts = {};
-    int got = sscanf(text.c_str(), "%d-%d-%d %d:%d:%d", &parts.tm_year, &parts.tm_mon,
-                     &parts.tm_mday, &parts.tm_hour, &parts.tm_min, &parts.tm_sec);
+    int day_end = 0;
+    int minute_end = 0;
+    int second_end = 0;
+    sscanf(text.c_str(), "%d-%d-%d%n%*1[ T]%d:%d%n:%d%n", &parts.tm_year, &parts.tm_mon,
+           &parts.tm_mday, &day_end, &parts.tm_hour, &parts.tm_min, &minute_end, &parts.tm_sec,
+           &second_end);
+    int size = (int)text.size();
+    bool whole = size > 0 && (size == day_end || size == minute_end || size == second_end);
     parts.tm_year -= 1900;
     parts.tm_mon -= 1;
     parts.tm_isdst = -1;
-    time_t seconds = got == 3 || got >= 5 ? mktime(&parts) : -1;
+    // mktime makes the 3rd of March of the 31st of February, and 1 o'clock of 25.
+    bool real = parts.tm_mon >= 0 && parts.tm_mon < 12 && parts.tm_hour >= 0 &&
+                parts.tm_hour < 24 && parts.tm_min >= 0 && parts.tm_min < 60 &&
+                parts.tm_sec >= 0 && parts.tm_sec < 60;
+    int day = parts.tm_mday;
+    time_t seconds = whole && real ? mktime(&parts) : -1;
     time_ms = (int64_t)seconds * 1000;
-    return seconds >= 0;
+    return seconds >= 0 && parts.tm_mday == day;
 }
 
 // Local time, to the millisecond.

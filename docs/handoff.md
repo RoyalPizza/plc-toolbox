@@ -1,21 +1,19 @@
 # Handoff
 
-State on 2027-01-01, after Suii 0.5.0 and the move of the one-off tools into `tools/`. Delete this file when nothing in it is open.
+State on 2027-01-01, evening. Delete this file when nothing in it is open.
 
 ## Where it stands
 
-On 2027-01-01 the owner turned to the SCADA, starting with the data logger. Built that day, all of it
-tried on simulated PLCs only:
+**Read `scada-tasks.md` first: one page with what is done, what the owner has to decide, and what is next.**
 
-- **Library:** live tags for apps (§14), a virtual PLC for simulators (§15), bulk reading by symbol ID
-  with UDTs (§16), and writes that never hold up a loop, in Suii too.
-- **`test/station`:** an operator station with its simulated PLC.
-- **`scada/data-logger`:** the data logger, with a simulator of six PLCs. Design and the other routes:
-  `datalogger-design.md`.
-- **`test/plcspeed`:** the speed test for a real processor.
-- C++ simulators in place of every Python one.
+- The data logger is finished and on `main`. Test kit 0.2.0 is released for the first real PLC.
+- Two ways to feed HMI screens are built and measured on the branch `scada-service`. **The owner chooses; merge
+  neither before.**
+- Nothing is running in the background, and nothing is half done on `main`.
 
-What the owner asked for, and its state: `backlog.md`.
+How to work with the owner, learned the hard way that day: say what is running and how long it takes; stop
+when told to; measure only what a decision needs; ask for as few prompts as possible and do not work around
+them; no Node.js for anything.
 
 ## On a real PLC (the owner has one from 2027-01-04)
 
