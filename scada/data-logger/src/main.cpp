@@ -6,6 +6,7 @@
 #include "list_file.hpp"
 #include "log.hpp"
 #include "logger.hpp"
+#include "serve.hpp"
 #include "plc.hpp"
 #include "store.hpp"
 #include "utf8.hpp"
@@ -57,6 +58,11 @@ static const char* USAGE =
     "  datalogger keep <file> alarms <days>|forever [--yes]  how long alarms that are over are\n"
     "  datalogger keep <file> <plc> <name> <days>|forever|default [--yes]\n"
     "                                                        for a tag, or part of one\n"
+    "  datalogger serve <file> <port>|off [--address <ip>]   screens connect there while it runs;\n"
+    "                                                        no password. This computer only,\n"
+    "                                                        unless one of its addresses is given\n"
+    "  datalogger save-live <file> <seconds>                 how often the file gets how everything\n"
+    "                                                        is now; 0 with every write\n"
     "  datalogger set-history <file> <plc> <name> on|off|auto\n"
     "                                                        auto: none for a value with an "
     "on/off\n"
@@ -104,9 +110,12 @@ static int command_remove(const std::vector<std::string>& args);
 static int command_list(const std::vector<std::string>& args);
 static int command_browse(const std::vector<std::string>& args);
 static void print_status(Logger& logger);
+static int command_serve(const std::vector<std::string>& args);
+static int command_save_live(const std::vector<std::string>& args);
 static int command_run(const std::vector<std::string>& args);
 static int command_status(const std::vector<std::string>& args);
 static int command_values(const std::vector<std::string>& args);
+static void say_saved_seldom(Store& store);
 static int command_history(const std::vector<std::string>& args);
 static int command_count(const std::vector<std::string>& args);
 static int command_alarms(const std::vector<std::string>& args);
@@ -169,6 +178,8 @@ static int run_command(const std::vector<std::string>& args)
         { "remove", command_remove },
         { "list", command_list },
         { "browse", command_browse },
+        { "serve", command_serve },
+        { "save-live", command_save_live },
         { "run", command_run },
         { "status", command_status },
         { "values", command_values },
@@ -1036,6 +1047,68 @@ static void print_status(Logger& logger)
     logger.counts = LoggerCounts();
 }
 
+// serve <file> <port>|off [--address <ip>]
+static int command_serve(const std::vector<std::string>& args)
+{
+    bool has_address = args.size() == 5 && args[3] == "--address" && good_address(args[4]) &&
+                       args[4].find('/') == std::string::npos;
+    if (args.size() != 3 && !has_address)
+    {
+        return usage();
+    }
+    int port = 0;
+    if (args[2] != "off" && (!read_whole(args[2], 1, port) || port > 65535))
+    {
+        log_error("which port? A number from 1 to 65535, such as %d, or off", FEED_PORT);
+        return 1;
+    }
+    Store store;
+    Config config;
+    if (!open_file(args[1], StoreUse::CONFIGURE, store, config))
+    {
+        return 1;
+    }
+    std::string address = has_address ? args[4] : "127.0.0.1";
+    bool ok = store_set_serve(store, port, address) || say_store_error();
+    store_close(store);
+    if (ok && port == 0)
+    {
+        log_info("no screens");
+    }
+    else if (ok)
+    {
+        log_info("screens connect to %s, port %d, while it runs. There is no password: whoever "
+                 "reaches that port sees every value",
+                 address.c_str(), port);
+    }
+    return ok ? 0 : 1;
+}
+
+// save-live <file> <seconds>: 0 with every write
+static int command_save_live(const std::vector<std::string>& args)
+{
+    int seconds = 0;
+    if (args.size() != 3 || !read_whole(args[2], 0, seconds) || seconds > 86400)
+    {
+        return usage();
+    }
+    Store store;
+    Config config;
+    if (!open_file(args[1], StoreUse::CONFIGURE, store, config))
+    {
+        return 1;
+    }
+    bool ok = store_set_live_seconds(store, seconds) || say_store_error();
+    store_close(store);
+    if (ok)
+    {
+        log_info("how everything is now is saved %s, and when the logger stops",
+                 seconds == 0 ? "with every write"
+                              : ("every " + std::to_string(seconds) + " s").c_str());
+    }
+    return ok ? 0 : 1;
+}
+
 static int command_run(const std::vector<std::string>& args)
 {
     int seconds = 0;
@@ -1065,6 +1138,18 @@ static int command_run(const std::vector<std::string>& args)
              (int)logger.config.tags.size(), (int)logger.config.plcs.size(), args[1].c_str(),
              (int)(plc_monotonic_ms() - start_ms));
 
+    static Serve serve;
+    std::string error;
+    if (!serve_start(serve, logger, error)) // logging goes before screens
+    {
+        log_error("no screens can connect, trying again until they can: %s", error.c_str());
+    }
+    else if (serve.feed != nullptr)
+    {
+        log_info("screens can connect to %s, port %d", serve.settings.address.c_str(),
+                 serve.settings.port);
+    }
+
     stop_freezing();
     timeBeginPeriod(1);
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); // the computer stays awake
@@ -1072,17 +1157,20 @@ static int command_run(const std::vector<std::string>& args)
     int64_t status_ms = start_ms + STATUS_EVERY_MS;
     while (!stopping && plc_monotonic_ms() < end_ms)
     {
+        serve_before(serve, logger);
         logger_tick(logger);
+        serve_after(serve, logger);
         if (plc_monotonic_ms() >= status_ms)
         {
             print_status(logger);
             status_ms = plc_monotonic_ms() + STATUS_EVERY_MS; // once, also after a long sleep
         }
-        logger_wait(logger);
+        serve_wait(serve, logger);
     }
     timeEndPeriod(1);
 
     print_status(logger);
+    serve_stop(serve, logger);
     bool written = logger_stop(logger);
     if (written)
     {
@@ -1204,6 +1292,18 @@ static int command_status(const std::vector<std::string>& args)
     return 0;
 }
 
+// With a port for screens the file is no longer where to look for how everything is this second.
+static void say_saved_seldom(Store& store)
+{
+    ServeSettings serve;
+    store_load_serve(store, serve);
+    int seconds = serve.live_seconds < 0 && serve.port > 0 ? SAVE_WITH_SCREENS : serve.live_seconds;
+    if (seconds > 1)
+    {
+        log_info("how everything is now is saved every %d s, so this may be that old", seconds);
+    }
+}
+
 static int command_values(const std::vector<std::string>& args)
 {
     Store store;
@@ -1225,6 +1325,7 @@ static int command_values(const std::vector<std::string>& args)
         return 1;
     }
     bool ok = store_load_points(store, config, points) || say_store_error();
+    say_saved_seldom(store);
     for (const Point& point : points)
     {
         const std::string& plc = config.plcs[point.plc].name;

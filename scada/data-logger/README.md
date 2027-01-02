@@ -64,6 +64,22 @@ INT or DINT. Shifts next to each other add up to the whole. **A drop is taken fo
 that also counts down. `datalogger` alone lists every command. Messages also go to `line.datalog.log`; at 5 MB that
 becomes `line.datalog.log.old` and a new one begins.
 
+## Screens
+
+```
+datalogger serve     line.datalog 47110 --address 192.168.1.5
+datalogger save-live line.datalog 60
+```
+
+- `serve` opens a port while the logger runs, and sends everything to every screen once a second, when a round of
+  reading is done. Without `--address` only this computer can connect. **There is no password**: whoever reaches the
+  port sees every value. `serve line.datalog off` closes it.
+- `save-live` is how often the file gets how everything is **now**, in seconds. Without a port that is at once. With
+  one it is every 60 s, and at a clean stop, as the screens don't read the file: that wears an SSD far less. The
+  history and the alarms are written at once in any case.
+
+One of two ways, being compared: `docs/scada-service-design.md`.
+
 ## What to expect of the file
 
 - **Now and over time are apart.** The table `tag_values_live` has one row for each value, as it is now: that is

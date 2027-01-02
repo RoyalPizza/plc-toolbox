@@ -104,6 +104,7 @@ struct BulkEvent
     int request = -1; // UPDATED
 };
 
+struct NetWatch;
 struct Bulk;
 
 Bulk* bulk_create(const char* name, const char* address);
@@ -125,6 +126,15 @@ const BulkStatus& bulk_status(const Bulk* bulk);
 
 // Sleeps until one of these has an answer waiting or something due, or until max_ms passed.
 void bulk_wait(Bulk* const* bulks, int count, int max_ms);
+
+// For a program that sleeps on other things too: adds the socket if an answer is waited for, and
+// says in how many ms it has something to do by itself.
+void bulk_watch(const Bulk* bulk, std::vector<NetWatch>& watches);
+int bulk_until_due(const Bulk* bulk);
+
+// Nothing of a round is under way: what was due has been read, or can't be now. Rates are read on
+// the whole multiples of their period, so PLCs with the same one begin their rounds together.
+bool bulk_is_idle(const Bulk* bulk);
 
 // A tag of the PLC, for a person to choose from.
 struct BulkListed

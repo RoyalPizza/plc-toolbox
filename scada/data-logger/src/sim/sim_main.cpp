@@ -34,6 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -74,7 +75,7 @@ struct Sim
 {
     Vplc* plcs[PLC_COUNT] = {};
     int line_tags = DEFAULT_TAGS;
-    bool all_change = false; // every one each second, as noisy analog values do
+    int change_percent = 10; // of the tags on the first PLC, each second
     std::vector<int> line_values;
     int seconds = 0;
     int steps = 0;
@@ -125,7 +126,7 @@ int wmain(int argc, wchar_t** argv)
         }
         else if (wcscmp(argv[i], L"--change") == 0)
         {
-            sim.all_change = wcscmp(argv[i + 1], L"all") == 0;
+            sim.change_percent = wcscmp(argv[i + 1], L"all") == 0 ? 100 : _wtoi(argv[i + 1]);
         }
         else if (wcscmp(argv[i], L"--words") == 0)
         {
@@ -317,7 +318,7 @@ static void make_recipe(Sim& sim)
 
 static void move_line(Sim& sim, int second)
 {
-    int apart = sim.all_change ? 1 : 10;
+    int apart = 100 / std::clamp(sim.change_percent, 1, 100);
     for (int i = second % apart; i < sim.line_tags; i += apart)
     {
         Value value = {};

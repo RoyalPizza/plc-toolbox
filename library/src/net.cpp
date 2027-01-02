@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <vector>
 
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -198,6 +199,21 @@ int net_send(int sock, const unsigned char* buf, int len)
     return sent;
 }
 
+int net_send_some(int sock, const unsigned char* buf, int len)
+{
+    int sent = send((SOCKET)sock, (const char*)buf, len, 0);
+    if (sent >= 0)
+    {
+        return sent;
+    }
+    if (WSAGetLastError() == WSAEWOULDBLOCK)
+    {
+        return 0;
+    }
+    set_net_error("send");
+    return -1;
+}
+
 int net_recv(int sock, unsigned char* buf, int max)
 {
     int n = recv((SOCKET)sock, (char*)buf, max, 0);
@@ -294,6 +310,22 @@ void net_wait(const int* socks, int count, int ms)
         used++;
     }
     if (used == 0 || WSAPoll(polled, (ULONG)used, ms) == SOCKET_ERROR)
+    {
+        net_sleep(ms);
+    }
+}
+
+void net_watch(const NetWatch* watches, int count, int ms)
+{
+    static std::vector<WSAPOLLFD> polled; // kept, so that a loop does not allocate each time round
+    polled.resize((size_t)count);
+    for (int i = 0; i < count; i++)
+    {
+        polled[i].fd = (SOCKET)watches[i].sock;
+        polled[i].events = (short)(POLLRDNORM | (watches[i].to_send ? POLLWRNORM : 0));
+        polled[i].revents = 0;
+    }
+    if (count == 0 || WSAPoll(polled.data(), (ULONG)count, ms) == SOCKET_ERROR)
     {
         net_sleep(ms);
     }
