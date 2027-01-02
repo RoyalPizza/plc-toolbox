@@ -50,7 +50,7 @@ builds and its tests pass. What is not proven on real hardware says so in the re
 - `library/`, `cli/`, `gui/` and `test/` follow `D:\royal-git\dev-standards` (C++20, `.hpp`,
   `#pragma once`, no `g_`, `/W4 /WX`, static runtime, clang-format). Known differences: `int`
   status returns where 0 is success and -1 is failure, plain enums, fixed `char[]` names, and
-  `.pdb` in `obj/`. `tools/enip-scan/` and `tools/abb-plc/` follow it too.
+  `.pdb` in `obj/`. `tools/enip-scan/` and `tools/abb-plc/` follow it too, and `tools/profinet-tool/`.
   `scada/` and `tools/enet-tool/` predate it.
 - `test/library/build.bat` builds and runs the library tests, against virtual PLCs.
   Run it after any change to `library/`.
@@ -114,6 +114,7 @@ tools/                   One-off tools, a folder each, with own build script and
   enet-tool/             EtherNet/IP commissioning tool.
   enip-scan/             EtherNet/IP diagnostics scanner.
   abb-plc/               ABB AC500 SD card reader and PLC finder.
+  profinet-tool/         Finds PROFINET devices and gives one a name. With simulator.
 test/                    Test tools, one folder each, each with its own build.bat.
   abprobe/               Read-only probe of a real AB processor (task 10d).
   library/               Library tests, and library-sim, the virtual PLCs they run against.

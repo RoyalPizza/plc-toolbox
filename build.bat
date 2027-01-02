@@ -38,6 +38,9 @@ if errorlevel 1 goto :failed
 call "%~dp0tools\abb-plc\build.bat" %1
 if errorlevel 1 goto :failed
 
+call "%~dp0tools\profinet-tool\build.bat" %1
+if errorlevel 1 goto :failed
+
 echo.
 echo [build] everything built.
 echo [build]   cli\bin\plc.exe
@@ -47,6 +50,7 @@ echo [build]   test\plccheck\bin\plccheck.exe
 echo [build]   tools\enet-tool\bin\
 echo [build]   tools\enip-scan\bin\enip-scan.exe
 echo [build]   tools\abb-plc\bin\ac500-card.exe
+echo [build]   tools\profinet-tool\bin\profinet-tool.exe
 exit /b 0
 
 :failed

@@ -29,6 +29,10 @@ Rockwell's site, so the script cannot fetch it; `1756-in050` replaces it.
 | Broadcast / subnet addressing background | `rfc/rfc919.txt`, `rfc922.txt`, `rfc894.txt` |
 | Rockwell BOOTP-DHCP Server tool workflow + Disable BOOTP/DHCP (and RSLinx fallback) | `rockwell/enet-um006_-en-p` (~line 1306 in .txt) |
 
+| PROFINET discovery and device names, byte by byte | `wireshark/packet-pn-dcp.c`; the rules for names: `siemens/Communication_Function_Manual_109767623` p. 155 (~line 6115 in .txt) |
+| Reading a PROFINET device's ports and serial number | `wireshark/packet-dcerpc-pn-io.c`; `siemens/PNIO_DevKits_Interface_V4.7.0` |
+| Naming an ABB CM589-PNIO, and its rotary switches | `abb/AC500_V3_PLC_Automation_Manual_3ADR010583`, ~line 74993 in .txt |
+
 ## Files
 
 ### rfc/
@@ -75,10 +79,25 @@ Rockwell's site, so the script cannot fetch it; `1756-in050` replaces it.
 
 What we use from them, by page: `tools/abb-plc/docs/guide.md`.
 
+### siemens/ (PROFINET, for `tools/profinet-tool/`)
+- `PROFINET_with_STEP7_V18_49948856` Function manual: device names and addresses (4.2.3), device replacement (6.9),
+  topology, diagnostics
+- `Communication_Function_Manual_109767623` SIMOTION communication: rules for device names, records, I&M data, ports used
+- `PNIO_DevKits_Interface_V4.7.0_109782249` Siemens' development kits for devices: how a device sees DCP and records
+- `PRONETA_V3.2_67460624` Siemens' free network tool: what ours is measured against
+
+**Not fetched, to be got by hand if wanted:**
+- PI's guidelines for planning (8.062), cabling (8.072) and commissioning (8.082): free, but the site asks to accept a
+  licence first: https://www.profibus.com/download/profinet-installation-guidelines
+- PI's *Diagnosis for PROFINET* (7.142) and *I&M Functions* (3.502): members only
+- The standard itself, IEC 61158-5-10 and -6-10, IEC 61784-2: sold by IEC
+- Siemens' *PROFINET System Description* (19292127) and *From PROFIBUS DP to PROFINET IO* (19289930), which lists the
+  records: support.industry.siemens.com refuses downloads by a script, a browser gets them
+
 ### opener/, wireshark/, npcap/
 - `opener/` Selected source files from OpENer (ODVA's open-source EtherNet/IP stack, adapted BSD license, see `LICENSE.txt`)
-- `wireshark/` Wireshark dissectors for ENIP, CIP, DHCP. **GPL: read for reference only, do not copy code into the tool.**
+- `wireshark/` Wireshark dissectors for ENIP, CIP, DHCP, PROFINET. **GPL: read for reference only, do not copy code into the tool.**
 - `npcap/` Npcap SDK 1.16 without the import libraries: `Include/pcap/pcap.h` (types and function declarations `raw.cpp` mirrors), `docs/wpcap/*.html` (pcap function reference), `Npcap_Guide.html`, `Examples-pcap/` (`LoadNpcapDlls` pattern)
 - `ieee-oui.csv` IEEE MAC prefix registry (MA-L), downloaded 2026-09-29. Rockwell Automation: `grep -i rockwell`
 
-ARP / address conflict: RFC 826 isn't downloaded (ARP is short, the frame layout is in DESIGN.md section 3b). ACD: `odva/PUB00123` §3.3.10 (RFC 5227). Gratuitous ARP at startup: `rockwell/enet-rm002` ~line 556.
+ARP: `rfc/rfc826.txt`. ACD: `odva/PUB00123` §3.3.10 (`rfc/rfc5227.txt`). Gratuitous ARP at startup: `rockwell/enet-rm002` ~line 556.

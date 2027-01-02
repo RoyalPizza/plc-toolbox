@@ -1,0 +1,64 @@
+# PROFINET Tool
+
+A small Windows app that finds the PROFINET devices on a network and gives one a name, without TIA Portal. Not made
+by PI or Siemens.
+
+![Devices found, two of them with the same name](docs/screenshots/devices.png)
+
+## Features
+
+- **Finds every device** on the network the PC is plugged into, whatever address it has: name, IP, mask, gateway, MAC,
+  maker, type, role, IDs.
+- **Says what is wrong:** no name, a name twice, an address twice, a name that isn't allowed.
+- **Assigns a name.** It checks the name, asks the network whether somebody has it, sets it for good, and asks the
+  device what it is called now. When the device refuses, it says why.
+- **Blinks** a device's light, to see which one it is.
+- Filter, copy for Excel, save as CSV.
+
+## Status
+
+Version 0.1.0. **Tried on a simulator only, not on a real device yet.**
+
+## Requirements
+
+Windows 10 or 11, 64-bit, and [Npcap](https://npcap.com), which Wireshark installs too. Nothing else to install.
+
+## Giving a device its name
+
+1. Plug the PC into the same network as the device: the same switch, or the device itself. It doesn't work through a
+   router. The PC's own address doesn't matter.
+2. Choose the PC's network port at the top left, and press **Search**.
+3. Find the device by its maker, its type and the MAC printed on it. **Blink** shows which one it is.
+4. **Assign Name**, or a double click. Type the name exactly as it is in the controller's project, tick that it is the
+   right device, and press **Set Name**.
+
+The controller gives the device its IP address by itself, once the name is right.
+
+**Another name for a device that is in use can stop its inputs and outputs.** Most refuse while a controller is
+connected.
+
+Some modules have switches for their name, such as ABB's CM589-PNIO. They may refuse one from the network, unless the
+switches are set to allow it: see the module's manual.
+
+## When something is odd
+
+`profinet-tool-frames.txt`, beside the program, has every frame sent and received (Help, Show the Log of Frames). It
+holds the names and addresses of the site: **don't put it in a public place.**
+
+## Trying it without devices
+
+Start `bin\profinet-sim.exe`, then `bin\profinet-tool.exe --simulator`. Seventeen made-up devices, on this PC only, most
+of them with something wrong. `--many 200` adds more.
+
+## Building
+
+```
+git clone --recurse-submodules https://github.com/RoyalPizza/plc-toolbox.git
+cd plc-toolbox\tools\profinet-tool
+build.bat release
+bin\profinet-tests.exe
+```
+
+## Third-party
+
+[Dear ImGui](https://github.com/ocornut/imgui), MIT.

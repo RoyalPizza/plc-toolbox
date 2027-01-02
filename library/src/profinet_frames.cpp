@@ -1,14 +1,12 @@
-#include "net/frames.hpp"
+#include "profinet_frames.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 
-constexpr int ETHERNET_HEADER = 14;
 constexpr int VLAN_TAG = 4;
 constexpr uint16_t TYPE_VLAN = 0x8100;
 constexpr uint16_t TYPE_ARP = 0x0806;
-constexpr uint16_t TYPE_PROFINET = 0x8892;
 
 // DCP: frame id, service id, service type, transaction (4), delay or reserved (2), length (2).
 constexpr int DCP_HEADER = 12;
@@ -26,6 +24,7 @@ constexpr uint8_t SUBOPTION_TYPE = 1;
 constexpr uint8_t SUBOPTION_NAME = 2;
 constexpr uint8_t SUBOPTION_DEVICE_ID = 3;
 constexpr uint8_t SUBOPTION_ROLE = 4;
+constexpr uint8_t SUBOPTION_INSTANCE = 7;
 constexpr uint16_t IP_CONFLICT_BIT = 0x0080;
 constexpr MacAddress DCP_MULTICAST = { 0x01, 0x0E, 0xCF, 0x00, 0x00, 0x00 };
 
@@ -34,7 +33,6 @@ constexpr uint16_t ARP_ETHERNET = 1;
 constexpr uint16_t ARP_IPV4 = 0x0800;
 constexpr uint16_t ARP_REQUEST = 1;
 
-static const uint8_t* payload_of(const uint8_t* frame, int len, uint16_t type, int& payload_len);
 static void read_dcp_block(uint8_t option, uint8_t suboption, const uint8_t* data, int len,
                            DcpDevice& out);
 static std::string text_of(const uint8_t* data, int len);
@@ -63,7 +61,7 @@ void frame_build_dcp_identify(uint8_t* frame, const MacAddress& source, uint32_t
 bool frame_parse_dcp_response(const uint8_t* frame, int len, DcpDevice& out)
 {
     int payload_len = 0;
-    const uint8_t* dcp = payload_of(frame, len, TYPE_PROFINET, payload_len);
+    const uint8_t* dcp = frame_payload(frame, len, TYPE_PROFINET, payload_len);
     if (dcp == nullptr || payload_len < DCP_HEADER || get16(dcp) != FRAME_IDENTIFY_RESPONSE ||
         dcp[2] != SERVICE_IDENTIFY || dcp[3] != SERVICE_RESPONSE)
     {
@@ -77,18 +75,38 @@ bool frame_parse_dcp_response(const uint8_t* frame, int len, DcpDevice& out)
 
     out = DcpDevice{};
     std::copy(frame + 6, frame + 12, out.mac.begin());
-    int at = DCP_HEADER;
-    while (at + 4 <= end)
+    return frame_read_dcp_blocks(dcp + DCP_HEADER, end - DCP_HEADER, out);
+}
+
+bool frame_read_dcp_blocks(const uint8_t* blocks, int len, DcpDevice& out)
+{
+    int at = 0;
+    while (at + 4 <= len)
     {
-        int block_len = get16(dcp + at + 2);
-        if (at + 4 + block_len > end)
+        int block_len = get16(blocks + at + 2);
+        if (at + 4 + block_len > len)
         {
             return false;
         }
-        read_dcp_block(dcp[at], dcp[at + 1], dcp + at + 4, block_len, out);
+        read_dcp_block(blocks[at], blocks[at + 1], blocks + at + 4, block_len, out);
         at += 4 + block_len + (block_len & 1); // blocks start on even bytes
     }
     return true;
+}
+
+const uint8_t* frame_payload(const uint8_t* frame, int len, uint16_t type, int& payload_len)
+{
+    int header = ETHERNET_HEADER;
+    if (len >= header + VLAN_TAG && get16(frame + 12) == TYPE_VLAN)
+    {
+        header += VLAN_TAG;
+    }
+    if (len < header || get16(frame + header - 2) != type)
+    {
+        return nullptr;
+    }
+    payload_len = len - header;
+    return frame + header;
 }
 
 void frame_build_arp_request(uint8_t* frame, const MacAddress& source, uint32_t source_ip,
@@ -112,7 +130,7 @@ void frame_build_arp_request(uint8_t* frame, const MacAddress& source, uint32_t 
 bool frame_parse_arp_sender(const uint8_t* frame, int len, MacAddress& mac, uint32_t& ip)
 {
     int payload_len = 0;
-    const uint8_t* arp = payload_of(frame, len, TYPE_ARP, payload_len);
+    const uint8_t* arp = frame_payload(frame, len, TYPE_ARP, payload_len);
     if (arp == nullptr || payload_len < ARP_LEN || get16(arp) != ARP_ETHERNET ||
         get16(arp + 2) != ARP_IPV4 || arp[4] != 6 || arp[5] != 4)
     {
@@ -160,30 +178,6 @@ std::string frame_mac_text(const MacAddress& mac)
     return text;
 }
 
-bool frame_is_abb_plc_mac(const MacAddress& mac)
-{
-    bool automation_products = mac[0] == 0x00 && mac[1] == 0x24 && mac[2] == 0x59;
-    bool abb_ag = mac[0] == 0x00 && mac[1] == 0x0C && mac[2] == 0xDE;
-    return automation_products || abb_ag;
-}
-
-// The part after the Ethernet header, past a VLAN tag if there is one; nullptr if the frame
-// isn't of this type.
-static const uint8_t* payload_of(const uint8_t* frame, int len, uint16_t type, int& payload_len)
-{
-    int header = ETHERNET_HEADER;
-    if (len >= header + VLAN_TAG && get16(frame + 12) == TYPE_VLAN)
-    {
-        header += VLAN_TAG;
-    }
-    if (len < header || get16(frame + header - 2) != type)
-    {
-        return nullptr;
-    }
-    payload_len = len - header;
-    return frame + header;
-}
-
 // In an answer, every block's data starts with two bytes of block info.
 static void read_dcp_block(uint8_t option, uint8_t suboption, const uint8_t* data, int len,
                            DcpDevice& out)
@@ -197,9 +191,11 @@ static void read_dcp_block(uint8_t option, uint8_t suboption, const uint8_t* dat
     int value_len = len - 2;
     if (option == OPTION_IP && suboption == SUBOPTION_IP_PARAMETER && value_len >= 12)
     {
+        out.has_ip = true;
         out.ip = get32(value);
         out.mask = get32(value + 4);
         out.gateway = get32(value + 8);
+        out.ip_info = (uint16_t)(info & 3);
         out.ip_conflict = (info & IP_CONFLICT_BIT) != 0;
     }
     if (option != OPTION_DEVICE)
@@ -213,6 +209,7 @@ static void read_dcp_block(uint8_t option, uint8_t suboption, const uint8_t* dat
             break;
 
         case SUBOPTION_NAME:
+            out.has_name = true;
             out.station_name = text_of(value, value_len);
             break;
 
@@ -227,6 +224,10 @@ static void read_dcp_block(uint8_t option, uint8_t suboption, const uint8_t* dat
 
         case SUBOPTION_ROLE:
             out.role = value_len >= 1 ? value[0] : (uint8_t)0;
+            break;
+
+        case SUBOPTION_INSTANCE:
+            out.instance = value_len >= 2 ? get16(value) : (uint16_t)1;
             break;
 
         default:

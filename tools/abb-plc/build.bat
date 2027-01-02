@@ -27,7 +27,9 @@ if not exist obj mkdir obj
 del /q obj\*.obj 2>nul
 
 set DEFINES=/DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE
-set COMMON=/nologo /MP /std:c++20 /utf-8 /EHsc /Isrc %DEFINES% /Fo:obj\ /Fd:obj\
+rem The library's questions to PROFINET devices. Never its profinet.cpp, which can change them.
+set LIBRARY=..\..\library\src
+set COMMON=/nologo /MP /std:c++20 /utf-8 /EHsc /Isrc /I%LIBRARY% %DEFINES% /Fo:obj\ /Fd:obj\
 set MODE=/Zi /Od /MTd
 set LINK_FLAGS=/nologo /WX /DEBUG
 if "%1"=="release" set MODE=/O2 /DNDEBUG /MT
@@ -42,8 +44,8 @@ set IMGUI_INCLUDE=/external:I third-party\imgui /external:I third-party\imgui\ba
 
 rem Every .cpp under src: src\gui is the app, src\tests the test program, src\sim the simulator,
 rem the rest is shared.
-set SHARED=
-set SHARED_OBJ=
+set SHARED=%LIBRARY%\profinet_frames.cpp %LIBRARY%\raw_ethernet.cpp
+set SHARED_OBJ=obj\profinet_frames.obj obj\raw_ethernet.obj
 set GUI=
 set GUI_OBJ=
 set TESTS=

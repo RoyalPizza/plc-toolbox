@@ -1,7 +1,6 @@
 #include "gui/network_view.hpp"
 
 #include "gui/theme.hpp"
-#include "net/raw_ethernet.hpp"
 
 #include "imgui.h"
 
@@ -162,7 +161,7 @@ static void refresh_adapters(NetworkView& view)
     }
     else
     {
-        net_scan_list_adapters(view.adapters);
+        raw_ethernet_list_adapters(view.adapters);
     }
     view.selected = 0;
     for (size_t i = 0; i < view.adapters.size(); i++)

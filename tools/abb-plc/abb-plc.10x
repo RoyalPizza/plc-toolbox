@@ -20,6 +20,7 @@
 		</Platforms>
 		<AdditionalIncludePaths>
 			<AdditionalIncludePath>$(WorkspaceDirectory)\src</AdditionalIncludePath>
+			<AdditionalIncludePath>$(WorkspaceDirectory)\..\..\library\src</AdditionalIncludePath>
 			<AdditionalIncludePath>$(WorkspaceDirectory)\third-party\imgui</AdditionalIncludePath>
 			<AdditionalIncludePath>$(WorkspaceDirectory)\third-party\imgui\backends</AdditionalIncludePath>
 			<AdditionalIncludePath>C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.51.36231\include</AdditionalIncludePath>

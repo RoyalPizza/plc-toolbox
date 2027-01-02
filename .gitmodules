@@ -20,3 +20,6 @@
 [submodule "abb-plc/third-party/imgui"]
 	path = tools/abb-plc/third-party/imgui
 	url = https://github.com/ocornut/imgui.git
+[submodule "profinet-tool/third-party/imgui"]
+	path = tools/profinet-tool/third-party/imgui
+	url = https://github.com/ocornut/imgui.git

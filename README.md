@@ -27,7 +27,7 @@ The repo also holds:
 
 | | |
 | --- | --- |
-| [`tools/`](tools/README.md) | Small one-off tools: EtherNet/IP diagnostics and commissioning, ABB AC500 SD cards. |
+| [`tools/`](tools/README.md) | Small one-off tools: EtherNet/IP diagnostics and commissioning, ABB AC500 SD cards, PROFINET device names. |
 | `scada/` | A SCADA HMI: library, editor, runtimes, CLI. |
 
 ## Status
@@ -100,6 +100,7 @@ Each folder in `test` has a `build.bat`; build `library` first, in the same conf
 | `docs/overview.md` | What this is, the rules, requirements, layout. |
 | `docs/<product>-design.md` | One design doc per product. |
 | `docs/protocol-ethernet-ip.md` | How EtherNet/IP and CIP work on a Logix processor. |
+| `docs/protocol-profinet.md` | How PROFINET devices are found, named and asked. |
 | `docs/decisions.md`, `docs/tasks.md` | What was settled, and what is left. |
 | `docs/downloaded.md` | The vendor manuals the docs refer to. They are not in git; `docs\download.ps1` fetches them. |
 
@@ -114,6 +115,7 @@ Each folder in `test` has a `build.bat`; build `library` first, in the same conf
 | Dear ImGui (enet-tool) | Git submodule at `tools/enet-tool/third-party/imgui`, `master` branch. |
 | Dear ImGui (enip-scan) | Git submodule at `tools/enip-scan/third-party/imgui`, v1.93.1. |
 | Dear ImGui (abb-plc) | Git submodule at `tools/abb-plc/third-party/imgui`, v1.93.1. |
+| Dear ImGui (profinet-tool) | Git submodule at `tools/profinet-tool/third-party/imgui`, v1.93.1. |
 | Dear ImGui (scada) | Git submodule at `scada/hmi-editor/third-party/imgui`, **docking** branch. |
 | tomlc17 | Git submodule at `scada/hmi-library/third-party/tomlc17`. Project files for the SCADA HMI. |
 

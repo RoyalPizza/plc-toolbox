@@ -1,11 +1,15 @@
-#include "net/raw_ethernet.hpp"
+#include "raw_ethernet.hpp"
 
-#include "log.hpp"
-
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <windows.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 // The few parts of Npcap's libpcap API used here (pcap.h, bpf.h), so the build needs no SDK.
@@ -65,11 +69,13 @@ constexpr const wchar_t* PCAP_DLL = L"\\Npcap\\wpcap.dll";
 static Pcap pcap;
 
 static bool load_pcap();
-static RawEthernet* open_simulator(std::string& error);
+static bool is_simulator(const std::string& guid);
+static RawEthernet* open_simulator(const std::string& guid, std::string& error);
+static bool real_first(const RawAdapter& a, const RawAdapter& b);
 
 bool raw_ethernet_available(const std::string& adapter_guid)
 {
-    return adapter_guid == RAW_SIMULATOR_GUID || load_pcap();
+    return is_simulator(adapter_guid) || load_pcap();
 }
 
 static bool load_pcap()
@@ -106,7 +112,6 @@ static bool load_pcap()
         pcap.set_filter == nullptr || pcap.free_code == nullptr || pcap.datalink == nullptr ||
         pcap.next_ex == nullptr || pcap.send_packet == nullptr || pcap.close == nullptr)
     {
-        log_error("Npcap is installed but too old");
         FreeLibrary(dll);
         return false;
     }
@@ -117,9 +122,9 @@ static bool load_pcap()
 RawEthernet* raw_ethernet_create(const std::string& adapter_guid, const char* filter,
                                  std::string& error)
 {
-    if (adapter_guid == RAW_SIMULATOR_GUID)
+    if (is_simulator(adapter_guid))
     {
-        return open_simulator(error);
+        return open_simulator(adapter_guid, error);
     }
     if (!load_pcap())
     {
@@ -204,13 +209,21 @@ bool raw_ethernet_send(RawEthernet* raw, const uint8_t* frame, int len)
     return pcap.send_packet(raw->pcap, frame, len) == 0;
 }
 
-static RawEthernet* open_simulator(std::string& error)
+static bool is_simulator(const std::string& guid)
 {
+    return guid.compare(0, strlen(RAW_SIMULATOR_GUID), RAW_SIMULATOR_GUID) == 0;
+}
+
+static RawEthernet* open_simulator(const std::string& guid, std::string& error)
+{
+    char ip[16] = "127.0.0.1";
+    int port = RAW_SIMULATOR_PORT;
+    sscanf_s(guid.c_str(), "simulator:%15[0-9.]:%d", ip, (unsigned)sizeof(ip), &port);
     SOCKET wire = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     sockaddr_in address = {};
     address.sin_family = AF_INET;
-    address.sin_port = htons(RAW_SIMULATOR_PORT);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons((u_short)port);
+    inet_pton(AF_INET, ip, &address.sin_addr);
     u_long nonblocking = 1;
     if (wire == INVALID_SOCKET || ioctlsocket(wire, FIONBIO, &nonblocking) != 0 ||
         connect(wire, (const sockaddr*)&address, sizeof(address)) != 0)
@@ -222,4 +235,66 @@ static RawEthernet* open_simulator(std::string& error)
     RawEthernet* raw = new RawEthernet;
     raw->simulator = wire;
     return raw;
+}
+
+void raw_ethernet_list_adapters(std::vector<RawAdapter>& out)
+{
+    out.clear();
+    ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    ULONG size = 16 * 1024;
+    std::vector<uint8_t> buffer;
+    ULONG result = ERROR_BUFFER_OVERFLOW;
+    for (int attempt = 0; attempt < 3 && result == ERROR_BUFFER_OVERFLOW; attempt++)
+    {
+        buffer.resize(size);
+        result = GetAdaptersAddresses(AF_INET, flags, nullptr,
+                                      (IP_ADAPTER_ADDRESSES*)buffer.data(), &size);
+    }
+    if (result != NO_ERROR)
+    {
+        return;
+    }
+
+    for (const IP_ADAPTER_ADDRESSES* item = (IP_ADAPTER_ADDRESSES*)buffer.data(); item != nullptr;
+         item = item->Next)
+    {
+        bool ethernet = item->IfType == IF_TYPE_ETHERNET_CSMACD;
+        bool wireless = item->IfType == IF_TYPE_IEEE80211;
+        if (item->OperStatus != IfOperStatusUp || (!ethernet && !wireless) ||
+            item->PhysicalAddressLength != 6)
+        {
+            continue;
+        }
+        RawAdapter adapter;
+        char name[512] = {};
+        WideCharToMultiByte(CP_UTF8, 0, item->FriendlyName, -1, name, (int)sizeof(name) - 1,
+                            nullptr, nullptr);
+        adapter.name = name;
+        adapter.guid = item->AdapterName;
+        adapter.wireless = wireless;
+        MIB_IF_ROW2 row = {};
+        row.InterfaceLuid = item->Luid;
+        adapter.hardware =
+            GetIfEntry2(&row) == NO_ERROR && row.InterfaceAndOperStatusFlags.HardwareInterface;
+        std::copy(item->PhysicalAddress, item->PhysicalAddress + 6, adapter.mac.begin());
+        const IP_ADAPTER_UNICAST_ADDRESS* address = item->FirstUnicastAddress;
+        if (address != nullptr)
+        {
+            const sockaddr_in* ipv4 = (const sockaddr_in*)address->Address.lpSockaddr;
+            adapter.ip = ntohl(ipv4->sin_addr.s_addr);
+            int prefix = address->OnLinkPrefixLength;
+            adapter.mask = prefix == 0 ? 0 : 0xFFFFFFFF << (32 - std::min(prefix, 32));
+        }
+        out.push_back(adapter);
+    }
+    std::stable_sort(out.begin(), out.end(), real_first);
+}
+
+static bool real_first(const RawAdapter& a, const RawAdapter& b)
+{
+    if (a.hardware != b.hardware)
+    {
+        return a.hardware;
+    }
+    return !a.wireless && b.wireless;
 }
