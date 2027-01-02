@@ -1,8 +1,8 @@
 #pragma once
 
-// The version of the trend tool: library, gui and cli together. Macros because app.rc needs
-// them too.
+// The version of the whole toolbox: every program shows this one. Macros because the .rc files
+// need them too.
 #define VERSION_MAJOR 0
-#define VERSION_MINOR 6
+#define VERSION_MINOR 12
 #define VERSION_PATCH 0
-#define VERSION_TEXT "0.6.0"
+#define VERSION_TEXT "0.12.0"

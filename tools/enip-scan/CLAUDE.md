@@ -40,8 +40,7 @@ Follow `D:\royal-git\dev-standards`: `principles/principles.md` always, `cpp/cpp
 - `.bat` files are CRLF; everything else is LF.
 
 ## Releases
-One release per version, tagged `enip-scan-v<version>`, with a zip of
-the release build and the README attached. The version lives in `src/version.hpp`.
+With the whole toolbox, see the repo's `CLAUDE.md`. The version is the toolbox's, in `library/src/version.hpp`.
 
 ## Layout and checks
 Reads every EtherNet/IP device in `devices.ini` once on Refresh and saves CSV snapshots.

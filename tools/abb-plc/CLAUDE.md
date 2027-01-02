@@ -38,5 +38,4 @@ the PLC on the network.
 - No real PLC is reachable from the dev machine. The owner runs it on site and sends the report.
 
 ## Releases
-Tag `ac500-card-v<version>`, zip `ac500-card-<version>.zip` holding a folder of that name with the
-exe and README. The version is in `src/version.hpp`.
+With the whole toolbox, see the repo's `CLAUDE.md`. The version is the toolbox's, in `library/src/version.hpp`.

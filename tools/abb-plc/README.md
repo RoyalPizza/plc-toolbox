@@ -27,7 +27,7 @@ against a simulator, not yet on a real PLC.
 
 ## Download
 
-Get `ac500-card` from the [releases](https://github.com/RoyalPizza/plc-toolbox/releases). Unzip and
+It is in the folder `ac500-card` of the [latest release](https://github.com/RoyalPizza/plc-toolbox/releases/latest). Unzip and
 run it; nothing to install.
 
 ## Requirements

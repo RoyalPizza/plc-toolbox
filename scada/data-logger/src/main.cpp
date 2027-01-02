@@ -1494,6 +1494,7 @@ static int command_alarms(const std::vector<std::string>& args)
 
 static int usage()
 {
+    log_output("datalogger %s\n", plc_version());
     log_output("%s", USAGE);
     return 1;
 }

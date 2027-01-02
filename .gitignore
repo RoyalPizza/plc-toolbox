@@ -49,3 +49,6 @@ __pycache__/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# release.bat puts the zip here.
+/release/

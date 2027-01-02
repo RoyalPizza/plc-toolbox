@@ -1,14 +1,33 @@
 # PLC Toolbox
 
-Tools for people who work on PLCs. The main one, **Suii** (推移, "change over time"), records PLC tags and trends them on a
-chart: a technician's tool for testing tags and watching a handful of signals, not a SCADA
-package.
+Small Windows programs for people who work on PLCs: trend tags, log them, find devices on the network, and see what is
+wrong with them. Single exe files, nothing to install.
 
-![Charts page: each tag in a lane of its own, on one time axis](docs/screenshots/charts.png)
+![Suii: a lane for each tag, with the values where the bar crosses them](docs/screenshots/charts.png)
 
-![Tags page: live values, with a box to write each one](docs/screenshots/tags.png)
+## Download
 
-## Features
+[The latest release](https://github.com/RoyalPizza/plc-toolbox/releases/latest) is one zip with all of it, a folder for each
+program.
+
+| Program | What it does | Changes anything? | Tried on real hardware? |
+| --- | --- | --- | --- |
+| [**Suii**](tools/suii/gui/README.md) (推移) | Records Allen-Bradley tags and trends them on a chart. [`suii-cli`](tools/suii/cli/README.md) is the same without a window | Only a tag you write | An earlier version connected to a real PLC and read its tags |
+| [Data logger](scada/data-logger/README.md) | Logs tens of thousands of tags to a SQLite file, with alarms, and feeds them to screens | No | No |
+| [enip-scan](tools/enip-scan/README.md) | EtherNet/IP diagnostics: port errors, rings, connections, POINT I/O | Only counters you reset | Earlier versions, yes |
+| [PLC Enet Tool](tools/enet-tool/README.md) | Finds EtherNet/IP devices and gives them an address (BOOTP/DHCP) | Yes: addresses | No |
+| [PROFINET Tool](tools/profinet-tool/README.md) | Finds PROFINET devices, shows what is wrong, gives one its name | Yes: what you set on a device | No |
+| [AC500 Card](tools/abb-plc/README.md) | What an ABB AC500 SD card would load, and where the PLC is on the network | No | No |
+| [plccheck](test/plccheck/README.md) | For a first try on an Allen-Bradley PLC: lists its tags, reads some in two ways, compares | No, unless told to | No |
+| [plcspeed](test/plcspeed/README.md) | How fast an Allen-Bradley PLC hands over tags | No | No |
+| [Station](test/station/README.md) | An example of an operator station, with its PLC code | Yes: its own UDT | No |
+
+**These are test versions.** What hasn't been tried on real hardware was tested on simulated devices. Start on something
+that isn't running.
+
+## Suii
+
+![Tags page: any part of a name finds a tag of the PLC](docs/screenshots/tags.png)
 
 - Talks to Allen-Bradley CompactLogix and ControlLogix over EtherNet/IP. Nothing from Rockwell
   needs to be installed. A simulated PLC is built in for trying it out.
@@ -20,28 +39,23 @@ package.
   together, live or over any part of the history. Drag over a stretch of time to zoom into it.
 - A bar through all charts shows the value where it crosses each line. Click to pin it.
 - Loads the PLC's list of tags, and finds one by any part of its name while you type.
-- Writes tags, and says so when the PLC refuses.
+- Writes tags, and says so when the PLC refuses. There is no confirmation.
 - Checks that every PLC answers and every tag exists.
-- `suii-cli.exe` does the same from the command line, and lists a PLC's tags with `suii-cli browse`.
-
-The repo also holds:
-
-| | |
-| --- | --- |
-| [`tools/`](tools/README.md) | Suii, and small one-off tools: EtherNet/IP diagnostics and commissioning, ABB AC500 SD cards, PROFINET device names. |
-| `scada/` | A SCADA HMI: library, editor, runtimes, CLI. |
-
-## Status
-
-Suii 0.6, a test version. The Allen-Bradley driver has connected to one real Logix processor
-and read its tags; long recordings and writes have only been tried on a fake one. Writing a tag
-changes the running PLC, with no confirmation.
 
 Not there yet: whole structures and strings, Siemens S7, Linux.
 
+## What else is in the repo
+
+| | |
+| --- | --- |
+| `library/` | The code all of them share: EtherNet/IP and CIP, bulk reading, PROFINET, and a virtual PLC for the simulators. |
+| `scada/` | A SCADA in the making: the data logger, the feed to its screens, and an HMI that is a design so far. |
+| `test/` | Tests and test tools. |
+
 ## Requirements
 
-- Windows 10 or later. The programs are single exe files that need nothing installed.
+- Windows 10 or later, 64-bit. The PROFINET Tool needs [Npcap](https://npcap.com); AC500 Card and PLC Enet Tool find more
+  with it.
 - To build: Visual Studio or its Build Tools with "Desktop development with C++", and git. The
   build scripts find the compiler themselves.
 
@@ -53,12 +67,12 @@ cd plc-toolbox
 build.bat release
 ```
 
-`build.bat` alone builds debug. Each folder also has its own `build.bat`; those of Suii in `tools\suii` need
+`build.bat` alone builds debug, and `release.bat` builds the zip of a release. Each folder also has its own `build.bat`; those of Suii in `tools\suii` need
 `library` built first, in the same configuration.
 
-## Running
+## Running Suii
 
-Suii is `tools\suii\gui\bin\suii.exe`:
+It is `tools\suii\gui\bin\suii.exe`:
 
 1. **File > New** and choose where to save the project.
 2. On **Tags**, press **Add PLC**. For Allen-Bradley the address is its IP, which means slot 0; add

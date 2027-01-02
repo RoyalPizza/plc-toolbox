@@ -1,11 +1,9 @@
 #pragma once
 
-// The program's version: written to the log at start, shown in About, and in the exe's file
-// properties (src/gui/app.rc).
+// The names in the log, in About, and in the exe's file properties (gui/app.rc). The version is that of
+// the whole toolbox.
 
-#define VERSION_MAJOR 0
-#define VERSION_MINOR 11
-#define VERSION_PATCH 1
-#define VERSION_TEXT "0.11.1"
+#include "../../../library/src/version.hpp"
+
 #define APP_NAME_TEXT "enip-scan"
 #define APP_COMPANY_TEXT "Royal Pizza"

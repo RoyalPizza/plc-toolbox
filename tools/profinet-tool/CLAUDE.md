@@ -25,5 +25,4 @@ Applies inside `tools/profinet-tool/`, and wins over the root `CLAUDE.md` here. 
 - Segoe UI, not the textbook font of Matsuri: a `1` must not look like an `l`.
 
 ## Releases
-Tag `profinet-tool-v<version>`, zip `profinet-tool-<version>.zip` holding a folder of that name with the exe, the
-simulator and README. The version is in `src/version.hpp`.
+With the whole toolbox, see the repo's `CLAUDE.md`. The version is the toolbox's, in `library/src/version.hpp`.
