@@ -29,12 +29,14 @@ enum class PretendKind
     FROZEN,
 };
 
+constexpr int64_t NOT_SEEN = -1;
+
 struct PretendScreen
 {
     ScreenData data;
     PretendKind kind = PretendKind::GOOD;
     std::vector<int> stamps; // tags with the time of their change
-    std::vector<int64_t> stamp_before;
+    std::vector<int64_t> stamp_before; // NOT_SEEN until an update brought it
     int64_t newest_us = 0;
     int64_t updated_us = 0;
     int64_t time_before_ms = 0;
@@ -237,7 +239,7 @@ static void look_at_list(PretendScreen& screen)
     {
         std::string().swap(tag.name);
     }
-    screen.stamp_before.assign(screen.stamps.size(), 0);
+    screen.stamp_before.assign(screen.stamps.size(), NOT_SEEN);
     screen.time_before_ms = 0;
 }
 
@@ -270,7 +272,7 @@ static void look_at_update(PretendScreen& screen, int64_t now_us, int64_t clock_
         if (stamp_us != screen.stamp_before[i])
         {
             wrong = wrong || stamp_us < screen.stamp_before[i];
-            if (counts && screen.stamp_before[i] != 0)
+            if (counts && screen.stamp_before[i] != NOT_SEEN)
             {
                 add_delay(delays, service_now_us - stamp_us);
             }
