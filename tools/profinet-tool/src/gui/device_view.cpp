@@ -335,7 +335,8 @@ void device_view_draw_adapter(DeviceView& view, float width)
                          (profinet_finding(view.pn) || profinet_changing(view.pn)));
     ImGui::SetNextItemWidth(width);
     std::string current =
-        view.adapters.empty() ? "No port connected" : adapter_text(view.open_adapter);
+        view.adapters.empty() ? "No port connected"
+                              : adapter_text(view.adapters[(size_t)view.selected_adapter]);
     if (ImGui::BeginCombo("##adapter", current.c_str()))
     {
         if (ImGui::IsWindowAppearing())
