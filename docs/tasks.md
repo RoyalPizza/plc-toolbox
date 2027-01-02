@@ -392,6 +392,8 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done
   - [x] **13c-5. Bulk reading.** `bulk.hpp` (§16): by symbol ID, UDTs taken apart, program changes
     noticed. Tested by `test/bulk`.
   - [x] **13c-6. Data logger.** `scada/data-logger`, `datalogger-design.md`.
+  - [x] **13c-7. Checking the library on site.** `test/plccheck`: lists, then reads picked tags two
+    ways and compares them, with a report and every byte. Against virtual PLCs so far.
   - [ ] **13c-4. All of it on a real processor.** The steps are in `handoff.md`.
   - [ ] **13d. Tag tool.** A new small app: connect, browse, read, write. On live tags
     (§14).

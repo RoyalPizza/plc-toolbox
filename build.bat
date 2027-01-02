@@ -25,6 +25,10 @@ rem  scripts. enet-tool always builds both debug and release.
 call "%~dp0scada\build.bat" %1
 if errorlevel 1 goto :failed
 
+rem  Goes along to a real PLC.
+call "%~dp0test\plccheck\build.bat" %1 no-tests
+if errorlevel 1 goto :failed
+
 call "%~dp0tools\enet-tool\build.bat"
 if errorlevel 1 goto :failed
 
@@ -39,6 +43,7 @@ echo [build] everything built.
 echo [build]   cli\bin\plc.exe
 echo [build]   gui\bin\suii.exe
 echo [build]   scada\*\bin\
+echo [build]   test\plccheck\bin\plccheck.exe
 echo [build]   tools\enet-tool\bin\
 echo [build]   tools\enip-scan\bin\enip-scan.exe
 echo [build]   tools\abb-plc\bin\ac500-card.exe

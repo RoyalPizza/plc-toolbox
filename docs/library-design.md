@@ -1058,6 +1058,7 @@ One program may hold several PLCs, each on a loopback address of its own. They s
 | `test/library/src/sim` (`library-sim`) | The library tests, and Suii's stress mode | 127.0.0.21 to .24 |
 | `test/station/src/plc` (`station-plc`) | The station | 127.0.0.25 |
 | `test/plcspeed/src/sim` (`plcspeed-sim`) | The speed test | 127.0.0.31 to .34 |
+| `test/plccheck/src/sim` (`plccheck-sim`) | The check of the library against a real PLC; its tests take .45 to .49 | 127.0.0.41 to .44 |
 
 There are no simulators in Python.
 

@@ -46,12 +46,16 @@ void vplc_destroy(Vplc* vplc); // closes every connection
 // that is taken or can't be one. An array of BOOL is refused: on a real processor it is DWORDs.
 int vplc_add_tag(Vplc* vplc, const char* name, int type, int count);
 
+// Makes an array one of two or three dimensions, third 0 for two: 12 elements as [3,4]. 0, or -1
+// when they do not multiply to its count.
+int vplc_set_dimensions(Vplc* vplc, int tag, int first, int second, int third);
+
 // A UDT, laid out as a real processor does it: members on their own boundaries, and BOOLs in
 // hidden SINT members. Add its members, then tags of it. A member's type is any of the above, or a
 // UDT that was made before this one. For an array of BOOL use VPLC_DWORD. Returns the type, or -1.
 int vplc_add_type(Vplc* vplc, const char* name);
-// A name with a colon ("AB:Embedded:I") makes a module's type: clients must read it, and anything
-// with one inside, member by member.
+// A name with a colon ("AB:Embedded:I") makes a module's type, and TIMER, COUNTER and CONTROL are
+// predefined ones: clients must read those, and anything with one inside, member by member.
 // The same for a UDT with a member that allows no access from outside.
 void vplc_set_secret_member(Vplc* vplc, int type);
 // 0, or -1: a name that is taken, or a type that a tag or another type already uses.
@@ -122,4 +126,17 @@ void vplc_set_no_change_markers(Vplc* vplc, bool none); // refuses class 0xAC
 void vplc_set_odd_marker_count(Vplc* vplc, bool odd);   // class 0xAC says it has 2 attributes and
                                                         // sends all 5, as printed in PM020 p. 55
 void vplc_set_locked(Vplc* vplc, bool locked);          // CPU Lock: class 0xAC answers 10
-void vplc_drop_clients(Vplc* vplc);                     // a pulled cable: closes every socket
+void vplc_set_stuck_markers(Vplc* vplc, bool stuck); // class 0xAC says the same whatever changes
+void vplc_set_status_word(Vplc* vplc,
+                          unsigned word); // the Identity's, whatever the mode; 0 for none
+
+// Two tags of one type, each read under the other's number: what a client sees that did not notice
+// a download. By name they are right. -1 and -1 for none.
+void vplc_set_crossed_tags(Vplc* vplc, int tag, int other);
+
+// Clients that ask for the type's definition are refused.
+void vplc_set_no_definition(Vplc* vplc, int type, bool none);
+
+// The type's definition gives its first two plain members of one size each other's place.
+void vplc_set_wrong_definition(Vplc* vplc, int type, bool wrong);
+void vplc_drop_clients(Vplc* vplc); // a pulled cable: closes every socket

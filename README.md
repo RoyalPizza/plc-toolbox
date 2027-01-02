@@ -90,6 +90,7 @@ Each folder in `test` has a `build.bat`; build `library` first, in the same conf
 | `test\bulk` | Tests and measurements of the bulk reader, for programs that poll tens of thousands of tags. |
 | [`test\station`](test/station/README.md) | A small operator station that shows how an app uses the library, with a simulated PLC. |
 | [`test\plcspeed`](test/plcspeed/README.md) | How fast a real processor hands over tags. Only reads. |
+| [`test\plccheck`](test/plccheck/README.md) | Checks the library against a real processor: every kind of tag, read two ways and compared. Only reads. |
 | `test\abprobe` | A read-only check of a real processor. |
 
 ## Docs

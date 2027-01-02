@@ -114,6 +114,8 @@ constexpr unsigned SYMBOL_PROGRAM = 0x1068;
 // Template instances: user types are 100 to EFF, predefined ones above [PM020, step 2].
 constexpr unsigned FIRST_TEMPLATE = 0x100;
 constexpr unsigned LAST_TEMPLATE = 0xEFF;
+constexpr unsigned PREDEFINED_TEMPLATE = 0xF81; // ours: only that it is past LAST_TEMPLATE counts
+constexpr const char* PREDEFINED[3] = { "control", "counter", "timer" };
 constexpr unsigned STRING_TEMPLATE = 0xFCE; // its handle too
 constexpr unsigned NO_TEMPLATE = 0xF00;     // for "Station" of tags named "Station.xxx"
 constexpr unsigned STRUCTURE_TAG = 0x02A0;  // goes before the handle
@@ -184,6 +186,8 @@ struct VplcStructureType
     unsigned instance;
     bool changed;    // in this download
     bool has_secret; // a member with External Access None
+    bool wrong_definition;
+    bool no_definition;
 };
 
 struct VplcTag
@@ -192,6 +196,7 @@ struct VplcTag
     bool removed;
     int type;
     int count;
+    int dimensions[3]; // all zero for one that is not set apart
     bool read_only;
     bool secret; // no reading it either
     Bytes data;  // as it goes over the wire, but a BOOL is 0 or 1
@@ -280,6 +285,9 @@ struct Vplc
     bool no_change_markers;
     bool odd_marker_count;
     bool locked;
+    bool stuck_markers;
+    unsigned status_word; // 0 to go by the mode
+    int crossed[2];       // tags, -1 for none
 
     int listener;
     SOCKET udp;
@@ -378,6 +386,7 @@ static const VplcStructureType* find_template(const Vplc* vplc, unsigned instanc
 static void answer_program_browse(const Vplc* vplc, const std::string& program, unsigned instance,
                                   VplcReader body, int room, Bytes& out);
 static bool never_whole(const Vplc* vplc, int type);
+static int dimension_count(const Vplc* vplc, const VplcSymbol& symbol);
 
 // ---------------------------------------------------------------------------
 //  The program's side.
@@ -389,6 +398,7 @@ Vplc* vplc_create()
     vplc->listener = -1;
     vplc->udp = INVALID_SOCKET;
     vplc->connection_limit = DEFAULT_CONNECTION_LIMIT;
+    vplc->crossed[0] = vplc->crossed[1] = -1;
 
     VplcStructureType string = {};
     string.name = "STRING";
@@ -455,6 +465,20 @@ int vplc_add_tag(Vplc* vplc, const char* name, int type, int count)
     return index;
 }
 
+int vplc_set_dimensions(Vplc* vplc, int tag, int first, int second, int third)
+{
+    if (tag < 0 || tag >= (int)vplc->tags.size() || first < 1 || second < 1 || third < 0 ||
+        (int64_t)first * second * std::max(third, 1) != vplc->tags[tag].count)
+    {
+        plc_set_error("those dimensions do not fit the array");
+        return -1;
+    }
+    vplc->tags[tag].dimensions[0] = first;
+    vplc->tags[tag].dimensions[1] = second;
+    vplc->tags[tag].dimensions[2] = third;
+    return 0;
+}
+
 void vplc_set_secret_member(Vplc* vplc, int type)
 {
     int index = type - FIRST_TYPE;
@@ -505,6 +529,13 @@ int vplc_add_type(Vplc* vplc, const char* name)
     {
         plc_set_error("type '%s': there are too many types", name);
         return -1;
+    }
+    for (int i = 0; i < 3; i++)
+    {
+        if (lower_case(name) == PREDEFINED[i])
+        {
+            structure.instance = PREDEFINED_TEMPLATE + (unsigned)i;
+        }
     }
     vplc->types.push_back(structure);
     vplc->type_changes++;
@@ -964,6 +995,40 @@ void vplc_set_locked(Vplc* vplc, bool locked)
     vplc->locked = locked;
 }
 
+void vplc_set_stuck_markers(Vplc* vplc, bool stuck)
+{
+    vplc->stuck_markers = stuck;
+}
+
+void vplc_set_status_word(Vplc* vplc, unsigned word)
+{
+    vplc->status_word = word;
+}
+
+void vplc_set_crossed_tags(Vplc* vplc, int tag, int other)
+{
+    vplc->crossed[0] = tag;
+    vplc->crossed[1] = other;
+}
+
+void vplc_set_no_definition(Vplc* vplc, int type, bool none)
+{
+    VplcStructureType* structure = structure_type(vplc, type);
+    if (structure != nullptr)
+    {
+        structure->no_definition = none;
+    }
+}
+
+void vplc_set_wrong_definition(Vplc* vplc, int type, bool wrong)
+{
+    VplcStructureType* structure = structure_type(vplc, type);
+    if (structure != nullptr)
+    {
+        structure->wrong_definition = wrong;
+    }
+}
+
 void vplc_drop_clients(Vplc* vplc)
 {
     for (const VplcClient& client : vplc->clients)
@@ -1229,11 +1294,33 @@ static const VplcMember* find_member(const VplcStructureType& structure, const s
 static Bytes template_data(const Vplc* vplc, const VplcStructureType& structure)
 {
     Bytes out;
-    for (const VplcMember& member : structure.members)
+    int swapped[2] = { -1, -1 }; // members that are given each other's place
+    for (size_t i = 0; i < structure.members.size() && structure.wrong_definition; i++)
     {
+        const VplcMember& member = structure.members[i];
+        if (member.hidden || member.type == TAG_BOOL || member.count > 0 || swapped[1] >= 0)
+        {
+            continue;
+        }
+        if (swapped[0] < 0)
+        {
+            swapped[0] = (int)i;
+        }
+        else if (structure.members[swapped[0]].type == member.type)
+        {
+            swapped[1] = (int)i;
+        }
+    }
+    for (size_t i = 0; i < structure.members.size(); i++)
+    {
+        const VplcMember& member = structure.members[i];
+        int from = swapped[1] < 0         ? (int)i
+                   : (int)i == swapped[0] ? swapped[1]
+                   : (int)i == swapped[1] ? swapped[0]
+                                          : (int)i;
         put(out, (unsigned)(member.count > 0 ? member.count : member.bit), 2);
         put(out, type_word(vplc, member.type) | (member.count > 0 ? SYMBOL_ONE_DIMENSION : 0), 2);
-        put(out, (unsigned)member.offset, 4);
+        put(out, (unsigned)structure.members[from].offset, 4);
     }
     // A UDT's name is followed by ";n" and more that means nothing to a client; a predefined one's
     // is not.
@@ -1554,7 +1641,10 @@ static VplcPlace find_from_symbol(const Vplc* vplc, const VplcTarget& target)
     const VplcSymbol& symbol = vplc->symbols[found->second];
     if (symbol.tag >= 0)
     {
-        return walk(vplc, symbol.tag, target.steps, 0);
+        int tag = symbol.tag == vplc->crossed[0]   ? vplc->crossed[1]
+                  : symbol.tag == vplc->crossed[1] ? vplc->crossed[0]
+                                                   : symbol.tag;
+        return walk(vplc, tag, target.steps, 0);
     }
     std::vector<VplcStep> steps = { VplcStep{ lower_case(symbol.name), 0 } };
     steps.insert(steps.end(), target.steps.begin(), target.steps.end());
@@ -1569,6 +1659,23 @@ static VplcPlace walk(const Vplc* vplc, int tag, const std::vector<VplcStep>& st
     place.count = vplc->tags[tag].count;
     place.bit = -1;
     bool array = place.count > 1;
+    const int* dimensions = vplc->tags[tag].dimensions;
+    if (dimensions[1] != 0 && at < steps.size() && steps[at].name.empty())
+    {
+        int element = 0;
+        for (int d = 0; d < 3 && dimensions[d] != 0; d++, at++)
+        {
+            if (at >= steps.size() || !steps[at].name.empty() ||
+                steps[at].index >= (unsigned)dimensions[d])
+            {
+                return nowhere(PATH_UNKNOWN);
+            }
+            element = element * dimensions[d] + (int)steps[at].index;
+        }
+        place.offset = (int64_t)element * type_size(vplc, place.type);
+        place.count -= element;
+        place.indexed = true;
+    }
     for (; at < steps.size(); at++)
     {
         const VplcStep& step = steps[at];
@@ -1857,6 +1964,10 @@ static void answer_frame(Vplc* vplc, VplcClient& client, VplcReader frame)
 
 static unsigned identity_status(const Vplc* vplc)
 {
+    if (vplc->status_word != 0)
+    {
+        return vplc->status_word;
+    }
     switch (vplc->mode)
     {
         case VplcMode::RUN:
@@ -2290,25 +2401,28 @@ static bool put_attribute(const Vplc* vplc, const VplcTarget& target, unsigned a
         // What each marker follows is not documented. Here they differ, so that a client which
         // looks at only some of them is caught out.
         case CLASS_CHANGES:
+        {
+            unsigned moves = vplc->stuck_markers ? 0u : 1u;
             switch (attribute)
             {
                 case 1:
                     put(out, 5, 2);
                     return true;
                 case 2:
-                    put(out, 1 + vplc->download_changes, 2);
+                    put(out, 1 + moves * vplc->download_changes, 2);
                     return true;
                 case 3:
-                    put(out, 0xC580B203 + vplc->tag_changes * 0x01000193, 4);
+                    put(out, 0xC580B203 + moves * vplc->tag_changes * 0x01000193, 4);
                     return true;
                 case 4:
-                    put(out, 0xC580B203 + vplc->download_changes * 0x01000193, 4);
+                    put(out, 0xC580B203 + moves * vplc->download_changes * 0x01000193, 4);
                     return true;
                 case 10:
-                    put(out, 0xB847DEF8 + vplc->type_changes * 0x01000193, 4);
+                    put(out, 0xB847DEF8 + moves * vplc->type_changes * 0x01000193, 4);
                     return true;
             }
             return false;
+        }
     }
     return false;
 }
@@ -2323,6 +2437,11 @@ static void answer_read_template(const Vplc* vplc, unsigned instance, VplcReader
     if (structure == nullptr)
     {
         put_status(out, READ_TAG, PATH_UNKNOWN, -1);
+        return;
+    }
+    if (structure->no_definition)
+    {
+        put_status(out, READ_TAG, PRIVILEGE_VIOLATION, -1);
         return;
     }
     if (!body.ok)
@@ -2500,6 +2619,15 @@ static void answer_write(Vplc* vplc, const VplcPlace& place, VplcReader body, By
     }
 }
 
+static int dimension_count(const Vplc* vplc, const VplcSymbol& symbol)
+{
+    if (symbol.tag < 0 || vplc->tags[symbol.tag].dimensions[1] == 0)
+    {
+        return 1;
+    }
+    return vplc->tags[symbol.tag].dimensions[2] == 0 ? 2 : 3;
+}
+
 static bool put_symbol_attribute(const Vplc* vplc, const VplcSymbol& symbol, unsigned attribute,
                                  Bytes& out)
 {
@@ -2513,13 +2641,22 @@ static bool put_symbol_attribute(const Vplc* vplc, const VplcSymbol& symbol, uns
         case 2:
             put(out,
                 (tag != nullptr ? type_word(vplc, tag->type) : symbol.type) |
-                    (symbol.array ? SYMBOL_ONE_DIMENSION : 0),
+                    (symbol.array ? SYMBOL_ONE_DIMENSION * (unsigned)dimension_count(vplc, symbol)
+                                  : 0),
                 2);
             return true;
         case 7: // bytes in an element
             put(out, tag != nullptr ? (unsigned)type_size(vplc, tag->type) : 0, 2);
             return true;
         case 8: // elements in each of three dimensions
+            if (tag != nullptr && dimension_count(vplc, symbol) > 1)
+            {
+                for (int size : tag->dimensions)
+                {
+                    put(out, (unsigned)size, 4);
+                }
+                return true;
+            }
             put(out, tag != nullptr && symbol.array ? (unsigned)tag->count : 0, 4);
             put(out, 0, 4);
             put(out, 0, 4);
@@ -2581,7 +2718,10 @@ static bool never_whole(const Vplc* vplc, int type)
         return false;
     }
     const VplcStructureType& structure = vplc->types[index];
-    bool found = structure.has_secret || structure.name.find(':') != std::string::npos;
+    bool predefined =
+        structure.instance >= PREDEFINED_TEMPLATE && structure.instance < PREDEFINED_TEMPLATE + 3;
+    bool found =
+        structure.has_secret || predefined || structure.name.find(':') != std::string::npos;
     for (const VplcMember& member : structure.members)
     {
         found = found || never_whole(vplc, member.type);
