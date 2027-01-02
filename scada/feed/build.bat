@@ -6,8 +6,8 @@ rem      its tests, and runs them:  scada\feed\bin\feed-tests.exe
 rem      the pretend screens:       scada\feed\bin\screen-sim.exe
 rem      a made-up service:         scada\feed\bin\feed-stand-in.exe
 rem      what measures them:        scada\feed\bin\feed-bench.exe
-rem      PLCs, and what compares the two designs with the real programs:
-rem                                 scada\feed\bin\feed-plcs.exe, scada-compare.exe
+rem      PLCs, and what measures and tests the data logger with its screens:
+rem                                 scada\feed\bin\feed-plcs.exe, serve-bench.exe, serve-tests.exe
 rem  A program that serves screens compiles src\feed.cpp and src\messages.cpp itself.
 rem  Requires library\obj\plc.lib to exist already, in the same configuration.
 rem  Usage:  build.bat [debug|release|asan] [no-tests]
@@ -52,9 +52,12 @@ link %PLC_LDFLAGS% /OUT:bin\feed-bench.exe /PDB:obj\feed-bench.pdb /ILK:obj\feed
 if not "%errorlevel%"=="0" exit /b 1
 link %PLC_LDFLAGS% /OUT:bin\feed-plcs.exe /PDB:obj\feed-plcs.pdb /ILK:obj\feed-plcs.ilk obj\plc_sim.obj obj\messages.obj obj\bench_link.obj %LIBS%
 if not "%errorlevel%"=="0" exit /b 1
-link %PLC_LDFLAGS% /OUT:bin\scada-compare.exe /PDB:obj\scada-compare.pdb /ILK:obj\scada-compare.ilk obj\compare.obj obj\bench_tools.obj obj\messages.obj obj\bench_link.obj %LIBS%
+link %PLC_LDFLAGS% /OUT:bin\serve-bench.exe /PDB:obj\serve-bench.pdb /ILK:obj\serve-bench.ilk obj\serve_bench.obj obj\bench_tools.obj obj\messages.obj obj\bench_link.obj %LIBS%
 if not "%errorlevel%"=="0" exit /b 1
 link %PLC_LDFLAGS% /OUT:bin\feed-tests.exe /PDB:obj\feed-tests.pdb /ILK:obj\feed-tests.ilk obj\feed_tests.obj obj\feed.obj %SCREENS% %LIBS%
+if not "%errorlevel%"=="0" exit /b 1
+
+link %PLC_LDFLAGS% /OUT:bin\serve-tests.exe /PDB:obj\serve-tests.pdb /ILK:obj\serve-tests.ilk obj\serve_tests.obj obj\bench_tools.obj obj\bench_link.obj obj\screen.obj obj\messages.obj %LIBS%
 if not "%errorlevel%"=="0" exit /b 1
 
 if /i "%~2"=="no-tests" goto done

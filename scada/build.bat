@@ -51,8 +51,6 @@ call :build_one data-logger
 if errorlevel 1 goto failed
 call "%HMI_ROOT%\feed\build.bat" %HMI_CONFIG% no-tests
 if errorlevel 1 goto failed
-call :build_one relay
-if errorlevel 1 goto failed
 
 echo.
 echo === Build succeeded [%HMI_CONFIG%] ===

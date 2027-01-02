@@ -90,7 +90,9 @@ int main(int argc, char** argv)
     if ((argc == 4 || no_history || percent > 0) && strcmp(argv[1], "measure") == 0)
     {
         return measure(atoi(argv[2]), atoi(argv[3]), !no_history,
-                       all_change ? 100 : percent > 0 ? percent : 10);
+                       all_change    ? 100
+                       : percent > 0 ? percent
+                                     : 10);
     }
     if (argc == 3 && strcmp(argv[1], "soak") == 0)
     {

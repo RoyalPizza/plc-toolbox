@@ -1,7 +1,8 @@
 # The service and its screens — Design
 
-How the data logger sends live values and active alarms to screens. On the branch `scada-service`. Settled
-with the owner on 2027-01-01 unless marked **(our choice)**. Where it comes from: `backlog.md` §14.
+How the data logger sends live values and active alarms to screens. Settled with the owner on 2027-01-01 unless
+marked **(our choice)**, and on 2027-01-02 that the logger does it itself: **design 1**. The other way, a service
+between the two, is in `scada-design-2.md`. Where it comes from: `backlog.md` §14.
 
 ## S1. What it is
 
@@ -50,47 +51,21 @@ Little-endian. Each begins with its size in bytes (4) and its kind (1). To the b
 - Nothing at all for 10 seconds: it closes the connection and connects again. A service whose computer died or
   whose cable was pulled never says goodbye. Bytes of a large message on a slow link count as something.
 - The logger's port is taken or not there yet when it starts: it logs, and tries the port again every 5 seconds.
-- The relay (S5) finds a round older than 3.5 seconds when it starts: nothing is live, and it says to turn on
-  `save-live`.
 - **Known:** an update that took over 3 seconds to arrive, on a very slow link, is shown as live.
 - Everything from the network is taken as hostile, on both sides.
 
-## S5. Two designs, to be compared
+## S5. In the data logger
 
-Both are built; the numbers are in S11. The owner chooses, and the other goes.
-
-- **1, direct:** screens connect to the data logger (S1 to S4).
-- **2, a service in between:** a small program of its own reads the logger's SQLite file, keeps the values in
-  memory, and sends the same messages to the screens. It is the only reason for which such a program would be
-  worth it, perhaps with OPC on top later. No OPC in this test.
-
-Both speak S4, so the same pretend screens test both, and the code that feeds screens is one file used by
-both programs.
-
-**The delay of design 2.** Read once a second, written once a second and sent once a second, each at its own
-moment, a value can be two seconds late or more. So nothing runs on a clock of its own: the logger writes when
-a round of reading is done, the service in between looks every few milliseconds whether the file changed
-(`PRAGMA data_version`, which costs next to nothing and needs no pipe), and reads and sends at once. **(our
-choice)** Design 1 sends when a round is done as well. What is left of the delay is measured.
+Turned on by `datalogger serve <file> <port>`; the code is `scada/data-logger/src/serve.cpp`.
 
 **When a round is done. (our choice)** Every PLC with the same rate begins its round at the same moment, on whole
 multiples of the rate. When all have answered, that is the moment, once a second. A PLC that is away is not
 waited for, and one that is slow for half a second at most: its values then come with the next update.
 
-**How they are built**
-
-| | 1, direct | 2, a service in between |
-| --- | --- | --- |
-| Turned on by | `datalogger serve <file> <port>` | `datalogger save-live <file> 1`, and `relay <file>` |
-| Code | `scada/data-logger/src/serve.cpp` | `scada/relay/src/main.cpp`, and the marks in `serve.cpp` |
-| How things are now is saved | every 60 s and at a clean stop, `save-live` | every second, it is how the values get across |
-| The logger dies | the connections close at once, and every screen knows | the relay sees no sign of life for 3.5 s, and tells the screens that nothing is live |
-| The service dies | the same: it is the logger | the connections close, logging goes on |
-
-- In design 1 the screens come first and the file after, in the next pass of the loop.
-- In design 2 the logger writes `live_round` in `meta` when a round is whole in the file, and `live_list`, which
-  changes whenever there are other values. The relay reads only whole rounds, each in one view of the file.
-- In design 2 the relay can also be on for a logger that has a port: both can run at once, and the test does that.
+- The screens come first and the file after, in the next pass of the loop.
+- How things are now is saved every 60 s and at a clean stop, or as `save-live` says: nobody needs it from the
+  file. History and alarms are written as always.
+- When the logger stops, the connections close and every screen knows. Nothing is live until it runs again.
 
 ## S6. The pretend screens
 
@@ -106,7 +81,7 @@ this one runs for somebody else. It takes only the commands of this test, nothin
 ## S7. What is measured
 
 5, 20 and 50 screens (most sites have about 5; 20 is a lot; 50 is overkill), with 20,000, 50,000, **100,000**
-and 300,000 values, a tenth of them changing every second. 100,000 is the one that counts. For each design:
+and 300,000 values, a tenth of them changing every second. 100,000 is the one that counts. 
 
 - the delay from the moment a value changes in the simulated PLC to the moment a screen has it: usual and
   worst. Between two computers only with their clocks compared first, over the same connection;
@@ -115,7 +90,7 @@ and 300,000 values, a tenth of them changing every second. 100,000 is the one th
 - one slow and one frozen screen: does anybody else notice;
 - the service stopped and started again: how long until every screen is right.
 
-`scada-compare.exe` does it, with the real programs. Every value of its simulated PLCs is the time at which it
+`serve-bench.exe` does it, with the real programs. Every value of its simulated PLCs is the time at which it
 last changed, so the delay of every single change is counted, from the PLC to the screen.
 
 First on one computer, then over a real network between two.
@@ -125,15 +100,15 @@ carries. Updates are skipped then, and nothing else may suffer.
 
 ## S8. The files
 
-`scada/feed/`, a folder of its own, because both designs use it:
+`scada/feed/`, a folder of its own: the service's side and the screen's side are both in it.
 
 | | |
 | --- | --- |
 | `src/feed.hpp`, `.cpp` | The service's side: the port, the screens, packing. Knows nothing of SQLite, PLCs or the logger |
 | `src/messages.hpp`, `.cpp` | The bytes of S4, for both sides |
 | `src/screen.hpp`, `.cpp` | A screen's side: connects, takes the list and the updates, checks them. The real screens will use it too |
-| `src/sim/` | `screen-sim`, `feed-stand-in` (a service with made-up values) and `feed-bench`, which conducts them; `feed-plcs` (simulated PLCs) and `scada-compare`, which conducts the real programs |
-| `src/tests/` | `feed-tests` |
+| `src/sim/` | `screen-sim`, `feed-stand-in` (a service with made-up values) and `feed-bench`, which conducts them; `feed-plcs` (simulated PLCs) and `serve-bench`, which conducts the real programs |
+| `src/tests/` | `feed-tests`, and `serve-tests` with the real programs |
 
 A program that serves screens compiles `feed.cpp` and `messages.cpp` itself. `library/src/net.hpp` gained a
 send that does not wait and a sleep on any number of sockets.
@@ -184,4 +159,18 @@ is not in it.
 - **Started again:** 20 screens with 100,000 values are right 0.2 s after the service starts, when their next
   knock comes soon. They knock once a second.
 
-The two designs with the real programs: S11. A real network is not measured yet.
+## S11. With the real programs, 2027-01-02
+
+Simulated PLCs, the data logger and pretend screens on one laptop, loopback, release build, 15 seconds each. A tenth
+of 100,000 values changes every second. The delay is from the change in the PLC to the screen; half a second of it
+is the wait for the next reading.
+
+| Screens | Core | Delay usual | worst | Written to disk a day |
+| --- | --- | --- | --- | --- |
+| 5 | 2.7 % | 525 ms | 1.06 s | 54 GB |
+| 20 | 3.4 % | 534 ms | 1.07 s | 55 GB |
+| 50 | 4.5 % | 545 ms | 1.09 s | 54 GB |
+
+- 223 MB of memory in so short a run; an hour of new rows takes more (`scada-sizing.md`).
+- No wrong value, no lost update. Killed and started again: no change missing but the gap itself.
+- A real network, and a second computer, are not measured yet.

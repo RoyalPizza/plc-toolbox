@@ -375,3 +375,8 @@ values are kept is a setting in the logger's file, and stopping the logger to ch
 
 **Settled 2027-01-01 (the station):** Clear stays a plain bool. The PLC reads it and wipes the number, and the
 station sees that on its next read. It is a test app; no `ClearNumber`.
+
+**Settled 2027-01-02 (how the HMI screens get their values):** design 1. They connect to the data logger, which
+sends every value to every screen once a second (`scada-service-design.md`). Design 2, a second service that reads
+the SQLite file, is written down in `scada-design-2.md` in case we want to change; its code is under the git tag
+`scada-design-2`.

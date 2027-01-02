@@ -10,7 +10,7 @@
 #include <algorithm>
 
 constexpr int BEAT_MS = 1000;
-constexpr int LATE_MS = 500;          // after which the beat does not wait for a slow PLC
+constexpr int LATE_MS = 500; // after which the beat does not wait for a slow PLC
 constexpr int LONGEST_SLEEP_MS = 250;
 constexpr int SETTLE_BEATS = 10;
 constexpr int OPEN_AGAIN_MS = 5000;
@@ -104,8 +104,6 @@ void serve_after(Serve& serve, Logger& logger)
         logger.live_now = false;
         serve.saving = false;
         serve.rounds++;
-        store_mark_round(logger.store, plc_wall_ms(),
-                         logger.store.run_id * 1000000 + logger.list_changes);
     }
     open_again(serve, now_ms);
     serve.more = serve.feed != nullptr && feed_tick(serve.feed);

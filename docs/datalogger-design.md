@@ -277,7 +277,7 @@ SQLite in WAL mode, so that others can read it while the logger writes. Times ar
 
 | Table | Holds |
 | --- | --- |
-| `meta` | `kind` = `datalogger`, `schema_version` = 3, `keep_days` and `keep_alarm_days` (0: for ever). When set: `serve_port`, `serve_address`, `live_seconds`. Written at the end of a round while `live_seconds` is above 0: `live_round`, when that was, and `live_list`, which changes when there are other values. |
+| `meta` | `kind` = `datalogger`, `schema_version` = 3, `keep_days` and `keep_alarm_days` (0: for ever). When set: `serve_port`, `serve_address`, `live_seconds`. Files of 2027-01-01 can also have `live_round` and `live_list`, which nothing uses any more. |
 | `plcs` | name, address, and how busy its connection is in percent. |
 | `groups` | PLC, name, `period_ms`. |
 | `tags` | group, the name as it was added, its `type` as last seen in the PLC (`DINT`, `DINT[200]`, a UDT's name; the logger fills it in), its `status`, and the `error` with it. |

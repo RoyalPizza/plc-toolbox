@@ -8,8 +8,8 @@ State on 2027-01-02, morning. Delete this file when nothing in it is open.
 
 - The data logger is finished and on `main`. Test kit **0.2.1** is released for the first real PLC. Do not take
   0.2.0: it may not read a UDT with BOOLs in it from a real one.
-- Two ways to feed HMI screens are built and measured on the branch `scada-service`. **The owner chooses; merge
-  neither before.**
+- The HMI screens get their values from the data logger itself (design 1, chosen on 2027-01-02). It is on `main`.
+  The other way is in `scada-design-2.md`. The branch `scada-service` is merged, and no longer needed.
 - Nothing is running in the background, and nothing is half done on `main`.
 
 How to work with the owner, learned the hard way that day: say what is running and how long it takes; stop
@@ -25,8 +25,7 @@ What was wrong and is fixed, with a test for each where one could be made:
 - **Data logger:** `count` took a wrong time for a right one.
 - **Suii 0.5.2** has the library's fixes. `enip-scan` and AC500 Card used a whole processor core while minimized:
   fixed on `main`, no release made.
-- **Branch `scada-service`:** a screen now connects again after 10 s of silence, the logger tries again when its
-  port was taken, and the relay no longer passes old values on as live.
+- **Screens** connect again after 10 s of silence, and the logger tries again when its port was taken.
 
 Known and not fixed:
 

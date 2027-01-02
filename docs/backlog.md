@@ -22,7 +22,7 @@ owner has not seen it), **done**.
 | 13 | Counters, from the history | review |
 | 15 | The service reads the wear of its own SSD and raises an alarm | idea |
 | 8 | An app to set up the data logger | idea |
-| 14 | How the SCADA's programs fit together: one service, and screens that talk to it | design talk |
+| 14 | How the SCADA's programs fit together: one service, and screens that talk to it | feeding the screens: done. The rest: design talk |
 | 5 | SCADA: screens, colours, editor, runtime | idea, the owner will explain |
 
 ## 1. The library under an app
@@ -150,7 +150,9 @@ To find out on a real PLC: what a tag with External Access None looks like. Prob
 - If reports over many counters and months turn out slow: hourly totals, then.
 - Open: does any counter count down on purpose? For those only a drop to zero would be a reset.
 
-## 14. How the SCADA's programs fit together (design talk, nothing to build yet)
+## 14. How the SCADA's programs fit together (design talk)
+
+**Settled 2027-01-02: the screens connect to the data logger** (`scada-service-design.md`). Built.
 
 Agreed so far:
 

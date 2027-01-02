@@ -868,31 +868,6 @@ bool store_set_live_seconds(Store& store, int seconds)
     return set_meta(store, "live_seconds", seconds);
 }
 
-bool store_mark_round(Store& store, int64_t round, int64_t list)
-{
-    sqlite3_stmt* statement = prepare(store, "INSERT OR REPLACE INTO meta (key, value) VALUES "
-                                             "('live_round', ?1), ('live_list', ?2)");
-    sqlite3_bind_int64(statement, 1, round);
-    sqlite3_bind_int64(statement, 2, list);
-    sqlite3_step(statement);
-    return finish(store, statement);
-}
-
-bool store_read_round(Store& store, int64_t& round, int64_t& list)
-{
-    round = 0;
-    list = 0;
-    sqlite3_stmt* statement =
-        prepare(store, "SELECT (SELECT value FROM meta WHERE key = 'live_round'), "
-                       "(SELECT value FROM meta WHERE key = 'live_list')");
-    if (sqlite3_step(statement) == SQLITE_ROW)
-    {
-        round = sqlite3_column_int64(statement, 0);
-        list = sqlite3_column_int64(statement, 1);
-    }
-    return finish(store, statement);
-}
-
 static bool set_meta(Store& store, const char* key, int value)
 {
     sqlite3_stmt* statement =

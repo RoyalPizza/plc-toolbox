@@ -2717,8 +2717,8 @@ static int measure_size(int values, int percent)
         "INSERT INTO points (id, plc_id, name, type) SELECT id, 1, name, 1 FROM tags;"
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < " +
         std::to_string(old_rows + KEPT_ROWS) +
-        ") INSERT INTO tag_values_history SELECT p.id, CASE WHEN i <= " + std::to_string(old_rows) +
-        " THEN " + std::to_string(now_ms - 32 * 86400000LL) + " ELSE " +
+        ") INSERT INTO tag_values_history SELECT p.id, CASE WHEN i <= " +
+        std::to_string(old_rows) + " THEN " + std::to_string(now_ms - 32 * 86400000LL) + " ELSE " +
         std::to_string(now_ms - 20 * 86400000LL) +
         " END + 10000 * i, 1, 1, CASE WHEN p.id % 2 THEN 20.0 + i * 0.137 ELSE 100000 + i END "
         "FROM points p CROSS JOIN n;"
