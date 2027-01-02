@@ -16,6 +16,8 @@ $Rockwell = "https://literature.rockwellautomation.com/idc/groups/literature/doc
 $OpENer   = "https://raw.githubusercontent.com/EIPStackGroup/OpENer/master"
 $Abb      = "https://search.abb.com/library/Download.aspx?LanguageCode=en&DocumentPartId=&Action=Launch&DocumentID="
 $Wshark   = "https://raw.githubusercontent.com/wireshark/wireshark/master/epan/dissectors"
+$WsharkPn = "https://raw.githubusercontent.com/wireshark/wireshark/master/plugins/epan/profinet"
+$Siemens  = "https://cache.industry.siemens.com/dl/files"
 
 # Folder under docs\downloaded\, file name, URL.
 $Files = @(
@@ -46,6 +48,13 @@ $Files = @(
     @("abb", "AC500_V3_System_Manual_3ADR011074.pdf", "$Abb3ADR011074"),
     @("abb", "AC500-S_Safety_User_Manual_V1.3.2_3ADR025091M0212.pdf", "$Abb3ADR025091M0212"),
 
+    @("siemens", "PROFINET_with_STEP7_V18_49948856.pdf", "$Siemens/856/49948856/att_897210/v1/profinet_step7_v18_function_manual_en-US_en-US.pdf"),
+    @("siemens", "Communication_Function_Manual_109767623.pdf", "$Siemens/623/109767623/att_986633/v1/Communication_Fct_en-US.pdf"),
+    @("siemens", "PNIO_DevKits_Interface_V4.7.0_109782249.pdf", "$Siemens/249/109782249/att_1040117/v1/Interface_Description_PN_IO_DevKits_V4.7.0.pdf"),
+    @("siemens", "PRONETA_V3.2_67460624.pdf", "$Siemens/624/67460624/att_1072470/v1/PRONETA_Documentation_V3_2_en.pdf"),
+
+    @("rfc", "rfc826.txt",  "https://www.rfc-editor.org/rfc/rfc826.txt"),
+    @("rfc", "rfc5227.txt", "https://www.rfc-editor.org/rfc/rfc5227.txt"),
     @("rfc", "rfc894.txt",  "https://www.rfc-editor.org/rfc/rfc894.txt"),
     @("rfc", "rfc919.txt",  "https://www.rfc-editor.org/rfc/rfc919.txt"),
     @("rfc", "rfc922.txt",  "https://www.rfc-editor.org/rfc/rfc922.txt"),
@@ -77,6 +86,8 @@ $Files = @(
     @("wireshark", "packet-dhcp.c", "$Wshark/packet-dhcp.c"),
     @("wireshark", "packet-enip.c", "$Wshark/packet-enip.c"),
     @("wireshark", "packet-enip.h", "$Wshark/packet-enip.h"),
+    @("wireshark", "packet-pn-dcp.c", "$WsharkPn/packet-pn-dcp.c"),
+    @("wireshark", "packet-dcerpc-pn-io.c", "$WsharkPn/packet-dcerpc-pn-io.c"),
 
     @("", "ieee-oui.csv", "https://standards-oui.ieee.org/oui/oui.csv")
 )

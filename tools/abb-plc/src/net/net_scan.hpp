@@ -1,6 +1,7 @@
 #pragma once
 
-#include "net/frames.hpp"
+#include "profinet_frames.hpp"
+#include "raw_ethernet.hpp"
 
 #include <winsock2.h>
 #include <windows.h>
@@ -14,16 +15,7 @@
 // listening until stopped (a PLC announces its address when it powers up).
 // Then, or without Npcap: tries the AC500's known ports on the PC's own subnet.
 
-struct NetAdapter
-{
-    std::string name; // "Ethernet 2"
-    std::string guid;
-    MacAddress mac = {};
-    uint32_t ip = 0; // the first IPv4 address, 0 if none
-    uint32_t mask = 0;
-    bool wireless = false;
-    bool hardware = false; // false: made by software (VirtualBox, a VPN)
-};
+typedef RawAdapter NetAdapter;
 
 struct NetPort
 {
@@ -57,9 +49,6 @@ struct NetScan
     NetAdapter adapter; // a copy for the thread
 };
 
-// Every connected Ethernet and Wi-Fi adapter, real ones before virtual, wired before Wi-Fi.
-void net_scan_list_adapters(std::vector<NetAdapter>& out);
-
 // The simulator's adapter (ac500-sim.exe), on this PC's loopback addresses.
 NetAdapter net_scan_simulator_adapter();
 
@@ -74,6 +63,9 @@ void net_scan_shutdown(NetScan& scan);
 
 // A copy of the results so far, likely ABB devices first. Returns true while running.
 bool net_scan_read(NetScan& scan, std::vector<NetDevice>& devices, std::string& status);
+
+// True for the MAC ranges of ABB in Heidelberg, which makes the AC500 (IEEE registry).
+bool net_scan_is_abb_mac(const MacAddress& mac);
 
 // What this device probably is, e.g. "AC500 CPU (likely)"; "" if nothing points to ABB.
 std::string net_scan_guess(const NetDevice& device);

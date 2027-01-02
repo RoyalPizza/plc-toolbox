@@ -387,3 +387,8 @@ entries here and in `tasks.md` have the old names.
 
 **Settled 2027-01-02 (releases):** the toolbox is released as a whole, one zip and one version, never an app by itself.
 How is in `CLAUDE.md`.
+
+**Settled 2027-01-02 (PROFINET):** the library finds PROFINET devices, sets their name and address, blinks them and
+reads their ports (`protocol-profinet.md`), and `tools/profinet-tool` is the app for it. Being a PROFINET device or a
+controller is out: Windows is not on time for it. Finding was moved out of `tools/abb-plc`, which still can't change a
+device: what changes one is a file of its own that it doesn't compile.

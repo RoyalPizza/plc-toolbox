@@ -7,7 +7,7 @@
 #include "file.hpp"
 #include "guide.hpp"
 #include "log.hpp"
-#include "net/frames.hpp"
+#include "profinet_frames.hpp"
 #include "net/net_scan.hpp"
 #include "version_search.hpp"
 

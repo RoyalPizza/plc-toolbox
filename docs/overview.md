@@ -188,6 +188,7 @@ versioning, no submodules of our own code, one `build.bat`. Three kinds of thing
 | `tools/enet-tool/` | EtherNet/IP device finder and commissioning tool. | `plc-enet-tool` repo |
 | `tools/enip-scan/` | EtherNet/IP diagnostics scanner, saves CSV.   | `controls-tools` repo  |
 | `tools/abb-plc/` | ABB AC500 SD card reader and PLC finder.        | here                   |
+| `tools/profinet-tool/` | Finds PROFINET devices, gives one a name.   | here                   |
 
 `scada/` and `tools/enet-tool/` were copied in as they were, without their git history. They keep
 their own build scripts for now; the top-level `build.bat` calls them. Their `CLAUDE.md`

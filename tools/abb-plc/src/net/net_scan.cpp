@@ -1,8 +1,6 @@
 #include "net/net_scan.hpp"
 
 #include "log.hpp"
-#include "net/raw_ethernet.hpp"
-#include "utf8.hpp"
 
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
@@ -57,58 +55,6 @@ static void set_status(NetScan& scan, const std::string& text);
 static void notify(NetScan& scan);
 static bool stopping(const NetScan& scan);
 static bool likely_first(const NetDevice& a, const NetDevice& b);
-static bool real_first(const NetAdapter& a, const NetAdapter& b);
-
-void net_scan_list_adapters(std::vector<NetAdapter>& out)
-{
-    out.clear();
-    ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-    ULONG size = 16 * 1024;
-    std::vector<uint8_t> buffer;
-    ULONG result = ERROR_BUFFER_OVERFLOW;
-    for (int attempt = 0; attempt < 3 && result == ERROR_BUFFER_OVERFLOW; attempt++)
-    {
-        buffer.resize(size);
-        result = GetAdaptersAddresses(AF_INET, flags, nullptr,
-                                      (IP_ADAPTER_ADDRESSES*)buffer.data(), &size);
-    }
-    if (result != NO_ERROR)
-    {
-        log_error("can't list network adapters (%lu)", result);
-        return;
-    }
-
-    for (const IP_ADAPTER_ADDRESSES* item = (IP_ADAPTER_ADDRESSES*)buffer.data(); item != nullptr;
-         item = item->Next)
-    {
-        bool ethernet = item->IfType == IF_TYPE_ETHERNET_CSMACD;
-        bool wireless = item->IfType == IF_TYPE_IEEE80211;
-        if (item->OperStatus != IfOperStatusUp || (!ethernet && !wireless) ||
-            item->PhysicalAddressLength != 6)
-        {
-            continue;
-        }
-        NetAdapter adapter;
-        utf8_from_wide(item->FriendlyName, adapter.name);
-        adapter.guid = item->AdapterName;
-        adapter.wireless = wireless;
-        MIB_IF_ROW2 row = {};
-        row.InterfaceLuid = item->Luid;
-        adapter.hardware =
-            GetIfEntry2(&row) == NO_ERROR && row.InterfaceAndOperStatusFlags.HardwareInterface;
-        std::copy(item->PhysicalAddress, item->PhysicalAddress + 6, adapter.mac.begin());
-        const IP_ADAPTER_UNICAST_ADDRESS* address = item->FirstUnicastAddress;
-        if (address != nullptr)
-        {
-            const sockaddr_in* ipv4 = (const sockaddr_in*)address->Address.lpSockaddr;
-            adapter.ip = ntohl(ipv4->sin_addr.s_addr);
-            int prefix = address->OnLinkPrefixLength;
-            adapter.mask = prefix == 0 ? 0 : 0xFFFFFFFF << (32 - std::min(prefix, 32));
-        }
-        out.push_back(adapter);
-    }
-    std::stable_sort(out.begin(), out.end(), real_first);
-}
 
 NetAdapter net_scan_simulator_adapter()
 {
@@ -188,6 +134,13 @@ bool net_scan_read(NetScan& scan, std::vector<NetDevice>& devices, std::string& 
     return running;
 }
 
+bool net_scan_is_abb_mac(const MacAddress& mac)
+{
+    bool automation_products = mac[0] == 0x00 && mac[1] == 0x24 && mac[2] == 0x59;
+    bool abb_ag = mac[0] == 0x00 && mac[1] == 0x0C && mac[2] == 0xDE;
+    return automation_products || abb_ag;
+}
+
 std::string net_scan_guess(const NetDevice& device)
 {
     std::string text = device.profinet.station_name + " " + device.profinet.type;
@@ -199,7 +152,7 @@ std::string net_scan_guess(const NetDevice& device)
     {
         return "CM589 PROFINET module";
     }
-    bool abb = device.has_mac && frame_is_abb_plc_mac(device.mac);
+    bool abb = device.has_mac && net_scan_is_abb_mac(device.mac);
     bool programming = std::find(device.open_ports.begin(), device.open_ports.end(),
                                  PORTS[0].port) != device.open_ports.end();
     if (abb && device.is_profinet)
@@ -612,13 +565,4 @@ static bool likely_first(const NetDevice& a, const NetDevice& b)
         return a.is_profinet;
     }
     return a.ip < b.ip;
-}
-
-static bool real_first(const NetAdapter& a, const NetAdapter& b)
-{
-    if (a.hardware != b.hardware)
-    {
-        return a.hardware;
-    }
-    return !a.wireless && b.wireless;
 }

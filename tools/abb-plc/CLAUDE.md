@@ -19,7 +19,9 @@ the PLC on the network.
 `git/git.md`. Windows only: `build.bat`, no `build.sh`. No third-party code except Dear ImGui.
 
 ## Layout and checks
-- `src/card`: reads and checks a card. `src/net/`: frames, Npcap, the scan. `src/gui/`: the app.
+- `src/card`: reads and checks a card. `src/net/`: the scan. `src/gui/`: the app. The frames and Npcap are in the
+  library: `..\..\library\src\profinet_frames.cpp` and `raw_ethernet.cpp`. Only those two: `profinet.cpp` can change
+  devices and must never be compiled in here.
 - `src/sim/`: `ac500-sim.exe`, pretend PLCs for the network page. The frames go over UDP on 127.0.0.1
   instead of Npcap (`raw_ethernet`), and the PLC's ports are on a loopback address. Everything above
   that is the app's own scan. Never try the scan on a real adapter of the dev machine.

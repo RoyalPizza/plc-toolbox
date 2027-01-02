@@ -13,8 +13,8 @@
 //   192.168.1.10   a CPU that is switched on a while after the scan starts.
 // Every answer is followed by a damaged copy of it, which the app must ignore.
 #include "log.hpp"
-#include "net/frames.hpp"
-#include "net/raw_ethernet.hpp"
+#include "profinet_frames.hpp"
+#include "raw_ethernet.hpp"
 
 #include <winsock2.h>
 #include <windows.h>
@@ -28,11 +28,9 @@ constexpr int FRAME_BUFFER = 1600;
 constexpr DWORD LOOP_MS = 5;
 constexpr ULONGLONG POWER_UP_MS = 12000; // after the first frame of a scan
 constexpr ULONGLONG QUIET_MS = 7000;     // this long without a frame: the next one is a new scan
-constexpr uint16_t TYPE_PROFINET = 0x8892;
 constexpr uint16_t TYPE_ARP = 0x0806;
 constexpr uint32_t CPU_ADDRESS = 0x7F00000A;
 constexpr uint16_t CPU_PORTS[] = { 11740, 1217, 502, 4840 };
-constexpr int ETHERNET_HEADER = 14;
 constexpr int DAMAGED_CUT = 20; // bytes cut off the damaged copy
 
 struct ArpHost

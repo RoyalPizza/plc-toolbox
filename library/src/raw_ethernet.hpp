@@ -1,17 +1,35 @@
 #pragma once
 
+#include "profinet_frames.hpp"
+
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Whole Ethernet frames, through Npcap (the driver Wireshark installs). Windows can't send
 // PROFINET discovery without it. Loaded at run time: without it everything else still works.
 
 struct RawEthernet; // one open network adapter
 
-// The adapter GUID of the simulator's pretend cable: frames go to ac500-sim.exe, as UDP on
-// 127.0.0.1, and never to a real network. Needs no Npcap.
+// The adapter GUID of a simulator's pretend cable: frames go to ac500-sim.exe, as UDP on
+// 127.0.0.1, and never to a real network. Needs no Npcap. Another simulator has its loopback
+// address and port after it: "simulator:127.0.0.51:34998".
 constexpr const char* RAW_SIMULATOR_GUID = "simulator";
 constexpr uint16_t RAW_SIMULATOR_PORT = 34999;
+
+struct RawAdapter
+{
+    std::string name; // "Ethernet 2"
+    std::string guid;
+    MacAddress mac = {};
+    uint32_t ip = 0; // the first IPv4 address, 0 if none
+    uint32_t mask = 0;
+    bool wireless = false;
+    bool hardware = false; // false: made by software (VirtualBox, a VPN)
+};
+
+// Every connected Ethernet and Wi-Fi adapter, real ones before virtual, wired before Wi-Fi.
+void raw_ethernet_list_adapters(std::vector<RawAdapter>& out);
 
 // Whether frames can be sent on this adapter. Loads Npcap; false if it isn't installed. Safe to
 // call again.
