@@ -171,8 +171,8 @@ through a `switch` in `protocol.cpp`. Connecting never waits: each tick moves it
   one tag: `plc-toolbox-v<version>`, `plc-toolbox-<version>.zip` holding a folder of that name with a folder for each
   tool, its README in it, and a list of them at the top.
 - The first of these is 0.12.0: above every version a tool had of its own (`enip-scan` was at 0.11.1), so that none goes
-  back. From then on every program shows the toolbox's version, `library/src/version.hpp`: all four macros. Earlier releases stay as they are, one for each app:
-  `suii-v*`, `enip-scan-v*`, `ac500-card-v*`, `plc-test-kit-v*`.
+  back. From then on every program shows the toolbox's version, `library/src/version.hpp`: all four macros. The earlier ones, one for each
+  app, are deleted. Their tags stay: `suii-v*`, `ac500-card-v*`, `plc-test-kit-v*`.
 - The trend app is **Suii** (推移): `suii.exe`, built from `tools/suii/gui/`.
 - All tests, then `release.bat`, which builds everything and makes the zip. A new program gets a line there, in
   `docs/release-readme.md` and in `README.md`. What has not been tried on real hardware says so, tool by tool.
