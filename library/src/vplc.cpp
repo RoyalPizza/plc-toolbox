@@ -278,6 +278,7 @@ struct Vplc
     unsigned download_changes;
     bool old_firmware;
     bool no_change_markers;
+    bool odd_marker_count;
     bool locked;
 
     int listener;
@@ -951,6 +952,11 @@ void vplc_set_old_firmware(Vplc* vplc, bool old)
 void vplc_set_no_change_markers(Vplc* vplc, bool none)
 {
     vplc->no_change_markers = none;
+}
+
+void vplc_set_odd_marker_count(Vplc* vplc, bool odd)
+{
+    vplc->odd_marker_count = odd;
 }
 
 void vplc_set_locked(Vplc* vplc, bool locked)
@@ -2225,7 +2231,8 @@ static void answer_attribute_list(const Vplc* vplc, const VplcTarget& target, Vp
         return;
     }
     put_status(out, GET_ATTRIBUTE_LIST, OK, -1);
-    put(out, (unsigned)count, 2);
+    bool odd = vplc->odd_marker_count && target.object_class == CLASS_CHANGES;
+    put(out, odd ? 2 : (unsigned)count, 2);
     for (int i = 0; i < count; i++)
     {
         unsigned attribute = take(body, 2);
@@ -2431,7 +2438,9 @@ static void answer_read(const Vplc* vplc, const VplcPlace& place, unsigned servi
     }
     else
     {
-        put(out, type_word(vplc, place.type), 2);
+        // A BOOL says which bit of its byte it is [PM020, p. 13].
+        unsigned bit = place.type == TAG_BOOL ? (unsigned)(std::max(place.bit, 0) % 8) << 8 : 0;
+        put(out, type_word(vplc, place.type) | bit, 2);
     }
     const unsigned char* data = &vplc->tags[place.tag].data[(size_t)(place.offset + offset)];
     if (place.type == TAG_BOOL)

@@ -119,5 +119,7 @@ void vplc_set_refuse_large_open(Vplc* vplc, bool refuse);
 void vplc_set_connection_limit(Vplc* vplc, int limit);
 void vplc_set_old_firmware(Vplc* vplc, bool old);       // version 20: tags by name only
 void vplc_set_no_change_markers(Vplc* vplc, bool none); // refuses class 0xAC
+void vplc_set_odd_marker_count(Vplc* vplc, bool odd);   // class 0xAC says it has 2 attributes and
+                                                        // sends all 5, as printed in PM020 p. 55
 void vplc_set_locked(Vplc* vplc, bool locked);          // CPU Lock: class 0xAC answers 10
 void vplc_drop_clients(Vplc* vplc);                     // a pulled cable: closes every socket

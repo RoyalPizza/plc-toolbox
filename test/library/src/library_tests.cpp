@@ -105,6 +105,8 @@ static void test_addresses()
     const unsigned char minus_two[] = { 0xFE, 0xFF };
     check(abcip_decode_value(0xC3, minus_two, 2, TAG_DINT, &v) == 0 && v.i == -2, "INT into dint");
     check(abcip_decode_value(0xCA, minus_two, 2, TAG_REAL, &v) < 0 && !v.good, "a short read");
+    check(abcip_decode_value(0x07C1, minus_two, 1, TAG_BOOL, &v) == 0 && v.i == 1,
+          "a BOOL that says it is bit 7 of its byte");
     check(abcip_decode_value(0xC4, minus_two, 2, TAG_REAL, &v) < 0, "a type mismatch");
 }
 

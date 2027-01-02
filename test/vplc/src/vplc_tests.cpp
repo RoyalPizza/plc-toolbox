@@ -1050,7 +1050,7 @@ static void test_structure_access()
     check(is_bytes(answer, 4, { 0xC3, 0, 0xD0, 0x5C }),
           "deep into nested arrays, as in the manual");
     answer = ask_connected(sock, tag_request(0x4C, "struct1.limit7", words(1, 2, 0, 0)));
-    check(is_bytes(answer, 4, { 0xC1, 0, 0xFF }), "a BOOL in a structure");
+    check(is_bytes(answer, 4, { 0xC1, 1, 0xFF }), "a BOOL in a structure, bit 1");
     answer =
         ask_connected(sock, tag_request(0x4C, "MachineSummary.hourlyCount[4]", words(2, 2, 0, 0)));
     check(is_bytes(answer, 4, { 0xC3, 0, 4, 0, 5, 0 }), "two elements of a member");

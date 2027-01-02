@@ -427,6 +427,10 @@ int abcip_decode_value(unsigned cip, const unsigned char* d, int avail, unsigned
     out->i = 0;
     out->f = 0.0f;
 
+    if ((cip & 0xF8FF) == 0xC1)
+    {
+        cip = 0xC1; // a BOOL also says which bit of its byte it is [PM020, p. 13]
+    }
     if (!abcip_type_ok(cip, our))
     {
         plc_set_error("declared %s, PLC reports %s", plc_type_name(our), abcip_cip_type_name(cip));

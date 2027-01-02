@@ -64,6 +64,7 @@ constexpr int STATUS_MORE = 0x06;
 constexpr int STATUS_STATE_CONFLICT = 0x10;
 constexpr int STATUS_TOO_LARGE = 0x11;
 constexpr int STATUS_ROUTE_TOO_LARGE = 0x1B;
+constexpr int STATUS_ASKED_TOO_LARGE = 0x1A;
 constexpr int STATUS_EMBEDDED = 0x1E;
 
 // The symbol type word [PM 44].
@@ -1177,6 +1178,23 @@ static void take_identity(Bulk* bulk, int status, const uint8_t* data, int size)
     begin_lookup(bulk);
 }
 
+// The count that comes with the markers is not to be trusted: the manual's example says 2, and has
+// all five [PM 55].
+static bool has_markers(const uint8_t* data, int size)
+{
+    constexpr int PLACES[][2] = { { 2, 1 }, { 8, 2 }, { 14, 3 }, { 22, 4 }, { 30, 10 } };
+    if (size >= 2 && get_u16(data) == 5)
+    {
+        return true;
+    }
+    bool all = size == 38;
+    for (const int* place : PLACES)
+    {
+        all = all && get_u16(data + place[0]) == place[1] && get_u16(data + place[0] + 2) == 0;
+    }
+    return all;
+}
+
 // The markers as one string to compare with the last one. Empty: a download is under way.
 static std::string read_markers(int status, const uint8_t* data, int size, bool& refused)
 {
@@ -1189,7 +1207,7 @@ static std::string read_markers(int status, const uint8_t* data, int size, bool&
     {
         return "";
     }
-    if (status != STATUS_OK || size < 2 || get_u16(data) != 5)
+    if (status != STATUS_OK || !has_markers(data, size))
     {
         refused = true;
         return "";
@@ -3017,7 +3035,8 @@ static void send_reads(Bulk* bulk)
             const BulkRead& read = bulk->now.reads[index];
             if (read.fragmented)
             {
-                if (bulk->flying.empty() && bulk->large_read < 0)
+                // The mode goes before it, or one large tag after another would keep it out.
+                if (bulk->flying.empty() && bulk->large_read < 0 && !bulk->flying_mode)
                 {
                     next_read(rate, true);
                     bulk->rate_turn++;
@@ -3092,7 +3111,8 @@ static void take_reads(Bulk* bulk, int status, unsigned ext, const uint8_t* data
         start_lookup(bulk, DOWNLOAD_PAUSE_MS);
         return;
     }
-    if (status == STATUS_TOO_LARGE || status == STATUS_ROUTE_TOO_LARGE)
+    if (status == STATUS_TOO_LARGE || status == STATUS_ROUTE_TOO_LARGE ||
+        status == STATUS_ASKED_TOO_LARGE)
     {
         bulk->limit /= 2; // something on the way carries less than was agreed
         if (bulk->limit >= MIN_MESSAGE)
@@ -3444,7 +3464,7 @@ static BulkProblem status_problem(int status, unsigned ext)
         case 0x08: // service not supported
         case 0x13: // not enough data, too much data, and a path or parameter it can't take
         case 0x15:
-        case 0x1A:
+        case STATUS_ASKED_TOO_LARGE:
         case 0x20:
         case 0x26:
             return BulkProblem::UNUSABLE;
