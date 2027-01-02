@@ -9,7 +9,7 @@ install: unzip, and run the exe.
 | `data-logger` | Logs tens of thousands of tags to a SQLite file, with alarms, and feeds them to screens. Command line | No, it only reads | No |
 | `enip-scan` | EtherNet/IP diagnostics: port errors, rings, connections, POINT I/O | Only counters you reset | Earlier versions, yes |
 | `enet-tool` | Finds EtherNet/IP devices and gives them an address (BOOTP/DHCP) | **Yes: addresses** | No |
-| `profinet-tool` | Finds PROFINET devices, shows what is wrong, and gives one its name | **Yes: what you set on a device** | No |
+| `profinet-tool` | Finds PROFINET devices, shows what is wrong, reads their ports, and gives one its name or address | **Yes: what you set on a device** | No |
 | `ac500-card` | What an ABB AC500 SD card would load, what is wrong with it, and where the PLC is on the network | No | No |
 | `plc-check` | For a first try on an Allen-Bradley PLC: lists its tags, then reads some in two ways and compares them | No, unless told to, and then only tags named `LT_W_...` | No |
 | `speed-test` | How fast an Allen-Bradley PLC hands over tags. Reads hard: not for a busy PLC | No | No |

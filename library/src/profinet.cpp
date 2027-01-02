@@ -47,6 +47,7 @@ constexpr int READ_TRIES = 8;
 
 constexpr int64_t RECORD_ANSWER_MS = 1000;
 constexpr int RECORD_TRIES = 3;
+constexpr int PACKETS_A_TICK = 200;
 constexpr int MAX_PORTS = 64;
 
 constexpr size_t MAX_NAME_LEN = 240;
@@ -678,6 +679,14 @@ bool profinet_read_details(Profinet* pn, const MacAddress& mac)
         return true;
     }
     device->details = PnDetails();
+    const RawAdapter& adapter = pn->adapter;
+    if (adapter.ip == 0 || (device->dcp.ip & adapter.mask) != (adapter.ip & adapter.mask))
+    {
+        // It would go out through whatever network Windows thinks is the way there.
+        device->details.state = PnDetailsState::FAILED;
+        device->details.error = "not asked: it isn't in this PC's subnet";
+        return false;
+    }
     device->details.state = PnDetailsState::READING;
     pn->to_read.push_back(mac);
     return true;
@@ -688,6 +697,17 @@ int profinet_details_left(const Profinet* pn)
     return (int)pn->to_read.size();
 }
 
+void profinet_stop_details(Profinet* pn)
+{
+    for (const MacAddress& mac : pn->to_read)
+    {
+        find_device(pn, mac)->details = PnDetails();
+    }
+    pn->to_read.clear();
+    pn->record = 0;
+    pn->record_waiting = false;
+}
+
 static void step_details(Profinet* pn)
 {
     if (pn->to_read.empty())
@@ -695,6 +715,12 @@ static void step_details(Profinet* pn)
         return;
     }
     PnDevice& device = *find_device(pn, pn->to_read.front()); // devices never leave the list
+    if (device.dcp.ip == 0)
+    {
+        device.details.error = "it has no address any more";
+        end_details(pn, device);
+        return;
+    }
     if (pn->udp == INVALID_SOCKET)
     {
         // From this adapter's address, in case another one has the same subnet.
@@ -715,7 +741,7 @@ static void step_details(Profinet* pn)
     }
 
     uint8_t packet[2048];
-    while (pn->record_waiting)
+    for (int i = 0; pn->record_waiting && i < PACKETS_A_TICK; i++)
     {
         // From its address, but maybe from another port: some answer from a new one.
         sockaddr_in from = {};
@@ -754,15 +780,12 @@ static void step_details(Profinet* pn)
     }
     if (pn->record_waiting && pn->record_tries == RECORD_TRIES)
     {
-        // Silent from the first question on: nothing more is asked.
-        if (pn->record == 0)
-        {
-            device.details.error = "no answer at " + frame_ip_text(device.dcp.ip) +
-                                   ". Is this PC on the same subnet?";
-            end_details(pn, device);
-            return;
-        }
-        next_record(pn, device, true);
+        // Nothing more is asked of one that is silent.
+        device.details.error =
+            pn->record == 0 ? "no answer at " + frame_ip_text(device.dcp.ip) +
+                                  ". It may not offer this, or this PC is on another subnet."
+                            : std::string("it stopped answering");
+        end_details(pn, device);
         return;
     }
     send_record_request(pn, device);
@@ -868,7 +891,7 @@ static void end_details(Profinet* pn, PnDevice& device)
     if (details.has_interface && details.interface_mac != device.dcp.mac)
     {
         details.error =
-            "another device answered at this address: " + frame_mac_text(details.interface_mac);
+            "maybe another device answered: this one is " + frame_mac_text(details.interface_mac);
     }
     pn->to_read.erase(pn->to_read.begin());
     pn->record = 0;

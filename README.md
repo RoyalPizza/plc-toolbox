@@ -16,7 +16,7 @@ program.
 | [Data logger](scada/data-logger/README.md) | Logs tens of thousands of tags to a SQLite file, with alarms, and feeds them to screens | No | No |
 | [enip-scan](tools/enip-scan/README.md) | EtherNet/IP diagnostics: port errors, rings, connections, POINT I/O | Only counters you reset | Earlier versions, yes |
 | [PLC Enet Tool](tools/enet-tool/README.md) | Finds EtherNet/IP devices and gives them an address (BOOTP/DHCP) | Yes: addresses | No |
-| [PROFINET Tool](tools/profinet-tool/README.md) | Finds PROFINET devices, shows what is wrong, gives one its name | Yes: what you set on a device | No |
+| [PROFINET Tool](tools/profinet-tool/README.md) | Finds PROFINET devices, shows what is wrong, reads their ports, gives one its name or address | Yes: what you set on a device | No |
 | [AC500 Card](tools/abb-plc/README.md) | What an ABB AC500 SD card would load, and where the PLC is on the network | No | No |
 | [plccheck](test/plccheck/README.md) | For a first try on an Allen-Bradley PLC: lists its tags, reads some in two ways, compares | No, unless told to | No |
 | [plcspeed](test/plcspeed/README.md) | How fast an Allen-Bradley PLC hands over tags | No | No |

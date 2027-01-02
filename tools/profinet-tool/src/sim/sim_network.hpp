@@ -20,3 +20,4 @@ RawAdapter sim_network_adapter();
 // For tests: how often a device was told to change something or to blink, and its name now.
 int sim_network_set_count(const SimNetwork* sim);
 int sim_network_blink_count(const SimNetwork* sim);
+bool sim_network_last_was_permanent(const SimNetwork* sim);
