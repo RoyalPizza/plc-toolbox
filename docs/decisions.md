@@ -384,3 +384,6 @@ the SQLite file, is written down in `scada-design-2.md` in case we want to chang
 **Settled 2027-01-02 (Suii has a folder of its own):** `gui/` and `cli/` at the root are now `tools/suii/gui/` and
 `tools/suii/cli/`, and `plc.exe` is `suii-cli.exe`. They were at the root because the repo began as Suii alone. Older
 entries here and in `tasks.md` have the old names.
+
+**Settled 2027-01-02 (releases):** the toolbox is released as a whole, one zip and one version, never an app by itself.
+How is in `CLAUDE.md`.

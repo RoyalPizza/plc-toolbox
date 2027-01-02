@@ -166,14 +166,16 @@ through a `switch` in `protocol.cpp`. Connecting never waits: each tick moves it
 
 ## Releases
 
-- The trend app is **Suii** (推移): `suii.exe`, built from `tools/suii/gui/`. The repo stays `plc-toolbox`, for all the
-  tools. Releases up to 0.4.0 were called PLC Toolbox and tagged `plc-toolbox-v*`.
-- One version for library, CLI and GUI, in `library/src/version.hpp`: all four macros.
-- Release build, tests, then a zip `suii-<version>.zip` holding a folder of that name with
-  `suii.exe`, `suii-cli.exe` and `README.md`. Tag `suii-v<version>`. `enip-scan` and `abb-plc` have
-  their own versions, tagged `enip-scan-v*` and `ac500-card-v*`.
-- Release notes are short and say what changed for the person using it. Download the zip and run
-  it before calling it done.
+- **A release is the whole toolbox, never one app** (owner, 2027-01-02). One zip with every finished program, one version,
+  one tag: `plc-toolbox-v<version>`, `plc-toolbox-<version>.zip` holding a folder of that name with a folder for each
+  tool, its README in it, and a list of them at the top.
+- The first of these is 0.12.0: above every version a tool had of its own (`enip-scan` was at 0.11.1), so that none goes
+  back. From then on every program shows the toolbox's version. Earlier releases stay as they are, one for each app:
+  `suii-v*`, `enip-scan-v*`, `ac500-card-v*`, `plc-test-kit-v*`.
+- The trend app is **Suii** (推移): `suii.exe`, built from `tools/suii/gui/`.
+- Release build, all tests, then the zip. What has not been tried on real hardware says so, tool by tool.
+- Release notes are short and say what changed for the person using it. Download the zip and run every program in it
+  before calling it done.
 
 ## Working agreements
 
