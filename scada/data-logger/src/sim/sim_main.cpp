@@ -386,6 +386,10 @@ static void step_pumps(Sim& sim, int k)
             set_integer(sim, PUMPS, "Pump2.Total", 9000000000LL + k);
             break;
         case 5:
+            if (sim.flags == 32)
+            {
+                break; // all of them are set
+            }
             snprintf(path, sizeof(path), "Pumps[0].Flags[%d]", sim.flags);
             vplc_set_integer(sim.plcs[PUMPS], path, 1);
             sim.flags++;
