@@ -40,11 +40,11 @@ struct Part
     const char* name;
     int first_address; // 127.0.7.x, so that the parts do not meet
 };
-static const Part PARTS[] = { { "kinds", 61 },  { "rates", 62 },    { "lost", 63 },
-                              { "many", 64 },   { "download", 65 }, { "hostile", 66 },
-                              { "six", 68 },    { "late", 76 },     { "long", 78 },
-                              { "list", 80 },   { "bits", 82 },     { "members", 84 },
-                              { "changes", 86 } };
+static const Part PARTS[] = { { "kinds", 61 },   { "rates", 62 },    { "lost", 63 },
+                              { "many", 64 },    { "download", 65 }, { "hostile", 66 },
+                              { "six", 68 },     { "late", 76 },     { "long", 78 },
+                              { "list", 80 },    { "bits", 82 },     { "members", 84 },
+                              { "changes", 86 }, { "lister", 88 } };
 
 static char ADDRESS[32] = "127.0.7.74";
 static char PROXY_ADDRESS[32] = "127.0.7.75";
@@ -120,6 +120,9 @@ static void test_shared_words();
 static void test_shared_places();
 static void serve(const char* address);
 static void test_list(const char* exe);
+static void test_lister();
+static void test_lister_failing();
+static void test_lister_many();
 static void test_hostile(int rounds, uint32_t seed);
 static size_t memory_bytes();
 static void measure(int tags);
@@ -211,6 +214,12 @@ int main(int argc, char** argv)
     else if (part == "list")
     {
         test_list(argv[0]);
+    }
+    else if (part == "lister")
+    {
+        test_lister();
+        test_lister_failing();
+        test_lister_many();
     }
     else if (part == "serve") // for the list part: that one waits, so its PLC is another process
     {
@@ -2046,6 +2055,188 @@ static void test_list(const char* exe)
     CloseHandle(process.hThread);
 }
 
+// Lists until it is over or ms have passed, with the PLC in the same loop: one tick that waited
+// would wait for ever. False if it is not over.
+static bool list_all(Vplc* plc, BulkLister* lister, int ms, int64_t& longest_us)
+{
+    int64_t end = plc_monotonic_ms() + ms;
+    while (plc_monotonic_ms() < end)
+    {
+        int64_t before = clock_us();
+        bool going = bulk_lister_tick(lister);
+        longest_us = std::max(longest_us, clock_us() - before);
+        if (!going)
+        {
+            return true;
+        }
+        vplc_tick(plc);
+    }
+    return false;
+}
+
+static const BulkListed* find_member(BulkLister* lister, const BulkListed* of, const char* name)
+{
+    return of != nullptr && of->structure >= 0
+               ? find_listed(bulk_lister_structures(lister)[of->structure].members, name)
+               : nullptr;
+}
+
+static void test_lister()
+{
+    Vplc* plc = vplc_create();
+    int motor = vplc_add_type(plc, "Motor");
+    vplc_add_member(plc, motor, "Running", TAG_BOOL, 1);
+    vplc_add_member(plc, motor, "Speed", TAG_REAL, 1);
+    vplc_add_member(plc, motor, "Name", VPLC_STRING, 1);
+    int pump = vplc_add_type(plc, "Pump");
+    vplc_add_member(plc, pump, "Motors", motor, 3);
+    vplc_add_member(plc, pump, "Total", VPLC_LINT, 1);
+    vplc_add_member(plc, pump, "Alarms", VPLC_DWORD, 2);
+    vplc_add_tag(plc, "Pump1", pump, 1);
+    vplc_add_tag(plc, "Table", TAG_INT, 12);
+    vplc_add_tag(plc, "Flags", VPLC_DWORD, 2);
+    vplc_add_tag(plc, "Label", VPLC_STRING, 1);
+    vplc_add_tag(plc, "__Hidden", TAG_DINT, 1);
+    vplc_add_tag(plc, "Program:Main.Count", TAG_DINT, 1);
+    vplc_add_tag(plc, "Program:Safety.Stop", TAG_BOOL, 1);
+    vplc_listen(plc, ADDRESS);
+
+    int64_t longest_us = 0;
+    BulkLister* lister = bulk_lister_create(ADDRESS);
+    check(list_all(plc, lister, 5000, longest_us) && bulk_lister_error(lister).empty(),
+          "it lists without waiting");
+    const std::vector<BulkListed>& tags = bulk_lister_tags(lister);
+    const BulkListed* pump1 = find_listed(tags, "Pump1");
+    const BulkListed* table = find_listed(tags, "Table");
+    const BulkListed* flags = find_listed(tags, "Flags");
+    const BulkListed* label = find_listed(tags, "Label");
+    const BulkListed* count = find_listed(tags, "Program:Main.Count");
+    const BulkListed* stop = find_listed(tags, "Program:Safety.Stop");
+    check(tags.size() == 6, "every tag but the hidden one, and of every program");
+    check(table && table->tag_type == TAG_INT && table->dimensions[0] == 12, "an array");
+    check(flags && flags->type == "BOOL" && flags->tag_type == -1 && flags->dimensions[0] == 64,
+          "BOOLs packed in words go into no tag type");
+    check(label && label->type == "STRING" && !label->is_udt && label->tag_type == -1, "a string");
+    check(count && count->tag_type == TAG_DINT && stop && stop->tag_type == TAG_BOOL,
+          "tags of programs");
+    check(pump1 && pump1->is_udt && pump1->type == "Pump", "a UDT");
+
+    const BulkListed* motors = find_member(lister, pump1, "Motors");
+    const BulkListed* total = find_member(lister, pump1, "Total");
+    const BulkListed* alarms = find_member(lister, pump1, "Alarms");
+    const BulkListed* speed = find_member(lister, motors, "Speed");
+    const BulkListed* running = find_member(lister, motors, "Running");
+    const BulkListed* name = find_member(lister, motors, "Name");
+    check(motors && motors->type == "Motor" && motors->is_udt && motors->dimensions[0] == 3,
+          "an array of UDTs in a UDT");
+    check(total && total->type == "LINT" && total->tag_type == -1, "a LINT goes into no tag type");
+    check(alarms && alarms->type == "BOOL" && alarms->dimensions[0] == 64, "BOOLs in a UDT");
+    check(speed && speed->tag_type == TAG_REAL && running && running->tag_type == TAG_BOOL,
+          "members of the one inside");
+    check(name && name->type == "STRING" &&
+              bulk_lister_structures(lister)[name->structure].is_text,
+          "and its string");
+    check(bulk_lister_structures(lister)[motors->structure].members.size() == 3,
+          "the hidden ones are left out");
+    bulk_lister_destroy(lister);
+
+    // Cancelled at any moment, and the PLC keeps nothing of it.
+    int stopped = 0;
+    for (int ticks = 0; ticks < 80; ticks++)
+    {
+        lister = bulk_lister_create(ADDRESS);
+        for (int i = 0; i < ticks && bulk_lister_tick(lister); i++)
+        {
+            vplc_tick(plc);
+        }
+        bulk_lister_cancel(lister);
+        list_all(plc, lister, 1000, longest_us);
+        stopped += bulk_lister_error(lister) == "stopped" ? 1 : 0;
+        bulk_lister_destroy(lister);
+    }
+    int64_t end = plc_monotonic_ms() + 1000;
+    while ((vplc_client_count(plc) > 0 || vplc_connection_count(plc) > 0) &&
+           plc_monotonic_ms() < end)
+    {
+        vplc_tick(plc);
+    }
+    log_output("  stopped halfway %d times of 80", stopped);
+    check(stopped > 8, "it can be stopped halfway");
+    check(vplc_client_count(plc) == 0 && vplc_connection_count(plc) == 0,
+          "and leaves no connection behind");
+    vplc_destroy(plc);
+}
+
+static void test_lister_failing()
+{
+    Vplc* plc = vplc_create();
+    for (int i = 0; i < 2000; i++)
+    {
+        vplc_add_tag(plc, ("Filler_" + std::to_string(i)).c_str(), TAG_DINT, 1);
+    }
+    vplc_listen(plc, ADDRESS);
+    int64_t longest_us = 0;
+    BulkLister* lister = bulk_lister_create("127.0.7.99");
+    check(list_all(plc, lister, 8000, longest_us) && !bulk_lister_error(lister).empty(),
+          "no PLC there, and why");
+    bulk_lister_destroy(lister);
+    lister = bulk_lister_create("not an address");
+    check(list_all(plc, lister, 1000, longest_us) && !bulk_lister_error(lister).empty(),
+          "an address that is none");
+    bulk_lister_destroy(lister);
+
+    vplc_set_silent(plc, true);
+    lister = bulk_lister_create(ADDRESS);
+    check(list_all(plc, lister, 8000, longest_us) && !bulk_lister_error(lister).empty(),
+          "a PLC that never answers");
+    bulk_lister_destroy(lister);
+    vplc_set_silent(plc, false);
+
+    vplc_set_quiet_after(plc, 5);
+    lister = bulk_lister_create(ADDRESS);
+    check(list_all(plc, lister, 8000, longest_us) && !bulk_lister_error(lister).empty(),
+          "one that stops answering halfway");
+    bulk_lister_destroy(lister);
+    vplc_set_quiet_after(plc, 0);
+
+    vplc_download_begin(plc);
+    lister = bulk_lister_create(ADDRESS);
+    check(list_all(plc, lister, 3000, longest_us) && !bulk_lister_error(lister).empty(),
+          "during a download");
+    log_output("  during a download: %s", bulk_lister_error(lister).c_str());
+    bulk_lister_destroy(lister);
+    vplc_download_end(plc);
+
+    lister = bulk_lister_create(ADDRESS);
+    check(list_all(plc, lister, 3000, longest_us) && bulk_lister_error(lister).empty() &&
+              bulk_lister_tags(lister).size() == 2000,
+          "and after all that");
+    bulk_lister_destroy(lister);
+    vplc_destroy(plc);
+}
+
+static void test_lister_many()
+{
+    constexpr int TAGS = 50000;
+    Vplc* plc = vplc_create();
+    for (int i = 0; i < TAGS; i++)
+    {
+        char name[160];
+        snprintf(name, sizeof(name), "Line%02d_Conveyor%04d_Drive_Motor_Speed", i % 50, i);
+        vplc_add_tag(plc, name, TAG_DINT, 1);
+    }
+    vplc_listen(plc, ADDRESS);
+    int64_t longest_us = 0;
+    int64_t begin = clock_us();
+    BulkLister* lister = bulk_lister_create(ADDRESS);
+    bool over = list_all(plc, lister, 60000, longest_us);
+    check(over && bulk_lister_tags(lister).size() == TAGS, "fifty thousand tags");
+    log_output("  %d tags listed in %d ms, %d requests, longest tick %d us", TAGS,
+               (int)((clock_us() - begin) / 1000), (int)vplc_request_count(plc), (int)longest_us);
+    bulk_lister_destroy(lister);
+    vplc_destroy(plc);
+}
+
 // Readers behind a go-between that damages what the PLC answers. Values may be anything; nothing
 // may crash, hang or reach outside its buffers.
 static void test_hostile(int rounds, uint32_t seed)
@@ -2079,6 +2270,8 @@ static void test_hostile(int rounds, uint32_t seed)
     };
     std::vector<Pair> pairs;
     Bulk* bulks[READERS] = {};
+    BulkLister* listers[3] = {};
+    int lists = 0;
     int damaged = 0;
     int reborn = 0;
     int64_t longest = 0;
@@ -2109,6 +2302,18 @@ static void test_hostile(int rounds, uint32_t seed)
             bulk_tick(bulk);
             most_work = std::max(most_work, thread_cycles() - work_before);
             longest = std::max(longest, clock_us() - before);
+        }
+        for (BulkLister*& lister : listers)
+        {
+            lister = lister != nullptr ? lister : bulk_lister_create(PROXY_ADDRESS);
+            uint64_t work_before = thread_cycles();
+            if (!bulk_lister_tick(lister))
+            {
+                bulk_lister_destroy(lister);
+                lister = nullptr;
+                lists++;
+            }
+            most_work = std::max(most_work, thread_cycles() - work_before);
         }
         vplc_tick(plc);
 
@@ -2170,9 +2375,10 @@ static void test_hostile(int rounds, uint32_t seed)
         }
     }
     int work_us = (int)((double)most_work / per_us);
-    log_output("  %d damaged replies, %d readers, longest tick %d us (own work %d us), %d ms",
-               damaged, reborn + READERS, (int)longest, work_us,
-               (int)(plc_monotonic_ms() - started));
+    log_output(
+        "  %d damaged replies, %d readers, %d lists, longest tick %d us (own work %d us), %d ms",
+        damaged, reborn + READERS, lists, (int)longest, work_us,
+        (int)(plc_monotonic_ms() - started));
     check(damaged >= rounds, "every damaged reply was taken");
     check(work_us < DAMAGED_TICK_US, "none of them held up the loop");
     for (Pair& pair : pairs)
@@ -2183,6 +2389,10 @@ static void test_hostile(int rounds, uint32_t seed)
     for (Bulk* bulk : bulks)
     {
         bulk_destroy(bulk);
+    }
+    for (BulkLister* lister : listers)
+    {
+        bulk_lister_destroy(lister);
     }
     net_close(listener);
     vplc_destroy(plc);

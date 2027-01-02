@@ -3,6 +3,7 @@
 #ifndef NDEBUG
 
 #include "log.hpp"
+#include "tag_list.hpp"
 
 #include "imgui.h"
 
@@ -77,9 +78,29 @@ static void press(ImGuiKey key, bool control)
 static void type_text()
 {
     static const char* const words[] = {
-        "Speed", "Temperature", "Running", "Counter", "\\Main.Speed", "Program:Main.Line[2].Run",
-        "A..B",  "\\",          "50",      "-1",      "1e300",        "99999999999999",
-        "0",     "true",        " x\t",    "%s%n%d",  "'); --",       "\xE6\x8E\xA8\xE7\xA7\xBB",
+        "Speed",
+        "Temperature",
+        "Running",
+        "Counter",
+        "\\Main.Speed",
+        "Program:Main.Line[2].Run",
+        "A..B",
+        "\\",
+        "50",
+        "-1",
+        "1e300",
+        "99999999999999",
+        "pump spd",
+        "Line3_Pump04.",
+        "Spare_Pumps[",
+        "Spare_Pumps[3].Dr",
+        "Program:Line2.st",
+        "0",
+        "true",
+        " x\t",
+        "%s%n%d",
+        "'); --",
+        "\xE6\x8E\xA8\xE7\xA7\xBB",
     };
     ImGuiIO& io = ImGui::GetIO();
     int choice = pick((int)(sizeof(words) / sizeof(words[0])) + 3);
@@ -158,6 +179,20 @@ static void keep_addresses_safe(Project* project)
     }
 }
 
+// The list of tags is loaded, stopped halfway and loaded again, whatever else goes on.
+static void load_tags(const Project* project)
+{
+    if (project->plc_count == 0 || pick(300) != 0)
+    {
+        return;
+    }
+    const Plc& plc = project->plcs[pick(project->plc_count)];
+    if (plc.protocol == PROTO_ABCIP)
+    {
+        pick(4) == 0 ? tag_list_stop(plc.address) : tag_list_load(plc.address);
+    }
+}
+
 void stress_frame(Project* project, const char* status, void* window)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -167,6 +202,7 @@ void stress_frame(Project* project, const char* status, void* window)
         log_info("stress: %d: %.200s", frame, status);
     }
     keep_addresses_safe(project);
+    load_tags(project);
     if (++frame % 1000 == 0)
     {
         log_info("stress: frame %d, %d plcs, %d groups, %d tags, %d charts, %d rows, %s", frame,

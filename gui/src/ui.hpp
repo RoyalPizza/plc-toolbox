@@ -42,7 +42,11 @@ struct Ui
     int chart_view_id;           // the chart the view was last fitted to
     int chart_together;          // every series on one plot, instead of a lane each
     double chart_from, chart_to; // the time on screen, unix seconds
-    int64_t chart_cursor_ms;     // the moment under the mouse, 0 for none
+    int64_t chart_cursor_ms;     // where the bar is: under the mouse or pinned, 0 for none
+    int64_t chart_pin_ms;        // where a click left the bar, 0 when it follows the mouse
+    int64_t chart_pin_before_ms; // before the last click, for when it turns out a double one
+    int chart_pressed;           // the button went down on a plot
+    int chart_popup_was_open;    // in the frame before: Escape was for that
     int chart_select;            // dragging selects a stretch to zoom into, not moves
     int chart_selecting;         // the button is down, and from and to are what it covers
     double chart_select_from, chart_select_to;
@@ -71,6 +75,14 @@ struct Ui
     int delete_kind, delete_id; // the row the delete question is about
     int delete_ask;             // open that question at the next draw
     char tag_filter[MAX_NAME];
+
+    // Choosing from a PLC's tags while typing a name (section 7.4).
+    char suggest_text[MAX_NAME]; // what the suggestions are for
+    int64_t suggest_loaded_ms;   // and which load of the list
+    int suggest_open;
+    int suggest_at;     // the highlighted one, -1 for none
+    int suggest_scroll; // bring it into view
+    int caret_to_end;   // after the name was filled in for the person
 
     // One write box per row of the tag table. Sharing a single box across a
     // table of tags would be a good way to write the right value to the wrong

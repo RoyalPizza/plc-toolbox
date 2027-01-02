@@ -485,7 +485,7 @@ int abcip_decode_value(unsigned cip, const unsigned char* d, int avail, unsigned
 
 // The natural tag type for an atomic CIP type, when browse has to choose one.
 // -1 for anything section 12.8 will not accept.
-static int tag_type_for_cip(unsigned cip)
+int abcip_tag_type_for(unsigned cip)
 {
     switch (cip)
     {
@@ -2078,7 +2078,7 @@ int abcip_browse(Plc* plc, char names[][MAX_NAME], unsigned char* types, int max
                 continue;
             }
 
-            int tt = tag_type_for_cip(stype & 0x00FF);
+            int tt = abcip_tag_type_for(stype & 0x00FF);
             if (tt < 0)
             {
                 n_type++;

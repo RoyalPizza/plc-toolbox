@@ -371,17 +371,15 @@ struct Bulk
     std::vector<uint8_t> large_data;
 };
 
-static int ask_now(Plc* plc, const std::vector<uint8_t>& message, const unsigned char** data,
-                   int* size, std::string& error);
-static bool list_scope(Plc* plc, const std::string& scope, std::vector<std::string>& scopes,
-                       std::vector<BulkListed>& out, std::vector<uint16_t>& definitions,
-                       std::string& error);
-static void add_listed(const std::string& scope, const BulkSymbol& entry,
-                       std::vector<std::string>& scopes, std::vector<BulkListed>& out,
-                       std::vector<uint16_t>& definitions);
-static bool fetch_definition(Plc* plc, uint16_t id, BulkDefinition& definition,
-                             std::string& error);
-
+static void lister_ask(BulkLister* lister);
+static void lister_take(BulkLister* lister, int status, unsigned ext, const uint8_t* data,
+                        int size);
+static void lister_take_list(BulkLister* lister, int status, unsigned ext, const uint8_t* data,
+                             int size);
+static void lister_add(BulkLister* lister, const BulkSymbol& entry);
+static BulkListed describe(BulkLister* lister, uint16_t type, const uint32_t* dimensions);
+static void lister_finish_definition(BulkLister* lister);
+static void lister_end(BulkLister* lister, const std::string& error);
 static int64_t clock_us();
 static void put_u8(std::vector<uint8_t>& out, unsigned value);
 static void put_u16(std::vector<uint8_t>& out, unsigned value);
@@ -703,202 +701,361 @@ bool bulk_is_idle(const Bulk* bulk)
 }
 
 // ---------------------------------------------------------------------------
-//  The list of everything, for a person to choose from. This one waits.
+//  The list of everything, for a person to choose from.
 // ---------------------------------------------------------------------------
 
-bool bulk_list(const char* address, std::vector<BulkListed>& out, std::string& error)
+enum class ListerStep
 {
-    out.clear();
-    error.clear();
+    CONNECT,
+    LIST,
+    DEFINITION_SIZE,
+    DEFINITION,
+    OVER,
+};
+
+struct BulkLister
+{
     Plc plc = {};
-    plc.protocol = PROTO_ABCIP;
-    plc.sock = -1;
-    snprintf(plc.name, sizeof(plc.name), "%s", address);
-    snprintf(plc.address, sizeof(plc.address), "%s", address);
-    if (abcip_connect(&plc) < 0)
-    {
-        error = plc_last_error();
-        return false;
-    }
+    ListerStep step = ListerStep::CONNECT;
+    bool begun = false;
+    bool cancelled = false;
+    std::string error;
+    std::vector<uint8_t> message;
 
-    std::vector<std::string> scopes = { "" };
-    std::vector<uint16_t> definitions; // for each listed tag, 0 for a plain one
-    bool ok = true;
-    for (size_t i = 0; i < scopes.size() && ok; i++)
-    {
-        ok = list_scope(&plc, std::string(scopes[i]), scopes, out, definitions, error);
-    }
-
-    std::unordered_map<uint16_t, BulkDefinition> known;
-    for (size_t i = 0; i < out.size() && ok; i++)
-    {
-        uint16_t id = definitions[i];
-        if (id == 0)
-        {
-            continue;
-        }
-        auto entry = known.find(id);
-        if (entry == known.end())
-        {
-            entry = known.emplace(id, BulkDefinition()).first;
-            ok = fetch_definition(&plc, id, entry->second, error);
-        }
-        out[i].type = entry->second.name.empty() ? "a structure" : entry->second.name;
-        out[i].is_udt = entry->second.text_size < 0;
-    }
-    abcip_disconnect(&plc);
-    if (!ok)
-    {
-        out.clear();
-    }
-    return ok;
-}
-
-// The CIP status, or -1 when the connection is lost.
-static int ask_now(Plc* plc, const std::vector<uint8_t>& message, const unsigned char** data,
-                   int* size, std::string& error)
-{
-    int status = 0;
-    unsigned ext = 0;
-    int ready = abcip_request_begin(plc, message.data(), (int)message.size());
-    while (ready == 0)
-    {
-        ready = abcip_request_poll(plc, &status, &ext, data, size);
-        if (ready == 0)
-        {
-            net_wait(&plc->sock, 1, 50);
-        }
-    }
-    if (ready < 0)
-    {
-        error = plc_last_error();
-        return -1;
-    }
-    if (status != STATUS_OK && status != STATUS_MORE)
-    {
-        char text[160];
-        abcip_status_text(status, ext, text, (int)sizeof(text));
-        error = std::string("can't list the tags: ") + text;
-    }
-    return status;
-}
-
-// Adds a scope's tags, and the programs found to scopes.
-static bool list_scope(Plc* plc, const std::string& scope, std::vector<std::string>& scopes,
-                       std::vector<BulkListed>& out, std::vector<uint16_t>& definitions,
-                       std::string& error)
-{
-    bool sizes = true;
+    std::vector<std::string> scopes = { "" }; // then each program
+    size_t scope = 0;
     uint32_t from = 0;
-    for (;;)
+    bool sizes = true; // the PLC knows attribute 8
+
+    std::vector<BulkListed> tags;
+    std::vector<BulkListedStructure> structures;
+    std::vector<uint16_t> ids; // of the structures, in their order
+    std::unordered_map<uint16_t, int> known;
+    size_t at = 0; // the structure being looked up
+    BulkDefinition definition;
+    std::vector<uint8_t> definition_data;
+};
+
+BulkLister* bulk_lister_create(const char* address)
+{
+    timeBeginPeriod(1);
+    BulkLister* lister = new BulkLister;
+    lister->plc.protocol = PROTO_ABCIP;
+    lister->plc.sock = -1;
+    snprintf(lister->plc.name, sizeof(lister->plc.name), "%s", address);
+    snprintf(lister->plc.address, sizeof(lister->plc.address), "%s", address);
+    return lister;
+}
+
+void bulk_lister_destroy(BulkLister* lister)
+{
+    if (lister != nullptr)
     {
-        std::vector<uint8_t> message;
+        abcip_drop(&lister->plc);
+        delete lister;
+        timeEndPeriod(1);
+    }
+}
+
+void bulk_lister_cancel(BulkLister* lister)
+{
+    lister->cancelled = true;
+}
+
+const std::string& bulk_lister_error(const BulkLister* lister)
+{
+    return lister->error;
+}
+
+std::vector<BulkListed>& bulk_lister_tags(BulkLister* lister)
+{
+    return lister->tags;
+}
+
+std::vector<BulkListedStructure>& bulk_lister_structures(BulkLister* lister)
+{
+    return lister->structures;
+}
+
+bool bulk_lister_tick(BulkLister* lister)
+{
+    if (lister->step == ListerStep::CONNECT)
+    {
+        int result =
+            lister->begun ? abcip_connect_poll(&lister->plc) : abcip_connect_begin(&lister->plc);
+        lister->begun = true;
+        if (result < 0)
+        {
+            lister_end(lister, plc_last_error());
+        }
+        else if (result == 1)
+        {
+            lister->step = ListerStep::LIST;
+            lister_ask(lister);
+        }
+    }
+    else if (lister->step != ListerStep::OVER)
+    {
+        int status = 0;
+        unsigned ext = 0;
         const unsigned char* data = nullptr;
         int size = 0;
-        put_list_request(message, scope, from, sizes);
-        int status = ask_now(plc, message, &data, &size, error);
-        if (status < 0)
+        int ready = abcip_request_poll(&lister->plc, &status, &ext, &data, &size);
+        if (ready < 0)
         {
-            return false;
+            lister_end(lister, plc_last_error());
         }
-        if (status != STATUS_OK && status != STATUS_MORE)
+        else if (ready == 1)
         {
-            if (sizes && status != STATUS_UNKNOWN_PATH && status != STATUS_SEGMENT)
-            {
-                sizes = false;
-                continue;
-            }
-            return !scope.empty(); // a program without tags may say that it is not there
+            lister_take(lister, status, ext, data, size);
+            lister_ask(lister);
         }
+    }
+    return lister->step != ListerStep::OVER;
+}
 
-        size_t at = 0;
-        bool any = false;
-        BulkSymbol entry;
-        while (at < (size_t)size)
-        {
-            if (!take_list_entry(data, (size_t)size, at, sizes, entry))
-            {
-                error = "malformed list of tags";
-                return false;
-            }
-            any = true;
-            add_listed(scope, entry, scopes, out, definitions);
-        }
-        if (status == STATUS_OK)
-        {
-            return true;
-        }
-        if (!any || entry.instance < from || entry.instance == 0xFFFFFFFF)
-        {
-            error = "the list of tags goes nowhere";
-            return false;
-        }
-        from = entry.instance + 1;
+// The next message, for whatever step it is at.
+static void lister_ask(BulkLister* lister)
+{
+    if (lister->cancelled && lister->step != ListerStep::OVER)
+    {
+        lister_end(lister, "stopped");
+        return;
+    }
+    std::vector<uint8_t>& message = lister->message;
+    message.clear();
+    if (lister->step == ListerStep::LIST)
+    {
+        put_list_request(message, lister->scopes[lister->scope], lister->from, lister->sizes);
+    }
+    else if (lister->step == ListerStep::DEFINITION_SIZE)
+    {
+        put_definition_size_request(message, lister->ids[lister->at]);
+    }
+    else if (lister->step == ListerStep::DEFINITION)
+    {
+        put_definition_request(message, lister->ids[lister->at], lister->definition.bytes,
+                               (uint32_t)lister->definition_data.size());
+    }
+    else
+    {
+        return;
+    }
+    if (abcip_request_begin(&lister->plc, message.data(), (int)message.size()) < 0)
+    {
+        lister_end(lister, plc_last_error());
     }
 }
 
-static void add_listed(const std::string& scope, const BulkSymbol& entry,
-                       std::vector<std::string>& scopes, std::vector<BulkListed>& out,
-                       std::vector<uint16_t>& definitions)
+static void lister_take(BulkLister* lister, int status, unsigned ext, const uint8_t* data,
+                        int size)
 {
+    if (lister->step == ListerStep::LIST)
+    {
+        lister_take_list(lister, status, ext, data, size);
+        return;
+    }
+    BulkDefinition& definition = lister->definition;
+    if (lister->step == ListerStep::DEFINITION_SIZE)
+    {
+        if (parse_definition_size(definition, status, data, size))
+        {
+            lister->step = ListerStep::DEFINITION;
+            return;
+        }
+        lister_finish_definition(lister);
+        return;
+    }
+
+    std::vector<uint8_t>& whole = lister->definition_data;
+    bool good = (status == STATUS_OK || status == STATUS_MORE) && size > 0 &&
+                whole.size() + (size_t)size <= definition.bytes;
+    if (good)
+    {
+        whole.insert(whole.end(), data, data + size);
+        if (status == STATUS_MORE && whole.size() < definition.bytes)
+        {
+            return;
+        }
+        parse_definition(definition, whole);
+    }
+    lister_finish_definition(lister);
+}
+
+static void lister_take_list(BulkLister* lister, int status, unsigned ext, const uint8_t* data,
+                             int size)
+{
+    if (status != STATUS_OK && status != STATUS_MORE)
+    {
+        if (lister->sizes && status != STATUS_UNKNOWN_PATH && status != STATUS_SEGMENT)
+        {
+            lister->sizes = false; // perhaps it does not know attribute 8
+            return;
+        }
+        if (lister->scope == 0)
+        {
+            char text[160];
+            abcip_status_text(status, ext, text, (int)sizeof(text));
+            lister_end(lister, std::string("can't list the tags: ") +
+                                   (status == STATUS_UNKNOWN_PATH // [PM 54]
+                                        ? "a program download may be in progress"
+                                        : text));
+            return;
+        }
+        status = STATUS_OK; // a program without tags may say that it is not there
+        size = 0;
+    }
+
+    size_t at = 0;
+    bool any = false;
+    BulkSymbol entry;
+    while (at < (size_t)size)
+    {
+        if (!take_list_entry(data, (size_t)size, at, lister->sizes, entry))
+        {
+            lister_end(lister, "malformed list of tags");
+            return;
+        }
+        any = true;
+        lister_add(lister, entry);
+    }
+    if (status == STATUS_MORE)
+    {
+        if (!any || entry.instance < lister->from || entry.instance == 0xFFFFFFFF)
+        {
+            lister_end(lister, "the list of tags goes nowhere");
+            return;
+        }
+        lister->from = entry.instance + 1;
+        return;
+    }
+
+    lister->scope++;
+    lister->from = 0;
+    if (lister->scope == lister->scopes.size())
+    {
+        lister->step = ListerStep::DEFINITION_SIZE;
+        if (lister->ids.empty())
+        {
+            lister_end(lister, "");
+        }
+    }
+}
+
+static void lister_add(BulkLister* lister, const BulkSymbol& entry)
+{
+    const std::string& scope = lister->scopes[lister->scope];
     if (scope.empty() && name_is(entry.name.substr(0, 8), "Program:"))
     {
-        scopes.push_back(entry.name);
+        lister->scopes.push_back(entry.name);
         return;
     }
     if ((entry.type & TYPE_SYSTEM) != 0 || entry.name.compare(0, 2, "__") == 0)
     {
         return;
     }
-
-    BulkListed listed;
+    BulkListed listed = describe(lister, entry.type, entry.dimensions);
     listed.name = scope.empty() ? entry.name : scope + "." + entry.name;
-    bool structure = (entry.type & TYPE_STRUCTURE) != 0;
-    int count = (entry.type >> TYPE_DIMENSION_SHIFT) & 3;
-    bool bits = !structure && (entry.type & 0xFF) == CIP_DWORD && count > 0;
+    lister->tags.push_back(listed);
+}
+
+// All but the name. A structure that is new goes on the list of those to look up.
+static BulkListed describe(BulkLister* lister, uint16_t type, const uint32_t* dimensions)
+{
+    BulkListed listed;
+    bool structure = (type & TYPE_STRUCTURE) != 0;
+    int count = (type >> TYPE_DIMENSION_SHIFT) & 3;
+    bool bits = !structure && (type & 0xFF) == CIP_DWORD && count > 0;
     for (int d = 0; d < count; d++)
     {
-        uint64_t elements = (uint64_t)entry.dimensions[d] * (bits && d == count - 1 ? 32 : 1);
+        uint64_t elements = (uint64_t)dimensions[d] * (bits && d == count - 1 ? 32 : 1);
         listed.dimensions[d] = (int)std::min(elements, (uint64_t)INT32_MAX);
     }
     if (!structure)
     {
-        listed.type = atomic_name(entry.type, count > 0);
+        listed.type = atomic_name(type, count > 0);
+        listed.tag_type = bits ? -1 : abcip_tag_type_for(type & 0xFF);
+        return listed;
     }
-    out.push_back(listed);
-    definitions.push_back(structure ? (uint16_t)(entry.type & TYPE_ID_MASK) : (uint16_t)0);
+    uint16_t id = type & TYPE_ID_MASK;
+    auto entry = lister->known.emplace(id, (int)lister->ids.size());
+    if (entry.second)
+    {
+        lister->ids.push_back(id);
+        lister->structures.push_back(BulkListedStructure());
+    }
+    listed.structure = entry.first->second;
+    return listed;
 }
 
-// False only when the connection is lost: a definition that makes no sense just has no name.
-static bool fetch_definition(Plc* plc, uint16_t id, BulkDefinition& definition, std::string& error)
+// On to the next structure. One whose definition makes no sense just has no name and no members.
+static void lister_finish_definition(BulkLister* lister)
 {
-    std::vector<uint8_t> message;
-    std::vector<uint8_t> whole;
-    const unsigned char* data = nullptr;
-    int size = 0;
-    put_definition_size_request(message, id);
-    int status = ask_now(plc, message, &data, &size, error);
-    bool good = status >= 0 && parse_definition_size(definition, status, data, size);
-    while (good && whole.size() < definition.bytes)
+    std::vector<BulkListed> members;
+    for (const BulkMember& member : lister->definition.members)
     {
-        message.clear();
-        put_definition_request(message, id, definition.bytes, (uint32_t)whole.size());
-        status = ask_now(plc, message, &data, &size, error);
-        good = (status == STATUS_OK || status == STATUS_MORE) && size > 0;
-        if (good)
+        if (!member.hidden && (member.type & TYPE_SYSTEM) == 0)
         {
-            whole.insert(whole.end(), data, data + size);
-        }
-        if (status != STATUS_MORE)
-        {
-            break;
+            uint32_t dimensions[3] = { member.info, 1, 1 }; // arrays in a UDT have one dimension
+            members.push_back(describe(lister, member.type, dimensions)); // may add a structure
+            members.back().name = member.name;
         }
     }
-    if (good)
+    BulkListedStructure& structure = lister->structures[lister->at];
+    structure.name = lister->definition.name;
+    structure.is_text = lister->definition.text_size >= 0;
+    structure.members.swap(members);
+
+    lister->definition = BulkDefinition();
+    lister->definition_data.clear();
+    lister->step = ListerStep::DEFINITION_SIZE;
+    lister->at++;
+    if (lister->at == lister->ids.size())
     {
-        parse_definition(definition, whole);
+        lister_end(lister, "");
     }
-    return status >= 0;
+}
+
+// Without an error, names are put to the structures first.
+static void lister_end(BulkLister* lister, const std::string& error)
+{
+    lister->step = ListerStep::OVER;
+    lister->error = error;
+    abcip_drop(&lister->plc);
+    std::vector<std::vector<BulkListed>*> lists = { &lister->tags };
+    for (BulkListedStructure& structure : lister->structures)
+    {
+        lists.push_back(&structure.members);
+    }
+    for (std::vector<BulkListed>* list : lists)
+    {
+        for (BulkListed& listed : *list)
+        {
+            if (listed.structure >= 0)
+            {
+                const BulkListedStructure& structure = lister->structures[listed.structure];
+                listed.type = structure.name.empty() ? "a structure" : structure.name;
+                listed.is_udt = !structure.is_text;
+            }
+        }
+    }
+}
+
+bool bulk_list(const char* address, std::vector<BulkListed>& out, std::string& error)
+{
+    BulkLister* lister = bulk_lister_create(address);
+    while (bulk_lister_tick(lister))
+    {
+        net_wait(&lister->plc.sock, 1, lister->step == ListerStep::CONNECT ? 5 : 50);
+    }
+    error = lister->error;
+    out.clear();
+    if (error.empty())
+    {
+        out.swap(lister->tags);
+    }
+    bulk_lister_destroy(lister);
+    return error.empty();
 }
 
 // ---------------------------------------------------------------------------

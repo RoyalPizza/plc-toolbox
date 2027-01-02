@@ -157,6 +157,25 @@ a tag's type keeps its old values too; they are read as the new type.
 **Configuration is frozen while running** (§3.6): adding, editing and deleting are all off while
 recording. The tree stays navigable and the values keep updating.
 
+**Choosing from the PLC's tags** (owner, 2027-01-02). *Load tags*, on the row of an Allen-Bradley PLC and
+under the name while a tag is added, fetches the PLC's list once: every tag, program tags included, and what
+is inside its UDTs. It takes a connection of its own and a step between two frames (`bulk_lister`, §16.7),
+so drawing and recording go on. It counts while it runs, can be stopped, and says why it failed.
+
+- **In memory only**, by the PLC's address, until Suii closes or it is loaded again. Nothing of it is in the
+  project. Without it adding tags works as it always did, and a name can always be typed by hand.
+- **Every word typed** has to be somewhere in the name, in any order and case: `pump spd` finds
+  `Line3_Pump04.SpdAct`. The start of a name counts most, then the start of a part of it, then short names.
+  The arrow keys choose, Enter or a click adds, Escape closes the suggestions and a second one the row.
+  Enter on nothing highlighted, and the Save button, add the name as typed.
+- **After a dot** come the members, nested ones too. Arrays show their size, and the index is typed. Arrays
+  of UDTs are found as a whole: which element is meant is not ours to guess.
+- **The type** is the PLC's. Strings, whole UDTs and arrays, 64-bit numbers and single bits are not added,
+  and it says why. An index past the end, and an element of a BOOL array, are only warned of.
+- Tags already in the project are dim and marked. The row stays open for the next one.
+- 50,609 tags: 4 s to load from the simulator, at most 11 ms of it in one step; 1 to 6 ms for each key typed.
+  A real PLC answers slower, so it takes longer there.
+
 **Live values.** One call per frame fills every tag:
 
 ```c
@@ -253,9 +272,18 @@ the same as an hour: about 10 ms a tag, where reading every row took 500 ms and 
 An on/off pulse shorter than a step still shows. **The peaks of a number that never stops moving are
 approximate** until zoomed in; exact ones would need a stored summary (`tasks.md`).
 
-**Hovering** draws a line at that moment on every lane, and each lane's value changes from the
-newest to the one at the line. They come from `project_value_at`: recorded values, not ones read
-off the drawn line. With one plot for everything, the tooltip lists them.
+**The bar** (owner, 2027-01-02) stands at the moment under the mouse on every lane, with its time on the
+time axis. Where it crosses a line there is a dot, and beside it a small box with the value.
+
+- The value comes from `project_value_at`: recorded, not read off the drawn line. The height is the
+  line's, as drawn. Nothing in a gap, for a bad value, or for a hidden tag.
+- The boxes are on the right, and on the left near the right edge. On one plot they move apart so that
+  none covers another, each tied to its dot. They take at most 70 % of the plot's height; past that, the
+  first tags on the chart have one. The tooltip there lists them all, and keeps clear of the boxes.
+- A lane's header always shows the newest value, so then and now can be compared. Lanes have no tooltip
+  but while selecting: the boxes and the time axis say it already.
+- **A click pins the bar**, drawn brighter. It stays at its time while the chart moves and when the mouse
+  leaves; another click or Escape lets go. A drag is no click, and a double click changes nothing.
 
 `project_curve` hands back `double` times in Unix **seconds** so ImPlot's time
 axis takes them directly, and `double` values pulled from whichever column the row filled. A
@@ -321,7 +349,8 @@ equivalent comes with the Linux build; the call sites are two functions,
 
 **Checking the look without a person:** `suii.exe <project> --page charts|tags|health --chart <name>
 --record --mouse x,y --click x,y --screenshot out.bmp --delay <ms>`.
-`--click` can repeat, and takes `x,y,to_x,to_y` for a drag and a leading `r` for the right button.
+`--click` can repeat, and takes `x,y,to_x,to_y` for a drag and a leading `r` for the right button. `--type
+text`, `--key up|down|enter|esc` and `--wait ms` go between them, in the order given.
 
 **Stress mode** (`stress.cpp`, debug builds only): `--stress <seed> --delay <ms>` is a careless user at
 full speed. It clicks, drags, types nonsense, pastes, resizes, records, writes, and loses the graphics
@@ -342,7 +371,8 @@ three pages plus a shell, and one file per page is the split that stops it spraw
 | `screenshot.hpp` / `.cpp` | `--screenshot`: saves the window as a BMP, for tests and the README. |
 | `stress.hpp` / `.cpp` | `--stress`, in debug builds. |
 | `ui.hpp` | The `Ui` struct, the three page functions, and the two status-line helpers every page reports through. Nothing else. |
-| `ui_tags.cpp` | The Tags page and its part of the toolbar: the tree, editing, delete question, write. |
+| `ui_tags.cpp` | The Tags page and its part of the toolbar: the tree, editing, suggestions, delete question, write. |
+| `tag_list.hpp` / `.cpp` | The PLC's tags for the suggestions: loading, searching, what a name is. Draws nothing. |
 | `ui_charts.cpp` | The Charts page and its part of the toolbar: lanes, time axis, mouse, popups. |
 | `ui_health.cpp` | The results table, and its Check button in the toolbar. |
 

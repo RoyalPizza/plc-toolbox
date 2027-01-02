@@ -10,6 +10,7 @@
 #include "plc.hpp"
 #include "project.hpp"
 #include "protocol.hpp"
+#include "tag_list.hpp"
 #include "theme.hpp"
 #include "ui.hpp"
 
@@ -18,6 +19,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define TYPE_WIDTH 125.0f
 #define VALUE_WIDTH 135.0f
@@ -25,11 +27,17 @@
 #define WRITE_WIDTH 145.0f
 #define BUTTONS_WIDTH 100.0f
 #define FILTER_WIDTH 260.0f
+#define SUGGEST_ROWS 12
+#define SUGGEST_MIN_WIDTH 620.0f
+#define SUGGEST_TYPE_WIDTH 190.0f
 
 // The live values for every tag, refilled once per frame by one query (section 7.4).
 // Scratch, not state: nothing here survives the frame.
 static Value live_values[MAX_TAGS];
 static unsigned char live_have[MAX_TAGS];
+
+static TagSearch suggestions;   // for ui->suggest_text
+static float suggestions_width; // of the longest name among them
 
 // What the frame asked for, done once the page has finished drawing: every change reloads the
 // project's arrays, and the rest of the frame is holding indices into them.
@@ -52,6 +60,8 @@ static void begin_new(Ui* ui, int kind, int parent_id)
     ui->edit_focus = 1;
     ui->edit_name[0] = 0;
     ui->edit_address[0] = 0;
+    ui->suggest_open = 1;
+    ui->suggest_loaded_ms = -1; // look again
 }
 
 static void begin_edit(Project* project, Ui* ui, int kind, int index)
@@ -81,6 +91,24 @@ static void begin_edit(Project* project, Ui* ui, int kind, int index)
     }
 }
 
+static int index_of(const Project* project, int kind, int id)
+{
+    int count = kind == ROW_PLC     ? project->plc_count
+                : kind == ROW_GROUP ? project->group_count
+                                    : project->tag_count;
+    for (int i = 0; i < count; i++)
+    {
+        int found = kind == ROW_PLC     ? project->plcs[i].id
+                    : kind == ROW_GROUP ? project->groups[i].id
+                                        : project->tags[i].id;
+        if (found == id)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
 static bool is_editing(const Ui* ui, int kind, int id)
 {
     return ui->edit_kind == kind && ui->edit_id == id;
@@ -92,11 +120,346 @@ static bool is_adding_to(const Ui* ui, int kind, int parent_id)
 }
 
 // ---------------------------------------------------------------------------
+//  Choosing from the tags that the PLC has. Typing a name by hand needs none of it.
+// ---------------------------------------------------------------------------
+
+// The PLC of the tag being added or edited, or null when its tags can't be listed.
+static const Plc* edited_plc(const Project* project, const Ui* ui)
+{
+    int group = ui->edit_kind != ROW_TAG ? -1 : index_of(project, ROW_GROUP, ui->edit_parent);
+    if (ui->edit_kind == ROW_TAG && ui->edit_id != 0)
+    {
+        int tag = index_of(project, ROW_TAG, ui->edit_id);
+        group = tag < 0 ? -1 : project->tags[tag].group_index;
+    }
+    const Plc* plc = group < 0 ? nullptr : &project->plcs[project->groups[group].plc_index];
+    return plc != nullptr && plc->protocol == PROTO_ABCIP ? plc : nullptr;
+}
+
+static bool is_in_project(const Project* project, const Plc* plc, const std::string& name)
+{
+    std::string key = tag_list_key(name.c_str());
+    for (int i = 0; i < project->tag_count; i++)
+    {
+        const Tag& tag = project->tags[i];
+        if (&project->plcs[project->groups[tag.group_index].plc_index] == plc &&
+            tag.name[0] !=
+                0 && // the last letter first: this is asked for every row of every frame
+            tolower((unsigned char)tag.name[strlen(tag.name) - 1]) == key.back() &&
+            tag_list_key(tag.name) == key)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void fill_in_name(Ui* ui, const std::string& name)
+{
+    snprintf(ui->edit_name, sizeof(ui->edit_name), "%s", name.c_str());
+    ui->edit_focus = 1;
+    ui->caret_to_end = 1;
+    ui->suggest_open = 1;
+}
+
+// A value is added at once. What holds others is opened, to choose inside it.
+static void take_suggestion(Ui* ui, const TagMatch& match, TagAction* act)
+{
+    if (match.next != 0)
+    {
+        fill_in_name(ui, match.name + match.next);
+        return;
+    }
+    fill_in_name(ui, match.name);
+    if (match.tag_type >= 0)
+    {
+        ui->edit_type = match.tag_type;
+        act->save = true;
+    }
+}
+
+static void update_suggestions(Ui* ui, const TagList* list)
+{
+    bool typed = strcmp(ui->suggest_text, ui->edit_name) != 0;
+    if (!typed && ui->suggest_loaded_ms == list->loaded_ms)
+    {
+        return;
+    }
+    snprintf(ui->suggest_text, sizeof(ui->suggest_text), "%s", ui->edit_name);
+    ui->suggest_loaded_ms = list->loaded_ms;
+    ui->suggest_scroll = 1;
+    tag_list_search(list, ui->edit_name, &suggestions);
+    // Enter takes the best one, but only when something was typed that it could be the best of.
+    size_t length = strlen(ui->edit_name);
+    suggestions_width = 0.0f;
+    for (const TagMatch& match : suggestions.matches)
+    {
+        float wide = ImGui::CalcTextSize(match.name.c_str()).x;
+        suggestions_width = wide > suggestions_width ? wide : suggestions_width;
+    }
+    bool exact = length == 0 || ui->edit_name[length - 1] == '.' || suggestions.tag_type >= 0;
+    ui->suggest_at = exact || suggestions.matches.empty() ? -1 : 0;
+    if (suggestions.tag_type >= 0)
+    {
+        ui->edit_type = suggestions.tag_type;
+    }
+}
+
+// How the list itself is doing, with the button that goes with it.
+static void draw_list_state(const Plc* plc, const TagList* list)
+{
+    const ThemeColors& colors = theme_colors();
+    ImGui::AlignTextToFramePadding();
+    if (list != nullptr && list->lister != nullptr)
+    {
+        ImGui::Text("Loading the tags of %s: %d so far", plc->name,
+                    (int)bulk_lister_tags(list->lister).size());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(list->stopping);
+        if (ImGui::Button("Stop"))
+        {
+            tag_list_stop(plc->address);
+        }
+        ImGui::EndDisabled();
+        return;
+    }
+    if (list != nullptr && !list->error.empty())
+    {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(colors.fault, "%s", list->error.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    if (list == nullptr || list->loaded_ms == 0)
+    {
+        if (ImGui::Button("Load tags"))
+        {
+            tag_list_load(plc->address);
+        }
+        ImGui::SameLine();
+        ImGui::TextColored(colors.dim, "to choose from what %s has. Or type a name.", plc->name);
+        return;
+    }
+    time_t seconds = (time_t)(list->loaded_ms / 1000);
+    struct tm local = {};
+    localtime_s(&local, &seconds);
+    char found[32] = "";
+    if (suggestions.found > 0)
+    {
+        snprintf(found, sizeof(found), "%d found in ", suggestions.found);
+    }
+    ImGui::TextColored(colors.dim, "%s%d tags, loaded at %02d:%02d", found, (int)list->tags.size(),
+                       local.tm_hour, local.tm_min);
+    ImGui::SameLine();
+    if (ImGui::Button("Load again"))
+    {
+        tag_list_load(plc->address);
+    }
+    ImGui::SameLine();
+    ImGui::TextColored(colors.dim, "Enter adds   Esc closes this");
+}
+
+static void draw_matches(const Project* project, Ui* ui, const Plc* plc, TagAction* act)
+{
+    const ThemeColors& colors = theme_colors();
+    int count = (int)suggestions.matches.size();
+    float row = ImGui::GetTextLineHeightWithSpacing();
+    int rows = count < SUGGEST_ROWS ? count : SUGGEST_ROWS;
+    ImGui::BeginChild("matches", ImVec2(0.0f, row * (float)rows + ui_px(2.0f)));
+    float width = ImGui::GetContentRegionAvail().x;
+    float type_x = width - ui_px(SUGGEST_TYPE_WIDTH);
+    ImGuiListClipper clipper;
+    clipper.Begin(count, row);
+    if (ui->suggest_scroll && ui->suggest_at >= 0)
+    {
+        clipper.IncludeItemByIndex(ui->suggest_at);
+    }
+    while (clipper.Step())
+    {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+        {
+            const TagMatch& match = suggestions.matches[i];
+            bool added = is_in_project(project, plc, match.name);
+            bool useful = match.next != 0 || (match.tag_type >= 0 && !added);
+            ImGui::PushID(i);
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  useful ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : colors.dim);
+            float x = ImGui::GetCursorPosX();
+            if (ImGui::Selectable("##match", i == ui->suggest_at))
+            {
+                take_suggestion(ui, match, act);
+            }
+            bool hovered = ImGui::IsItemHovered();
+            if (i == ui->suggest_at && ui->suggest_scroll)
+            {
+                ImGui::SetScrollHereY(0.5f);
+                ui->suggest_scroll = 0;
+            }
+            char fitted[MAX_NAME + 32];
+            snprintf(fitted, sizeof(fitted), "%s%s", match.name.c_str(),
+                     match.next == '['   ? "[ ]"
+                     : match.next == '.' ? "."
+                                         : "");
+            bool cut = ui_fit_name(fitted, sizeof(fitted), type_x - ui_px(12.0f));
+            ImGui::SameLine(x);
+            ImGui::TextUnformatted(fitted);
+            ImGui::SameLine(type_x);
+            ImGui::TextColored(colors.dim, "%s%s", match.type.c_str(),
+                               added                                   ? "  in the project"
+                               : match.next == 0 && match.tag_type < 0 ? "  can't be trended"
+                                                                       : "");
+            ImGui::PopStyleColor();
+            if (cut && hovered)
+            {
+                ImGui::SetTooltip("%s", match.name.c_str());
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
+}
+
+// Under the name being typed. A window of its own, so that it lies over the rows below.
+static void draw_suggest_panel(const Project* project, Ui* ui, const Plc* plc, ImVec2 low,
+                               ImVec2 high, TagAction* act)
+{
+    const TagList* list = tag_list_find(plc->address);
+    bool loaded = list != nullptr && list->loaded_ms != 0;
+    ImVec2 room = ImGui::GetMainViewport()->Size;
+    float width =
+        ui_px(SUGGEST_MIN_WIDTH) > high.x - low.x ? ui_px(SUGGEST_MIN_WIDTH) : high.x - low.x;
+    float wanted = loaded ? suggestions_width + ui_px(SUGGEST_TYPE_WIDTH + 50.0f) : 0.0f;
+    width = wanted > width ? wanted : width;
+    width = width > room.x - low.x ? room.x - low.x : width;
+    bool above = high.y > room.y * 0.6f;
+    ImGui::SetNextWindowPos(ImVec2(low.x, above ? low.y : high.y), ImGuiCond_Always,
+                            ImVec2(0.0f, above ? 1.0f : 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(width, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_PopupBg));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui_px(8.0f), ui_px(6.0f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, ui_px(1.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                                   ImGuiWindowFlags_NoScrollbar;
+    ImGui::Begin("##suggestions", nullptr, flags);
+    if (loaded)
+    {
+        if (!suggestions.note.empty())
+        {
+            bool wrong = suggestions.known == TagKnown::DOUBTFUL;
+            ImGui::TextColored(wrong ? theme_colors().fault : theme_colors().dim, "%s",
+                               suggestions.note.c_str());
+        }
+        if (!suggestions.matches.empty())
+        {
+            draw_matches(project, ui, plc, act);
+        }
+        else if (suggestions.note.empty() && ui->edit_name[0] != 0)
+        {
+            ImGui::TextColored(theme_colors().dim, suggestions.tag_type >= 0
+                                                       ? "Enter adds it."
+                                                       : "The PLC has no such tag.");
+        }
+        ImGui::Separator();
+    }
+    draw_list_state(plc, list);
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+}
+
+static int on_name_typed(ImGuiInputTextCallbackData* data)
+{
+    Ui* ui = (Ui*)data->UserData;
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory)
+    {
+        ui->suggest_at += data->EventKey == ImGuiKey_DownArrow ? 1 : -1;
+        int last = (int)suggestions.matches.size() - 1;
+        ui->suggest_at = ui->suggest_at > last ? last : ui->suggest_at < -1 ? -1 : ui->suggest_at;
+        ui->suggest_scroll = 1;
+        ui->suggest_open = 1;
+    }
+    else if (ui->caret_to_end && data->BufTextLen > 0)
+    {
+        data->CursorPos = data->BufTextLen;
+        data->SelectionStart = data->SelectionEnd = data->CursorPos;
+        ui->caret_to_end = 0;
+    }
+    return 0;
+}
+
+// The name box of a tag, and the suggestions under it. Returns whether to save what is typed.
+static bool draw_tag_name(const Project* project, Ui* ui, const char* hint, TagAction* act)
+{
+    const Plc* plc = edited_plc(project, ui);
+    const TagList* list = plc != nullptr ? tag_list_find(plc->address) : nullptr;
+    bool loaded = list != nullptr && list->loaded_ms != 0;
+    bool shown = plc != nullptr && ui->suggest_open;
+    const ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue |
+                                      ImGuiInputTextFlags_CallbackAlways |
+                                      ImGuiInputTextFlags_CallbackHistory; // the arrow keys
+    bool entered = ImGui::InputTextWithHint("##name", hint, ui->edit_name, sizeof(ui->edit_name),
+                                            flags, on_name_typed, ui);
+    ImVec2 low = ImGui::GetItemRectMin();
+    ImVec2 high = ImGui::GetItemRectMax();
+
+    // Escape closes the suggestions first. The box puts back what was there before typing, so
+    // that is undone.
+    if (shown && loaded && ImGui::IsKeyPressed(ImGuiKey_Escape) && !suggestions.matches.empty())
+    {
+        fill_in_name(ui, ui->suggest_text);
+        ui->suggest_open = 0;
+        return false;
+    }
+    if (!shown)
+    {
+        ui->suggest_open = strcmp(ui->suggest_text, ui->edit_name) != 0;
+        return entered;
+    }
+    if (loaded)
+    {
+        update_suggestions(ui, list);
+    }
+    draw_suggest_panel(project, ui, plc, low, high, act);
+    if (entered && loaded && ui->suggest_at >= 0 &&
+        ui->suggest_at < (int)suggestions.matches.size())
+    {
+        take_suggestion(ui, suggestions.matches[ui->suggest_at], act);
+        return false;
+    }
+    return entered;
+}
+
+// On the PLC's own row: the same button, and how many tags are there to choose from.
+static void draw_load_button(const Plc* plc)
+{
+    const TagList* list = tag_list_find(plc->address);
+    bool loading = list != nullptr && list->lister != nullptr;
+    char label[48] = "Load tags";
+    if (loading)
+    {
+        snprintf(label, sizeof(label), "%d...###load", (int)bulk_lister_tags(list->lister).size());
+    }
+    else if (list != nullptr && list->loaded_ms != 0)
+    {
+        snprintf(label, sizeof(label), "%d tags###load", (int)list->tags.size());
+    }
+    bool failed = list != nullptr && !list->error.empty();
+    const char* tip = loading  ? "Loading the PLC's tags. Click to stop"
+                      : failed ? list->error.c_str()
+                               : "Load the PLC's tags, to choose from while adding them";
+    if (theme_tool_button(label, failed ? TOOL_VERMILION : TOOL_TEAL, false, tip))
+    {
+        loading ? tag_list_stop(plc->address) : tag_list_load(plc->address);
+    }
+}
+
+// ---------------------------------------------------------------------------
 //  Rows.
 // ---------------------------------------------------------------------------
 
 // The row being typed into: the same fields whether it is new or already there.
-static void draw_edit_row(Ui* ui, TagAction* act)
+static void draw_edit_row(const Project* project, Ui* ui, TagAction* act)
 {
     const ImGuiInputTextFlags enter = ImGuiInputTextFlags_EnterReturnsTrue;
     const char* hints[] = { "", "PLC name", "group name",
@@ -112,8 +475,12 @@ static void draw_edit_row(Ui* ui, TagAction* act)
         ui->edit_focus = 0;
     }
     ImGui::SetNextItemWidth(-1.0f);
-    save |= ImGui::InputTextWithHint("##name", hints[ui->edit_kind], ui->edit_name,
-                                     sizeof(ui->edit_name), enter);
+    bool was_open = ui->suggest_open != 0;
+    save |= ui->edit_kind == ROW_TAG
+                ? draw_tag_name(project, ui, hints[ui->edit_kind], act)
+                : ImGui::InputTextWithHint("##name", hints[ui->edit_kind], ui->edit_name,
+                                           sizeof(ui->edit_name), enter);
+    bool closed_suggestions = was_open && !ui->suggest_open;
 
     ImGui::TableNextColumn();
     ImGui::SetNextItemWidth(-1.0f);
@@ -171,7 +538,7 @@ static void draw_edit_row(Ui* ui, TagAction* act)
     }
     ImGui::TableNextColumn();
     ImGui::TableNextColumn();
-    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+    if (ImGui::Button("Cancel") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !closed_suggestions))
     {
         ui->edit_kind = ROW_NONE;
     }
@@ -282,7 +649,7 @@ static void draw_tag_row(Project* project, Ui* ui, int tag_index, TagAction* act
     const Tag* t = &project->tags[tag_index];
     if (is_editing(ui, ROW_TAG, t->id))
     {
-        draw_edit_row(ui, act);
+        draw_edit_row(project, ui, act);
         return;
     }
 
@@ -355,7 +722,7 @@ static void draw_group_rows(Project* project, Ui* ui, int group_index, TagAction
     bool open = true;
     if (is_editing(ui, ROW_GROUP, g->id))
     {
-        draw_edit_row(ui, act);
+        draw_edit_row(project, ui, act);
         ImGui::TreePush("row");
     }
     else
@@ -383,7 +750,7 @@ static void draw_group_rows(Project* project, Ui* ui, int group_index, TagAction
 
     if (is_adding_to(ui, ROW_TAG, g->id)) // on top, so it stays in place as tags are added
     {
-        draw_edit_row(ui, act);
+        draw_edit_row(project, ui, act);
     }
     for (int k = 0; k < g->tag_count; k++)
     {
@@ -402,7 +769,7 @@ static void draw_plc_rows(Project* project, Ui* ui, int plc_index, TagAction* ac
     bool open = true;
     if (is_editing(ui, ROW_PLC, plc->id))
     {
-        draw_edit_row(ui, act);
+        draw_edit_row(project, ui, act);
         ImGui::TreePush("row");
     }
     else
@@ -427,6 +794,10 @@ static void draw_plc_rows(Project* project, Ui* ui, int plc_index, TagAction* ac
             ImGui::TextColored(plc->connected ? colors.ok : colors.fault, "%s",
                                plc->connected ? "connected" : "no answer");
         }
+        else if (plc->protocol == PROTO_ABCIP)
+        {
+            draw_load_button(plc);
+        }
         ImGui::TableNextColumn();
         draw_row_buttons(project, ui, ROW_PLC, plc_index, plc->id);
     }
@@ -437,7 +808,7 @@ static void draw_plc_rows(Project* project, Ui* ui, int plc_index, TagAction* ac
 
     if (is_adding_to(ui, ROW_GROUP, plc->id))
     {
-        draw_edit_row(ui, act);
+        draw_edit_row(project, ui, act);
     }
     for (int i = 0; i < project->group_count; i++)
     {
@@ -454,24 +825,6 @@ static void draw_plc_rows(Project* project, Ui* ui, int plc_index, TagAction* ac
 // ---------------------------------------------------------------------------
 //  Deleting asks first: it takes the history with it, and nothing brings that back.
 // ---------------------------------------------------------------------------
-
-static int index_of(const Project* project, int kind, int id)
-{
-    int count = kind == ROW_PLC     ? project->plc_count
-                : kind == ROW_GROUP ? project->group_count
-                                    : project->tag_count;
-    for (int i = 0; i < count; i++)
-    {
-        int found = kind == ROW_PLC     ? project->plcs[i].id
-                    : kind == ROW_GROUP ? project->groups[i].id
-                                        : project->tags[i].id;
-        if (found == id)
-        {
-            return i;
-        }
-    }
-    return -1;
-}
 
 static const char* name_of(const Project* project, int kind, int index)
 {
@@ -581,10 +934,34 @@ static void trim(char* text)
     memmove(text, text + start, length - start + 1);
 }
 
+// Why a typed name can't be a tag, when the PLC's list knows that it can't. Nothing to say about
+// one that was there already.
+static const char* why_not(const Project* project, const Ui* ui)
+{
+    const Plc* plc = edited_plc(project, ui);
+    const TagList* list = plc != nullptr ? tag_list_find(plc->address) : nullptr;
+    int index = ui->edit_id != 0 ? index_of(project, ROW_TAG, ui->edit_id) : -1;
+    if (list == nullptr || list->loaded_ms == 0 || ui->edit_name[0] == 0 ||
+        (index >= 0 && strcmp(project->tags[index].name, ui->edit_name) == 0))
+    {
+        return nullptr;
+    }
+    tag_list_search(list, ui->edit_name, &suggestions);
+    return suggestions.known == TagKnown::WRONG ? suggestions.note.c_str() : nullptr;
+}
+
 static void save(Project* project, Ui* ui)
 {
     trim(ui->edit_name);
     trim(ui->edit_address);
+    const char* reason = ui->edit_kind == ROW_TAG ? why_not(project, ui) : nullptr;
+    if (reason != nullptr)
+    {
+        ui_status(ui, "%s is not added. %s", ui->edit_name, reason);
+        ui->edit_focus = 1;
+        ui->caret_to_end = 1;
+        return;
+    }
     if (ui->edit_id != 0)
     {
         if (save_change(project, ui) < 0)
@@ -712,7 +1089,7 @@ void ui_tags(Project* project, Ui* ui)
 
         if (is_adding_to(ui, ROW_PLC, 0))
         {
-            draw_edit_row(ui, &act);
+            draw_edit_row(project, ui, &act);
         }
         for (int i = 0; i < project->plc_count; i++)
         {

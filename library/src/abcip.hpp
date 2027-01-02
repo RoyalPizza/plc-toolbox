@@ -67,6 +67,7 @@ int abcip_decode_value(unsigned cip_type, const unsigned char* data, int avail,
                        unsigned char tag_type, Value* out);
 
 unsigned abcip_cip_type_for(unsigned char tag_type); // for writes
+int abcip_tag_type_for(unsigned cip_type);           // or -1, when no tag type can hold it
 const char* abcip_cip_type_name(unsigned cip_type);
 
 // One connected CIP request and its reply, blocking. Not on the protocol table:

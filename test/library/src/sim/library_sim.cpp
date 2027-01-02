@@ -1,13 +1,17 @@
 // library-sim.exe: the PLCs the library tests talk to, on the library's virtual PLC.
 //
 //     library-sim [seconds]      runs until Ctrl+C, or for that long
+//     library-sim <seconds> <more tags>    .21 has a plant's worth besides, with UDTs and
+//     programs,
+//                 to try Suii's list of tags on. The library tests want it without
 //
 //     127.0.0.21  healthy: Counter (DINT), Temperature (REAL), Speed (INT) and Running (BOOL) move
 //                 until a client writes them, Locked (DINT) refuses writes, and FILLER_TAGS more
 //                 make browsing take several full-size replies
 //     127.0.0.22  accepts the connection, then never answers
 //     127.0.0.23  like .21, but refuses a Large Forward Open
-//     127.0.0.24  like .21, but goes silent QUIET_AFTER requests into each client's stay, and holds
+//     127.0.0.24  like .21, but goes silent QUIET_AFTER requests into each client's stay, and
+//     holds
 //                 abandoned connections as a real processor does
 
 #include "log.hpp"
@@ -55,7 +59,8 @@ struct SimPlc
     Value set[MOVING_COUNT]; // what the program last put there
 };
 
-static bool sim_plc_start(SimPlc& plc, const char* ip);
+static bool sim_plc_start(SimPlc& plc, const char* ip, int more);
+static bool add_plant(Vplc* vplc, int more);
 static void sim_plc_scan(SimPlc& plc, int64_t now_ms);
 
 int main(int argc, char** argv)
@@ -63,10 +68,11 @@ int main(int argc, char** argv)
     int64_t end_ms = argc > 1 ? plc_monotonic_ms() + atoi(argv[1]) * 1000LL : INT64_MAX;
     timeBeginPeriod(1); // so that the sleep below is one millisecond and not sixteen
 
+    int more = argc > 2 ? atoi(argv[2]) : 0;
     SimPlc plcs[PLC_COUNT] = {};
     for (int i = 0; i < PLC_COUNT; i++)
     {
-        if (!sim_plc_start(plcs[i], ADDRESSES[i]))
+        if (!sim_plc_start(plcs[i], ADDRESSES[i], i == 0 ? more : 0))
         {
             log_error("%s", plc_last_error());
             return 1;
@@ -94,10 +100,47 @@ int main(int argc, char** argv)
     return 0;
 }
 
-static bool sim_plc_start(SimPlc& plc, const char* ip)
+// Made-up names, as long as real ones get.
+static bool add_plant(Vplc* vplc, int more)
+{
+    int motor = vplc_add_type(vplc, "Motor");
+    vplc_add_member(vplc, motor, "Running", TAG_BOOL, 1);
+    vplc_add_member(vplc, motor, "Faulted", TAG_BOOL, 1);
+    vplc_add_member(vplc, motor, "SpdAct", TAG_REAL, 1);
+    vplc_add_member(vplc, motor, "SpdRef", TAG_REAL, 1);
+    vplc_add_member(vplc, motor, "Starts", TAG_DINT, 1);
+    int pump = vplc_add_type(vplc, "Pump");
+    vplc_add_member(vplc, pump, "Mode", VPLC_SINT, 1);
+    vplc_add_member(vplc, pump, "SpdAct", TAG_REAL, 1);
+    vplc_add_member(vplc, pump, "Drive", motor, 1);
+    vplc_add_member(vplc, pump, "Name", VPLC_STRING, 1);
+    vplc_add_member(vplc, pump, "Temps", TAG_REAL, 4);
+    vplc_add_member(vplc, pump, "Total", VPLC_LINT, 1);
+    bool ok = true;
+    char name[200];
+    for (int i = 0; i < more; i++)
+    {
+        int line = i / 100 + 1;
+        const char* formats[] = {
+            "Line%d_Pump%02d", "Line%d_Conveyor%02d_PhotoEye_Blocked",
+            "Line%d_Zone%02d_Temperature", "Program:Line%d.Step%02d",
+            "Line%d_Conveyor%02d_Drive_Motor_Speed_Actual_Filtered_Average_Of_"
+            "The_Last_Ten_Seconds_In_Metres_Per_Minute"
+        };
+        int types[] = { pump, TAG_BOOL, TAG_REAL, TAG_DINT, TAG_REAL };
+        snprintf(name, sizeof(name), formats[i % 5], line, i % 100 / 5 + 1);
+        ok = vplc_add_tag(vplc, name, types[i % 5], 1) >= 0 && ok;
+    }
+    return ok && vplc_add_tag(vplc, "Spare_Pumps", pump, 20) >= 0 &&
+           vplc_add_tag(vplc, "Recipe", TAG_INT, 50) >= 0 &&
+           vplc_add_tag(vplc, "Alarm_Bits", VPLC_DWORD, 4) >= 0 &&
+           vplc_add_tag(vplc, "Operator", VPLC_STRING, 1) >= 0;
+}
+
+static bool sim_plc_start(SimPlc& plc, const char* ip, int more)
 {
     plc.vplc = vplc_create();
-    bool ok = true;
+    bool ok = more == 0 || add_plant(plc.vplc, more);
     for (int i = 0; i < MOVING_COUNT; i++)
     {
         plc.tags[i] = vplc_add_tag(plc.vplc, MOVING_NAMES[i], MOVING_TYPES[i], 1);
