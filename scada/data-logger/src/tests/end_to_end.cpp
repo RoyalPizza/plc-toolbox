@@ -36,6 +36,7 @@ constexpr int LINE_TAGS = 2000;
 constexpr int FAULT_WORDS = 8;
 constexpr int FIRST_BIT_ALARM = 5;  // four others come first
 constexpr int SLACK_MS = 2500;      // from a change in the PLC to its row
+constexpr int LINE_STEP_MS = 10000; // how often the simulator changes a plain tag
 constexpr int AWAY_SLACK_MS = 9000; // from coming back to being read: a retry, then a lookup
 
 struct Change
@@ -727,7 +728,8 @@ static void check_gaps(const Changes& logged, const std::vector<Span>& off,
         bool watched = to < steady.back().t;
         for (const Span& span : off)
         {
-            watched = watched && (from > span.to + AWAY_SLACK_MS || to < span.from);
+            watched =
+                watched && (from > span.to + AWAY_SLACK_MS || to + AWAY_SLACK_MS < span.from);
         }
         bool bad = false;
         bool back = false;
@@ -741,6 +743,7 @@ static void check_gaps(const Changes& logged, const std::vector<Span>& off,
 }
 
 // Each goes up by one every ten seconds: nothing may be skipped, doubled or swapped with another.
+// In a gap it goes on, by as much as the gap is long.
 static void check_line(const Changes& logged)
 {
     int tags = 0;
@@ -753,19 +756,20 @@ static void check_line(const Changes& logged)
         }
         tags++;
         int64_t last = -1;
-        bool after_gap = false;
+        int64_t gap_ms = 0; // when it began, or 0
         for (const Change& row : rows)
         {
             if (row.value == "bad")
             {
-                after_gap = true;
+                gap_ms = gap_ms == 0 ? row.t : gap_ms;
                 continue;
             }
             int64_t value = _atoi64(row.value.c_str());
-            bool right = last < 0 || value == last + 1 || (after_gap && value - last <= 1);
+            int64_t most = gap_ms == 0 ? 1 : 1 + (row.t - gap_ms + SLACK_MS) / LINE_STEP_MS;
+            bool right = last < 0 || value == last + 1 || (gap_ms != 0 && value - last <= most);
             wrong += right && value >= last ? 0 : 1;
             last = value;
-            after_gap = false;
+            gap_ms = 0;
         }
     }
     check(tags == LINE_TAGS, "%d of %d plain tags were logged", tags, LINE_TAGS);
@@ -804,6 +808,7 @@ static void expect_alarms(const std::vector<Change>& truth, int alarm_id, double
     int64_t end = ask("SELECT alive FROM runs ORDER BY id DESC LIMIT 1");
     std::vector<Span> times_on; // whether a logger was there to see it or not
     bool on = false;
+    bool end_seen = true; // that it went off last was seen
     for (size_t i = 0; i < truth.size(); i++)
     {
         int64_t from = truth[i].t;
@@ -821,7 +826,12 @@ static void expect_alarms(const std::vector<Change>& truth, int alarm_id, double
         if (is_on && !on)
         {
             times_on.push_back({ from, to });
-            check(!seen || ask((events + " AND began BETWEEN " + in_time).c_str()) == 1,
+            // One that went off and came on again around a time the logger was off is still the
+            // same alarm to it, when the value it found was not far enough back.
+            std::string still_on = events + " AND began < " + std::to_string(from) +
+                                   " AND (ended IS NULL OR ended > " + std::to_string(from) + ")";
+            check(!seen || ask((events + " AND began BETWEEN " + in_time).c_str()) == 1 ||
+                      (!end_seen && ask(still_on.c_str()) == 1),
                   "alarm %d began when %s came at %lld", alarm_id, truth[i].value.c_str(),
                   (long long)from);
         }
@@ -840,6 +850,7 @@ static void expect_alarms(const std::vector<Change>& truth, int alarm_id, double
             check(!seen || ask(raised.c_str()) == 0 || ask(ended.c_str()) == 1,
                   "alarm %d ended when %s came at %lld", alarm_id, truth[i].value.c_str(),
                   (long long)from);
+            end_seen = seen;
         }
         on = is_on;
     }
