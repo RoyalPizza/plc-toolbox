@@ -2,6 +2,8 @@
 // what the simulated PLCs did. Run it from scada\data-logger.
 //
 //     data-logger-e2e                       the test, about two minutes. Exit code 1 if it failed
+//     data-logger-e2e soak <minutes>        the same comparison after hours: half of it in one
+//                                           run, then runs that are killed and stopped at random
 //     data-logger-e2e measure <tags> <s> [live]    what the logger costs with so many tags each
 //                                           second; with live, without a history for any;
 //                                           with live-all, every one changing each second
@@ -54,6 +56,8 @@ static int checks = 0;
 static int failures = 0;
 
 static int run_test();
+static int soak(int minutes);
+static void compare_all(const std::vector<Span>& off, int64_t end_ms, bool long_run);
 static int measure(int tags, int seconds, bool history, bool all_change);
 static int measure_alarms();
 static bool write_alarm_list(const char* path, const char* tag, int words);
@@ -73,7 +77,7 @@ static void compare(const std::string& name, const std::vector<Change>& truth,
 static void check_gaps(const Changes& logged, const std::vector<Span>& off,
                        const std::vector<Change> events[3]);
 static void check_line(const Changes& logged);
-static void check_drift(const Changes& logged);
+static void check_drift(const Changes& logged, bool long_run);
 static void check_alarms(const Changes& journal, const std::vector<Span>& off);
 
 int main(int argc, char** argv)
@@ -83,6 +87,10 @@ int main(int argc, char** argv)
     if ((argc == 4 || no_history) && strcmp(argv[1], "measure") == 0)
     {
         return measure(atoi(argv[2]), atoi(argv[3]), !no_history, all_change);
+    }
+    if (argc == 3 && strcmp(argv[1], "soak") == 0)
+    {
+        return soak(atoi(argv[2]));
     }
     if (argc == 2 && strcmp(argv[1], "alarms") == 0)
     {
@@ -113,7 +121,7 @@ static int run_test()
     TerminateProcess(process.hProcess, 9);
     off.push_back({ plc_wall_ms(), 0 });
     finish(process, 1000);
-    check(ask("PRAGMA integrity_check = 'ok'") != 0, "the file is whole after a kill");
+    check(ask("PRAGMA integrity_check = 'ok'") == 1, "the file is whole after a kill");
     Sleep(4000);
 
     // Stopped as with Ctrl+C.
@@ -166,6 +174,94 @@ static int run_test()
     sqlite3_exec(file, "DELETE FROM tag_values_history WHERE t < 5000", nullptr, nullptr, nullptr);
     sqlite3_close(file);
 
+    compare_all(off, end_ms, false);
+    log_output("%d checks, %d failed", checks, failures);
+    return failures > 0 ? 1 : 0;
+}
+
+static void note_size(const PROCESS_INFORMATION& process)
+{
+    PROCESS_MEMORY_COUNTERS memory = {};
+    DWORD handles = 0;
+    GetProcessMemoryInfo(process.hProcess, &memory, sizeof(memory));
+    GetProcessHandleCount(process.hProcess, &handles);
+    log_output("memory %.1f MB (peak %.1f), %d handles", (double)memory.WorkingSetSize / 1e6,
+               (double)memory.PeakWorkingSetSize / 1e6, (int)handles);
+}
+
+static int soak(int minutes)
+{
+    int64_t stop_ms = plc_wall_ms() + minutes * 60000LL;
+    PROCESS_INFORMATION sim =
+        start("bin\\data-logger-sim.exe --tags " + std::to_string(LINE_TAGS) + " --for " +
+              std::to_string(minutes * 60 + 300) + " --journal " + JOURNAL);
+    if (WaitForSingleObject(sim.hProcess, 1000) != WAIT_TIMEOUT)
+    {
+        log_error("the simulator did not start");
+        return 1;
+    }
+    check(setup(LINE_TAGS, 500, true), "set up six PLCs");
+    std::string run = std::string("bin\\datalogger.exe run ") + DATABASE;
+    std::vector<Span> off;
+    srand(1);
+    int64_t half_ms = stop_ms - minutes * 30000LL;
+    int kills = 0;
+    bool last = false; // that one is stopped, not killed
+    while (!last)
+    {
+        bool first = off.empty();
+        if (!first)
+        {
+            off.back().to = plc_wall_ms();
+        }
+        PROCESS_INFORMATION process = start(run);
+        int64_t until = first ? half_ms : plc_wall_ms() + 20000 + rand() % 120000;
+        int64_t next_note = plc_wall_ms() + 60000;
+        while (plc_wall_ms() < until)
+        {
+            Sleep(250);
+            if (first && plc_wall_ms() >= next_note)
+            {
+                note_size(process);
+                next_note += 600000;
+            }
+        }
+        if (first)
+        {
+            note_size(process);
+        }
+        last = plc_wall_ms() >= stop_ms;
+        if (!last && rand() % 2 == 0)
+        {
+            TerminateProcess(process.hProcess, 9);
+            off.push_back({ plc_wall_ms(), 0 });
+            finish(process, 1000);
+            check(ask("PRAGMA integrity_check = 'ok'") == 1, "the file is whole after a kill");
+            kills++;
+        }
+        else
+        {
+            GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process.dwProcessId);
+            check(finish(process, 5000) == 0, "it stops cleanly");
+            off.push_back({ ask("SELECT alive FROM runs ORDER BY id DESC LIMIT 1"), 0 });
+        }
+        Sleep(3000 + rand() % 9000);
+    }
+    int64_t end_ms = off.back().from;
+    off.back().to = end_ms + 5000;
+    TerminateProcess(sim.hProcess, 0);
+    finish(sim, 1000);
+    log_output("%d runs, %d of them killed; %lld rows, %lld of them moved", (int)off.size(), kills,
+               (long long)ask("SELECT COUNT(*) FROM tag_values"),
+               (long long)ask("SELECT COUNT(*) FROM tag_values_history"));
+    compare_all(off, end_ms, true);
+    log_output("%d checks, %d failed", checks, failures);
+    return failures > 0 ? 1 : 0;
+}
+
+// Everything in the file against the simulator's journal.
+static void compare_all(const std::vector<Span>& off, int64_t end_ms, bool long_run)
+{
     Changes journal;
     Changes logged;
     std::vector<Change> events[3]; // away/back, download, mode
@@ -189,7 +285,7 @@ static int run_test()
           "an empty string is a value");
     check_gaps(logged, off, events);
     check_line(logged);
-    check_drift(logged);
+    check_drift(logged, long_run);
     check_alarms(journal, off);
     check_bit_alarms(journal, off);
     check(ask("SELECT MIN(status) FROM tags") == 6 &&
@@ -211,8 +307,6 @@ static int run_test()
           "why a PLC was away is kept");
 
     log_output("%d values with a journal, %d rows compared with it", (int)journal.size(), rows);
-    log_output("%d checks, %d failed", checks, failures);
-    return failures > 0 ? 1 : 0;
 }
 
 static void check(bool ok, const char* format, ...)
@@ -678,7 +772,7 @@ static void check_line(const Changes& logged)
     check(wrong == 0, "%d wrong steps among the plain tags", wrong);
 }
 
-static void check_drift(const Changes& logged)
+static void check_drift(const Changes& logged, bool long_run)
 {
     const std::vector<Change>& rows = logged.at("analog Drift");
     double last = NAN;
@@ -697,7 +791,7 @@ static void check_drift(const Changes& logged)
         last = value;
         good++;
     }
-    check(good >= 15 && good <= 30, "the drift was logged %d times", good);
+    check(good >= 15 && (long_run || good <= 30), "the drift was logged %d times", good);
 }
 
 // What the alarms should have done, worked out from the journal alone.
