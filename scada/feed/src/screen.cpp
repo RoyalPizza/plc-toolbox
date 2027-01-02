@@ -7,9 +7,13 @@
 
 constexpr int CONNECT_MS = 3000;
 constexpr int RETRY_MS = 1000;
+constexpr int GONE_MS = 10000; // without a single byte: the service's computer may have lost its
+                               // power, and nobody tells
 constexpr int RECEIVE_SIZE = 256 * 1024; // at a time
 
 static void lose(ScreenData& screen, const std::string& why, std::vector<ScreenEventKind>& events);
+static bool take_received(ScreenData& screen, std::vector<ScreenEventKind>& events,
+                          size_t events_before);
 static bool take_message(ScreenData& screen, const uint8_t* data, size_t size,
                          std::vector<ScreenEventKind>& events);
 static bool take_list(ScreenData& screen, MessageReader& reader);
@@ -30,6 +34,7 @@ void screen_close(ScreenData& screen)
     screen.live = false;
     screen.has_list = false;
     screen.received_size = 0;
+    screen.list_waits = false;
 }
 
 int screen_tick(ScreenData& screen, int most_bytes, std::vector<ScreenEventKind>& events)
@@ -75,11 +80,17 @@ int screen_tick(ScreenData& screen, int most_bytes, std::vector<ScreenEventKind>
         }
         screen.step = ScreenStep::LISTENING;
         screen.heard_ms = now_ms;
+        screen.byte_ms = now_ms;
         events.push_back(ScreenEventKind::CONNECTED);
     }
 
     int taken = 0;
-    while (taken < most_bytes)
+    size_t events_before = events.size();
+    if (!take_received(screen, events, events_before)) // a list that had to wait
+    {
+        return 0;
+    }
+    while (taken < most_bytes && !screen.list_waits)
     {
         int room = std::min(RECEIVE_SIZE, most_bytes - taken);
         if (screen.received.size() < screen.received_size + (size_t)room)
@@ -94,36 +105,19 @@ int screen_tick(ScreenData& screen, int most_bytes, std::vector<ScreenEventKind>
         }
         if (got == 0)
         {
+            if (plc_monotonic_ms() - screen.byte_ms > GONE_MS)
+            {
+                lose(screen, "nothing comes from the service", events);
+                return taken;
+            }
             break;
         }
+        screen.byte_ms = plc_monotonic_ms();
         taken += got;
         screen.received_size += (size_t)got;
-
-        size_t at = 0;
-        while (screen.received_size - at >= MESSAGE_HEADER)
+        if (!take_received(screen, events, events_before))
         {
-            uint32_t size = 0;
-            memcpy(&size, screen.received.data() + at, sizeof(size));
-            if (size < MESSAGE_HEADER || size > MESSAGE_MOST)
-            {
-                lose(screen, "the service sent something that is no message", events);
-                return taken;
-            }
-            if (screen.received_size - at < size)
-            {
-                break;
-            }
-            if (!take_message(screen, screen.received.data() + at, size, events))
-            {
-                return taken;
-            }
-            at += size;
-        }
-        if (at > 0)
-        {
-            memmove(screen.received.data(), screen.received.data() + at,
-                    screen.received_size - at);
-            screen.received_size -= at;
+            return taken;
         }
     }
 
@@ -154,6 +148,48 @@ static void lose(ScreenData& screen, const std::string& why, std::vector<ScreenE
     {
         events.push_back(ScreenEventKind::LOST);
     }
+}
+
+// Every whole message that has come in. But a list behind an update waits for the next tick: the
+// caller looks at the update when the tick is over, and has to find the list that it goes by.
+// False when the connection was given up.
+static bool take_received(ScreenData& screen, std::vector<ScreenEventKind>& events,
+                          size_t events_before)
+{
+    size_t at = 0;
+    screen.list_waits = false;
+    while (screen.received_size - at >= MESSAGE_HEADER)
+    {
+        const uint8_t* data = screen.received.data() + at;
+        uint32_t size = 0;
+        memcpy(&size, data, sizeof(size));
+        if (size < MESSAGE_HEADER || size > MESSAGE_MOST)
+        {
+            lose(screen, "the service sent something that is no message", events);
+            return false;
+        }
+        if (screen.received_size - at < size)
+        {
+            break;
+        }
+        if (data[4] == (uint8_t)MessageKind::LIST && events.size() > events_before &&
+            events.back() == ScreenEventKind::UPDATE)
+        {
+            screen.list_waits = true;
+            break;
+        }
+        if (!take_message(screen, data, size, events))
+        {
+            return false;
+        }
+        at += size;
+    }
+    if (at > 0)
+    {
+        memmove(screen.received.data(), screen.received.data() + at, screen.received_size - at);
+        screen.received_size -= at;
+    }
+    return true;
 }
 
 // False when the connection was given up.

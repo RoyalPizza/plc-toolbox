@@ -18,6 +18,8 @@ struct Serve
     ServeSettings settings;
     bool used = false;    // otherwise the logger runs by its own timers
     Feed* feed = nullptr; // null without a port
+    bool open = false;    // the port is
+    int64_t next_open_ms = 0;
 
     int64_t beat = -1; // the last second that was sent
     int64_t next_live_ms = 0;
@@ -38,7 +40,8 @@ struct Serve
     int64_t settled_beat = 0; // the longest ones are noted from here on, when the start is over
 };
 
-// By the file's settings. False with the reason in error when the port can't be opened.
+// By the file's settings. False with the reason in error when the port can't be opened. It is tried
+// again while the logger runs: the network may come up later than the logger.
 bool serve_start(Serve& serve, Logger& logger, std::string& error);
 
 // Before and after logger_tick.

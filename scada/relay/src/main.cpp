@@ -302,8 +302,9 @@ static bool read_round(Relay& relay)
     }
     if (!relay.has_list || list != relay.list)
     {
+        relay.has_list = false; // until it is all there
         ok = load_list(relay);
-        relay.list = list;
+        relay.list = ok ? list : relay.list;
     }
 
     size_t at = 0;
@@ -372,7 +373,8 @@ static bool read_round(Relay& relay)
     return ok;
 }
 
-// A logger that was killed can't say so. Everything keeps its last value, and none of it is live.
+// A logger that was killed can't say so, and one that runs may not save how things are now often
+// enough. Everything keeps its last value, and none of it is live.
 static void check_alive(Relay& relay)
 {
     int64_t alive_ms = 0;
@@ -381,11 +383,15 @@ static void check_alive(Relay& relay)
         alive_ms = sqlite3_column_int64(relay.alive, 0);
     }
     sqlite3_reset(relay.alive);
-    if (relay.dead || !relay.has_list || plc_wall_ms() - alive_ms < DEAD_MS)
+    bool runs = plc_wall_ms() - alive_ms < DEAD_MS;
+    if (relay.dead || !relay.has_list || (runs && plc_wall_ms() - relay.round < DEAD_MS))
     {
         return;
     }
-    log_error("the logger does not run");
+    const char* why = runs ? "the logger does not save how things are now every second: "
+                             "datalogger save-live <file> 1"
+                           : "the logger does not run";
+    log_error("%s", why);
     relay.dead = true;
     for (FeedValue& value : relay.values)
     {
@@ -393,7 +399,7 @@ static void check_alive(Relay& relay)
     }
     for (FeedPlcState& plc : relay.plcs)
     {
-        plc = { (uint8_t)BulkState::DOWN, 0, "the logger does not run" };
+        plc = { (uint8_t)BulkState::DOWN, 0, why };
     }
     send_round(relay);
 }

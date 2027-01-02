@@ -59,9 +59,11 @@ struct ScreenData
     bool has_list = false;
     int64_t since_ms = 0;
     int64_t retry_ms = 0;
-    int64_t heard_ms = 0;
+    int64_t heard_ms = 0; // the last update
+    int64_t byte_ms = 0;  // the last anything
     MessageBytes received;
     size_t received_size = 0;
+    bool list_waits = false; // in received, for the next tick
 };
 
 // Starts at the next tick.
@@ -69,7 +71,8 @@ void screen_init(ScreenData& screen, const std::string& address, int port);
 void screen_close(ScreenData& screen);
 
 // One pass: takes at most most_bytes, and appends what happened to events. Returns the bytes
-// taken.
+// taken. After an UPDATE the list and the values are still those that it goes by: a list behind it
+// is left for the next tick.
 int screen_tick(ScreenData& screen, int most_bytes, std::vector<ScreenEventKind>& events);
 
 double screen_real(const ScreenValue& value);

@@ -1123,7 +1123,7 @@ static int command_run(const std::vector<std::string>& args)
     std::string error;
     if (!serve_start(serve, logger, error)) // logging goes before screens
     {
-        log_error("no screens can connect: %s", error.c_str());
+        log_error("no screens can connect, trying again until they can: %s", error.c_str());
     }
     else if (serve.feed != nullptr)
     {

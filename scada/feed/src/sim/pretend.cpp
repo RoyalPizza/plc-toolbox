@@ -54,6 +54,7 @@ struct PretendDelays
 static void add_delay(PretendDelays& delays, int64_t delay_us);
 static int64_t delay_below(const PretendDelays& delays, double part);
 static int may_take(PretendScreen& screen, int64_t now_us);
+static bool was_dropped(int sock);
 static void look_at_list(PretendScreen& screen);
 static void look_at_update(PretendScreen& screen, int64_t now_us, int64_t clock_ahead_us,
                            bool measuring, LinkResult& result, PretendDelays& delays,
@@ -142,7 +143,6 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
                         {
                             // A slow one may well be longer than 3 s without an update.
                             result.lost += screen.kind == PretendKind::GOOD ? 1 : 0;
-                            result.frozen_lost += screen.kind == PretendKind::FROZEN ? 1 : 0;
                         }
                         break;
                 }
@@ -169,6 +169,10 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
     result.processor_us = processor_us() - processor_before_us;
     for (PretendScreen& screen : screens)
     {
+        if (screen.kind == PretendKind::FROZEN)
+        {
+            result.frozen_lost += was_dropped(screen.data.sock) ? 1 : 0;
+        }
         screen_close(screen.data);
     }
     result.samples = delays.count;
@@ -178,6 +182,24 @@ LinkResult pretend_run(const std::string& address, const LinkRun& run, int64_t c
     result.fresh_usual_us = delay_below(fresh, 0.5);
     result.fresh_most_us = delay_below(fresh, 0.99);
     return result;
+}
+
+// A frozen screen reads nothing, and so does not notice that the service gave it up. This looks,
+// past all that had still come in, and all that was still on its way.
+static bool was_dropped(int sock)
+{
+    std::vector<uint8_t> waste(1 << 20);
+    int64_t end_ms = plc_monotonic_ms() + 500;
+    int got = 1;
+    while (sock >= 0 && got >= 0 && plc_monotonic_ms() < end_ms)
+    {
+        got = net_recv(sock, waste.data(), (int)waste.size());
+        if (got == 0)
+        {
+            net_sleep(1);
+        }
+    }
+    return sock < 0 || got < 0;
 }
 
 // How many bytes this screen takes in this pass.

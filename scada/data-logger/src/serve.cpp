@@ -13,9 +13,11 @@ constexpr int BEAT_MS = 1000;
 constexpr int LATE_MS = 500;          // after which the beat does not wait for a slow PLC
 constexpr int LONGEST_SLEEP_MS = 250;
 constexpr int SETTLE_BEATS = 10;
+constexpr int OPEN_AGAIN_MS = 5000;
 
 static int64_t clock_us();
 static bool round_is_done(const Logger& logger);
+static void open_again(Serve& serve, int64_t now_ms);
 static void set_list(Serve& serve, const Logger& logger);
 static void send_round(Serve& serve, const Logger& logger);
 
@@ -39,7 +41,27 @@ bool serve_start(Serve& serve, Logger& logger, std::string& error)
         return true;
     }
     serve.feed = feed_create();
-    return feed_listen(serve.feed, serve.settings.address.c_str(), serve.settings.port, error);
+    serve.open =
+        feed_listen(serve.feed, serve.settings.address.c_str(), serve.settings.port, error);
+    serve.next_open_ms = plc_monotonic_ms() + OPEN_AGAIN_MS;
+    return serve.open;
+}
+
+static void open_again(Serve& serve, int64_t now_ms)
+{
+    if (serve.feed == nullptr || serve.open || now_ms < serve.next_open_ms)
+    {
+        return;
+    }
+    std::string error;
+    serve.next_open_ms = now_ms + OPEN_AGAIN_MS;
+    serve.open =
+        feed_listen(serve.feed, serve.settings.address.c_str(), serve.settings.port, error);
+    if (serve.open)
+    {
+        log_info("screens can connect now to %s, port %d", serve.settings.address.c_str(),
+                 serve.settings.port);
+    }
 }
 
 void serve_before(Serve& serve, Logger& logger)
@@ -85,6 +107,7 @@ void serve_after(Serve& serve, Logger& logger)
         store_mark_round(logger.store, plc_wall_ms(),
                          logger.store.run_id * 1000000 + logger.list_changes);
     }
+    open_again(serve, now_ms);
     serve.more = serve.feed != nullptr && feed_tick(serve.feed);
     if (serve.list_changes != logger.list_changes || serve.settled_beat == 0)
     {

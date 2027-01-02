@@ -78,9 +78,11 @@ static bool feed_until(Service& service, std::vector<ScreenData>& screens, int u
 
 static void test_everything_arrives();
 static void test_list_changes();
+static void test_list_behind_update();
 static void test_refusals();
 static void test_restart();
 static void test_silence();
+static void test_service_gone();
 static void test_hostile_screens();
 static void test_hostile_service();
 static void test_hostile_orders();
@@ -105,9 +107,11 @@ int main(int argc, char** argv)
     {
         test_everything_arrives();
         test_list_changes();
+        test_list_behind_update();
         test_refusals();
         test_restart();
         test_silence();
+        test_service_gone();
     }
     else if (part == "hostile")
     {
@@ -434,6 +438,39 @@ static void test_list_changes()
     stop(service);
 }
 
+// Both are there when the screen looks, and the round by the new list is not there yet.
+static void test_list_behind_update()
+{
+    Service service;
+    start(service, 300, 0);
+    std::vector<ScreenData> screens(1);
+    screen_init(screens[0], ADDRESS, port);
+    check(feed_until(service, screens, 2, 3000), "a screen");
+    std::vector<ScreenEventKind> events;
+    net_sleep(20);
+    screen_tick(screens[0], ALL, events); // what is left of that
+    pass(service);
+
+    send_round(service);
+    pass(service);
+    make_list(service, 50, 1);
+    pass(service);
+    net_sleep(50);
+    events.clear();
+    screen_tick(screens[0], ALL, events);
+    check(!events.empty() && events.back() == ScreenEventKind::UPDATE && is_right(screens[0]) &&
+              screens[0].values.size() == 300,
+          "after an update the screen still has the list that it goes by");
+    events.clear();
+    screen_tick(screens[0], ALL, events);
+    check(events.size() == 1 && events[0] == ScreenEventKind::LIST && !screens[0].live &&
+              screens[0].values.size() == 50,
+          "the new list comes with the next look");
+    check(feed_until(service, screens, 2, 3000), "and it goes on");
+    screen_close(screens[0]);
+    stop(service);
+}
+
 static int say_hello(const char* name, uint32_t version)
 {
     int sock = net_connect_begin(ADDRESS, port);
@@ -579,6 +616,36 @@ static void test_silence()
     check(feed_until(service, screens, 1, 2000), "and the next one makes it live again");
     screen_close(screens[0]);
     stop(service);
+}
+
+// The service's computer lost its power: nothing comes any more, not even the end of the
+// connection. A socket that takes the screen in and says nothing is the same to the screen.
+static void test_service_gone()
+{
+    int listener = net_listen(ADDRESS, port);
+    std::vector<int> socks;
+    std::vector<ScreenEventKind> events;
+    ScreenData screen;
+    screen_init(screen, ADDRESS, port);
+    int64_t end = plc_monotonic_ms() + 13000;
+    while (plc_monotonic_ms() < end && socks.size() < 2)
+    {
+        int sock = net_accept(listener);
+        if (sock >= 0)
+        {
+            socks.push_back(sock);
+        }
+        screen_tick(screen, ALL, events);
+        net_sleep(5);
+    }
+    check(socks.size() == 2 && events.size() > 1 && events[1] == ScreenEventKind::LOST,
+          "a screen connects again when nothing comes for long");
+    screen_close(screen);
+    for (int sock : socks)
+    {
+        net_close(sock);
+    }
+    net_close(listener);
 }
 
 // ---------------------------------------------------------------------------
